@@ -12,13 +12,14 @@ permissions:
 
 jobs:
   build:
-    runs-on: macos-15
+    # newest image and Xcode: older Swift compilers reject code the current one accepts
+    runs-on: macos-26
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Xcode
         run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)"
           xcodebuild -version
 
       - name: Tools
@@ -28,7 +29,7 @@ jobs:
       # Rebuilt only when the script, the source list or the patches change.
       - name: Cache libraries
         id: deps
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: deps/prefix
           key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-deps.sh', 'vendor/deps-urls.txt', 'vendor/patches/**') }}
@@ -36,6 +37,14 @@ jobs:
       - name: Build libraries
         if: steps.deps.outputs.cache-hit != 'true'
         run: scripts/build-deps.sh
+
+      # saved right away, so a failing app build does not rebuild them next time
+      - name: Save libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: deps/prefix
+          key: ${{ steps.deps.outputs.cache-primary-key }}
 
       - name: Check version tag
         if: startsWith(github.ref, 'refs/tags/v')
