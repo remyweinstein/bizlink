@@ -306,10 +306,12 @@ int64_t sfb_search(sfb_client *c, const char *given_name, const char *surname,
 	gchar *g = g_strdup(given_name), *s = g_strdup(surname), *e = g_strdup(email),
 	      *u = g_strdup(sipid), *co = g_strdup(company);
 	run_sync(^{ token = c->next_search_token++; });
-	ASYNC({
-		sipe_core_buddy_search(c->public,
-				       (struct sipe_backend_search_token *) GINT_TO_POINTER((gint) token),
-				       g, s, e, u, co, NULL);
+	/* not ASYNC(): its "return;" does not fit a function returning a value */
+	dispatch_async(sfb_queue(), ^{
+		if (c->valid)
+			sipe_core_buddy_search(c->public,
+					       (struct sipe_backend_search_token *) GINT_TO_POINTER((gint) token),
+					       g, s, e, u, co, NULL);
 		g_free(g); g_free(s); g_free(e); g_free(u); g_free(co);
 	});
 	return token;
@@ -324,9 +326,10 @@ int64_t sfb_search_text(sfb_client *c, const char *text)
 	if (!c || !text) return 0;
 	gchar *t = g_strdup(text);
 	run_sync(^{ token = c->next_search_token++; });
-	ASYNC({
-		sfb_core_buddy_search_text(c->public,
-					   (struct sipe_backend_search_token *) GINT_TO_POINTER((gint) token), t);
+	dispatch_async(sfb_queue(), ^{
+		if (c->valid)
+			sfb_core_buddy_search_text(c->public,
+						   (struct sipe_backend_search_token *) GINT_TO_POINTER((gint) token), t);
 		g_free(t);
 	});
 	return token;
