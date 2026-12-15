@@ -1,0 +1,25 @@
+--- a/agent/agent.c	2026-12-15 19:19:17
++++ b/agent/agent.c	2026-12-15 19:19:17
+@@ -4945,6 +4945,22 @@
+     validated_len = stun_message_validate_buffer_length (big_buf, big_buf_len,
+         (agent->compatibility != NICE_COMPATIBILITY_OC2007 &&
+          agent->compatibility != NICE_COMPATIBILITY_OC2007R2));
++
++    /* BizLink: Microsoft clients send STUN attributes unpadded, but other
++     * MS-ICE2 peers (UCWA-based clients, for one) pad them to 4 bytes as
++     * RFC 5389 says. A packet that only parses padded tells us which kind of
++     * peer this is: from then on this component reads and writes padded
++     * attributes, so the peer can parse our answers and checks too. */
++    if (validated_len != (gint) big_buf_len &&
++        agent->compatibility == NICE_COMPATIBILITY_OC2007R2 &&
++        (component->stun_agent.usage_flags & STUN_AGENT_USAGE_NO_ALIGNED_ATTRIBUTES) &&
++        stun_message_validate_buffer_length (big_buf, big_buf_len, TRUE) ==
++            (gint) big_buf_len) {
++      nice_debug ("Agent %p : %u/%u: peer pads STUN attributes (RFC 5389), "
++          "switching to padded STUN", agent, stream->id, component->id);
++      component->stun_agent.usage_flags &= ~STUN_AGENT_USAGE_NO_ALIGNED_ATTRIBUTES;
++      validated_len = big_buf_len;
++    }
+ 
+     if (validated_len == (gint) big_buf_len) {
+       gboolean handled;

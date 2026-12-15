@@ -1,0 +1,4 @@
+module CNice [system] {
+    header "shim.h"
+    export *
+}

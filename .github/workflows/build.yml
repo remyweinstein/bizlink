@@ -1,0 +1,68 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Xcode
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode_16*.app | sort -V | tail -1)"
+          xcodebuild -version
+
+      - name: Tools
+        run: brew list pkgconf >/dev/null 2>&1 || brew install pkgconf
+
+      # Libraries built from source for macOS 14 (scripts/build-deps.sh).
+      # Rebuilt only when the script, the source list or the patches change.
+      - name: Cache libraries
+        id: deps
+        uses: actions/cache@v4
+        with:
+          path: deps/prefix
+          key: deps-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build-deps.sh', 'vendor/deps-urls.txt', 'vendor/patches/**') }}
+
+      - name: Build libraries
+        if: steps.deps.outputs.cache-hit != 'true'
+        run: scripts/build-deps.sh
+
+      - name: Check version tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Sources/SfbMac/Info.plist)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, Info.plist $v"; exit 1; }
+
+      - name: Build app
+        run: scripts/make-release.sh
+
+      - name: Verify
+        run: |
+          cd dist
+          codesign --verify --deep --strict BizLink.app
+          ! otool -L BizLink.app/Contents/MacOS/BizLink BizLink.app/Contents/Frameworks/*.dylib | grep -E '/opt/homebrew|/Users/'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BizLink
+          path: |
+            dist/BizLink-*.zip
+            dist/README-testers.txt
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" dist/BizLink-*.zip dist/README-testers.txt \
+            --title "BizLink ${GITHUB_REF_NAME#v}" --generate-notes

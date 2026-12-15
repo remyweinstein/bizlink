@@ -1,0 +1,4 @@
+module CLibXML2 [system] {
+    header "shim.h"
+    export *
+}

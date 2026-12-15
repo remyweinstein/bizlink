@@ -1,0 +1,189 @@
+/*
+ * csipe.h — public C API of the macOS SIPE backend, consumed from Swift.
+ *
+ * Threading: every sfb_* function may be called from any thread; work is
+ * serialised onto one private dispatch queue that also runs the SIPE core.
+ * Events are delivered on that queue: hop to the main actor before UI work.
+ *
+ * GPLv2+ (links the SIPE core).
+ */
+#ifndef CSIPE_H
+#define CSIPE_H
+
+#include <stdbool.h>
+#include <stdint.h>
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+typedef struct sfb_client sfb_client;
+
+/* Transport: matches SIPE_TRANSPORT_* */
+enum { SFB_TRANSPORT_AUTO = 0, SFB_TRANSPORT_TLS = 1, SFB_TRANSPORT_TCP = 2 };
+/* Authentication: matches SIPE_AUTHENTICATION_TYPE_* */
+enum { SFB_AUTH_NTLM = 2, SFB_AUTH_TLS_DSK = 5, SFB_AUTH_AUTOMATIC = 6 };
+
+typedef enum {
+	SFB_EV_LOG = 0,          /* n1 = level, a = text */
+	SFB_EV_CONNECTED,        /* a = own SIP URI ("sip:user@domain") */
+	SFB_EV_CONNECTION_ERROR, /* n1 = sipe_connection_error, a = message */
+	SFB_EV_BUDDY_LIST_BEGIN,
+	SFB_EV_BUDDY_LIST_END,
+	SFB_EV_GROUP,            /* a = group name, n1 = 1 added / 0 removed */
+	SFB_EV_GROUP_RENAMED,    /* a = old, b = new */
+	SFB_EV_BUDDY,            /* a = uri, b = display name (may be NULL), c = group, n1 = 1 added/updated / 0 removed */
+	SFB_EV_BUDDY_STATUS,     /* a = uri, n1 = activity, n2 = last active (unix) */
+	SFB_EV_BUDDY_INFO,       /* a = uri, b = field name, c = value */
+	SFB_EV_SELF_STATUS,      /* n1 = activity, a = note */
+	SFB_EV_IM,               /* a = from uri, b = plain text, c = html */
+	SFB_EV_IM_TOPIC,         /* a = with, b = topic */
+	SFB_EV_TYPING,           /* a = from uri, n1 = 1 typing / 0 stopped */
+	SFB_EV_MESSAGE_ERROR,    /* a = who, b = text, ptr = chat (or NULL) */
+	SFB_EV_MESSAGE_INFO,     /* a = who, b = text, ptr = chat (or NULL) */
+	SFB_EV_NOTIFY_ERROR,     /* a = title, b = message */
+	SFB_EV_ASK,              /* ptr = key, a = message, b = accept label, c = decline label */
+	SFB_EV_ASK_CLOSE,        /* ptr = key */
+	SFB_EV_CHAT_OPEN,        /* ptr = chat, a = title, b = own nick, c = chat id (focus URI
+	                            for meetings), n1 = 1 multiparty / 2 meeting (conference) / 3 group chat */
+	SFB_EV_CHAT_MEMBER,      /* ptr = chat, a = uri, n1 = 1 joined / 0 left / 2 became operator */
+	SFB_EV_CHAT_MESSAGE,     /* ptr = chat, a = from uri, b = plain text, c = html, n2 = time */
+	SFB_EV_CHAT_TOPIC,       /* ptr = chat, a = topic */
+	SFB_EV_CHAT_CLOSED,      /* ptr = chat */
+	SFB_EV_SEARCH_RESULT,    /* n1 = token, a = uri, b = name, c = company, d = email */
+	SFB_EV_SEARCH_DONE,      /* n1 = token, a = description or error, n2 = 1 failed */
+	SFB_EV_CALL,             /* ptr = call, a = peer uri, n1 = sfb_call_state, b = message (errors), n2 = 1 screen sharing */
+	SFB_EV_FT,               /* ptr = transfer, a = peer uri, b = file name, c = local path,
+	                            d = error text, n1 = sfb_ft_state, n2 = size (OFFER/SENDING) or bytes done */
+	SFB_EV_PHOTO,            /* a = uri, b = image file (~/Library/Caches/BizLink/photos/<sha1(uri)>.img) */
+	SFB_EV_CALL_VIDEO,       /* ptr = call, n1 = 1 video negotiated / 0 video gone */
+	SFB_EV_EWS,              /* a = Exchange Web Services URL, b = mailbox (primary SMTP) */
+} sfb_event_kind;
+
+typedef enum {
+	SFB_FT_OFFER = 1,        /* incoming: accept with a save path or decline */
+	SFB_FT_SENDING,          /* outgoing: waiting for the peer */
+	SFB_FT_PROGRESS,         /* n2 = bytes transferred */
+	SFB_FT_DONE,
+	SFB_FT_FAILED,           /* d = reason */
+	SFB_FT_CANCELLED,        /* d = who cancelled */
+	SFB_FT_GONE,             /* handle is no longer valid */
+} sfb_ft_state;
+
+typedef enum {
+	SFB_CALL_INCOMING = 1,   /* remote is ringing us: accept or reject */
+	SFB_CALL_OUTGOING,       /* we are calling, waiting for answer */
+	SFB_CALL_CONNECTING,     /* accepted, ICE / media being established */
+	SFB_CALL_ACTIVE,         /* audio flowing */
+	SFB_CALL_ENDED,          /* call object is gone after this event */
+	SFB_CALL_ERROR,          /* b = message; ENDED follows */
+} sfb_call_state;
+
+typedef struct {
+	sfb_event_kind kind;
+	const char *a, *b, *c, *d;
+	int64_t n1, n2;
+	void *ptr;
+} sfb_event;
+
+typedef void (*sfb_event_cb)(void *ctx, const sfb_event *ev);
+
+typedef struct {
+	const char *signin;     /* user@domain (SIP URI without "sip:") */
+	const char *login;      /* optional: DOMAIN\user or user@domain */
+	const char *password;
+	const char *server;     /* optional: host; NULL = DNS autodiscovery */
+	const char *port;       /* optional */
+	int transport;          /* SFB_TRANSPORT_* */
+	int auth;               /* SFB_AUTH_* */
+	const char *user_agent; /* optional */
+	bool debug;             /* emit SFB_EV_LOG for core debug output */
+} sfb_config;
+
+/* One-time process init (safe to call repeatedly). */
+void sfb_global_init(void);
+
+/* Returns NULL and sets *errmsg (static string) on invalid sign-in name. */
+sfb_client *sfb_client_new(const sfb_config *config, sfb_event_cb cb, void *ctx,
+			   const char **errmsg);
+void sfb_client_connect(sfb_client *c);
+/* Disconnects and frees. No events are delivered after this returns. */
+void sfb_client_free(sfb_client *c);
+
+void sfb_set_status(sfb_client *c, unsigned activity, const char *note);
+void sfb_im_send(sfb_client *c, const char *who, const char *plain_text);
+void sfb_im_close(sfb_client *c, const char *who);
+void sfb_typing(sfb_client *c, const char *who, bool typing);
+
+void sfb_buddy_add(sfb_client *c, const char *uri, const char *group);
+void sfb_buddy_remove(sfb_client *c, const char *uri, const char *group);
+void sfb_buddy_get_info(sfb_client *c, const char *uri);
+/* Write a line to the debug log (~/Library/Logs/BizLink/sipe.log), from the UI layer. */
+void sfb_log(const char *text);
+
+/* Company directory, free text (beginning of name, surname, e-mail, login,
+ * company), as the SfB search box. Token as for sfb_search. */
+int64_t sfb_search_text(sfb_client *c, const char *text);
+/* Returns a token echoed back in SFB_EV_SEARCH_* events. */
+int64_t sfb_search(sfb_client *c, const char *given_name, const char *surname,
+		   const char *email, const char *sipid, const char *company);
+
+void sfb_ask_reply(sfb_client *c, void *key, bool accepted);
+
+/* Multi-party chat (ad-hoc conference IM). */
+void sfb_chat_new_with(sfb_client *c, const char *first_uri);
+void sfb_chat_invite(sfb_client *c, void *chat, const char *uri);
+void sfb_chat_send(sfb_client *c, void *chat, const char *plain_text);
+void sfb_chat_leave(sfb_client *c, void *chat);
+
+/* Skype meetings. `link` is a join URL (https://meet.…/user/ID) or a focus URI
+ * (conf:sip:…;gruu;opaque=app:conf:focus:id:…). The meeting opens as a chat
+ * (SFB_EV_CHAT_OPEN n1 = 2); with `audio` its audio call starts too. */
+void sfb_conf_join(sfb_client *c, const char *link, bool audio);
+/* Join (or rejoin) the audio of a meeting chat. */
+void sfb_conf_audio(sfb_client *c, void *chat);
+
+/* Audio calls (phase 2). `call` is the ptr of SFB_EV_CALL events. */
+void sfb_call_start(sfb_client *c, const char *uri, bool video);
+void sfb_call_accept(sfb_client *c, void *call);
+/* Rejects an incoming call that is still ringing, hangs up otherwise. */
+/* Adds our camera to an ongoing call without video: re-INVITE with an m=video
+ * line. The answer brings SFB_EV_CALL_VIDEO like a video call does. */
+void sfb_call_add_video(sfb_client *c, void *call);
+/** Send REGISTER Expires: 0 now; the connection stays open (free it after). */
+void sfb_client_deregister(sfb_client *c);
+void sfb_call_hangup(sfb_client *c, void *call);
+void sfb_call_mute(sfb_client *c, void *call, bool muted);
+
+/* Video (phase 3): H.264 access units in AVCC form (4-byte big-endian length
+ * before each NAL unit), SPS/PPS in-band before key frames. */
+typedef enum {
+	SFB_VIDEO_FRAME = 1,          /* data/len = received access unit */
+	SFB_VIDEO_KEYFRAME_REQUEST,   /* peer wants a key frame; max_w/max_h = its limits (0 = unknown) */
+	SFB_VIDEO_SIZE_LIMIT,         /* periodic VSR without its key-frame bit: only max_w/max_h */
+} sfb_video_kind;
+/* Called on a network thread; copy what you need before returning. */
+typedef void (*sfb_video_cb)(void *ctx, void *call, sfb_video_kind kind,
+			     const uint8_t *data, size_t len, unsigned max_w, unsigned max_h);
+void sfb_video_set_sink(sfb_client *c, sfb_video_cb cb, void *ctx);
+/* Any thread. ts90k: presentation time on a 90 kHz clock. */
+void sfb_video_send(sfb_client *c, void *call, const uint8_t *avcc, size_t len, uint32_t ts90k);
+/* Screen sharing (VbSS: the screen goes as H.264 video, the RDP line is
+ * negotiated but unused). A sharing call is an SFB_EV_CALL with n2 = 1;
+ * accept / reject / stop it with sfb_call_accept / sfb_call_hangup, and its
+ * video goes through sfb_video_* like a camera. */
+void sfb_share_start(sfb_client *c, const char *uri);
+
+/* Ask the peer for a key frame (PLI), at most once a second. */
+void sfb_video_request_keyframe(sfb_client *c, void *call);
+
+/* File transfer. `xfer` is the ptr of SFB_EV_FT events. */
+void sfb_ft_send(sfb_client *c, const char *uri, const char *path);
+void sfb_ft_accept(sfb_client *c, void *xfer, const char *save_path);
+void sfb_ft_decline(sfb_client *c, void *xfer);
+void sfb_ft_cancel(sfb_client *c, void *xfer);
+
+#ifdef __cplusplus
+}
+#endif
+#endif /* CSIPE_H */

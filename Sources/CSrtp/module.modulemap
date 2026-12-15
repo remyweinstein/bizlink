@@ -1,0 +1,4 @@
+module CSrtp [system] {
+    header "shim.h"
+    export *
+}

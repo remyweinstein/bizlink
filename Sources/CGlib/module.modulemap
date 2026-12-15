@@ -1,0 +1,4 @@
+module CGlib [system] {
+    header "shim.h"
+    export *
+}
