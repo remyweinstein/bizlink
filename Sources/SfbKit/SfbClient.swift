@@ -66,7 +66,7 @@ public struct Message: Identifiable, Hashable, Sendable, Codable {
     public var id = UUID()
     public let kind: Kind
     public let from: String?
-    public let text: String
+    public var text: String
     public let date: Date
     /// A received or sent file this note is about: the chat shows it as a link.
     public var file: String? = nil
@@ -336,7 +336,7 @@ public final class SfbClient {
 
     /// Our own name. (Presenting ourselves as Skype for Business did not change the
     /// A/V MCU's 3110 "MCU rejected addConference" for meeting audio.)
-    static let userAgent = "BizLink/0.5.8 (macOS)"
+    static let userAgent = "BizLink/0.5.9 (macOS)"
 
     /// `remember`: keep the password in the Keychain once the server accepts it.
     public func connect(_ s: LoginSettings, password: String, remember: Bool = false) {

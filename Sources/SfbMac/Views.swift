@@ -1776,6 +1776,7 @@ struct MessageBubble: View {
     var showAvatar = true
     var onQuote: ((Message) -> Void)? = nil
     @State private var hovering = false
+    @State private var selection = TextSelection()
 
     var body: some View {
         switch message.kind {
@@ -1837,21 +1838,23 @@ struct MessageBubble: View {
                             }
                             .fixedSize(horizontal: false, vertical: true)
                         }
-                        // no .textSelection: it puts the system text menu on right-click instead of ours
-                        Text(Emoticons.render(parts.body))
+                        // not Text with .textSelection: that puts the system menu on right-click instead of ours
+                        SelectableText(text: Emoticons.render(parts.body),
+                                       color: out ? .white : .labelColor,
+                                       selectionColor: out ? NSColor.white.withAlphaComponent(0.35) : nil,
+                                       selection: selection,
+                                       onQuote: onQuote == nil ? nil : { quote() },
+                                       onCopyAll: { copy(parts.body) })
                     }
                     .padding(.horizontal, 10).padding(.vertical, 6)
                     .background(out ? Color.accentColor.opacity(0.85) : Color.secondary.opacity(0.15),
                                 in: RoundedRectangle(cornerRadius: 12))
                     .foregroundStyle(out ? .white : .primary)
                     .contextMenu {
-                        if let onQuote {
-                            Button { onQuote(message) } label: { Label("Цитировать", systemImage: "quote.opening") }
+                        if onQuote != nil {
+                            Button { quote() } label: { Label("Цитировать", systemImage: "quote.opening") }
                         }
-                        Button { 
-                            NSPasteboard.general.clearContents()
-                            NSPasteboard.general.setString(parts.body, forType: .string)
-                        } label: { Label("Копировать", systemImage: "doc.on.doc") }
+                        Button { copy(selection.text ?? parts.body) } label: { Label("Копировать", systemImage: "doc.on.doc") }
                     }
                     Text(message.date, style: .time).font(.caption2).foregroundStyle(.tertiary)
                 }
@@ -1864,11 +1867,22 @@ struct MessageBubble: View {
         }
     }
 
-    /// Shown beside the bubble while the mouse is over the message: right-clicking the
-    /// text itself brings up the system's text menu, not ours.
+    /// Quotes the selected part of the message, or all of it when nothing is selected.
+    private func quote() {
+        var m = message
+        if let selected = selection.text { m.text = selected }
+        onQuote?(m)
+    }
+
+    private func copy(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    /// Shown beside the bubble while the mouse is over the message.
     @ViewBuilder private var quoteButton: some View {
-        if let onQuote {
-            Button { onQuote(message) } label: {
+        if onQuote != nil {
+            Button { quote() } label: {
                 Image(systemName: "arrowshape.turn.up.left").font(.system(size: 12, weight: .medium))
             }
             .buttonStyle(.borderless)

@@ -224,15 +224,16 @@ final class InkOverlay {
         panel.standardWindowButton(.closeButton)?.isHidden = true
         panel.standardWindowButton(.miniaturizeButton)?.isHidden = true
         panel.standardWindowButton(.zoomButton)?.isHidden = true
-        let vf = screen.visibleFrame
-        panel.setFrameTopLeftPoint(NSPoint(x: vf.midX - 180, y: vf.maxY - 12))
-
         let model = self.model
         canvas.onChange = { [weak model, weak canvas] in model?.canUndo = !(canvas?.strokes.isEmpty ?? true) }
         panel.contentView = NSHostingView(rootView: InkPanel(model: model,
                                                              undo: { [weak canvas] in canvas?.undo() },
                                                              clear: { [weak canvas] in canvas?.clear() },
                                                              stop: stop))
+        // the width follows the content (the stop button carries a caption)
+        panel.setContentSize(NSSize(width: panel.contentView!.fittingSize.width, height: 52))
+        let vf = screen.visibleFrame
+        panel.setFrameTopLeftPoint(NSPoint(x: vf.midX - panel.frame.width / 2, y: vf.maxY - 12))
         panel.orderFrontRegardless()
 
         keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak model] e in
@@ -417,8 +418,15 @@ struct InkPanel: View {
                 .help("Стереть всё")
                 .disabled(!model.canUndo)
             Divider().frame(height: 20)
-            Button(action: stop) { Image(systemName: "stop.fill").foregroundStyle(.red) }
-                .help("Остановить показ экрана")
+            Button(action: stop) {
+                HStack(spacing: 5) {
+                    Image(systemName: "stop.fill")
+                    Text("Завершить демонстрацию").lineLimit(1).fixedSize()
+                }
+                .foregroundStyle(.red)
+                .contentShape(Rectangle())
+            }
+            .help("Завершить демонстрацию экрана")
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 14)
