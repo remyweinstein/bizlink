@@ -1,0 +1,119 @@
+/* BizLink sign-in and presence monitor. GPLv2+. */
+#include "signin.h"
+
+typedef struct {
+	int status;
+	gboolean summary;
+	GHashTable *contacts, *presence;
+	guint messages, lists;
+} Session;
+
+/* Quote untrusted text, including terminal escape sequences. */
+static void display(const char *kind, const char *who, const char *value)
+{
+	gchar *a = g_strescape(who ? who : "", NULL);
+	gchar *b = g_utf8_make_valid(value ? value : "", -1);
+	for (char *p = b; *p; ++p)
+		if ((unsigned char)*p < 32 || *p == 127) *p = ' ';
+	g_print("%s %s %s\n", kind, a, b);
+	g_free(a);
+	g_free(b);
+}
+
+static void event(void *ctx, const sfb_event *ev)
+{
+	Session *s = ctx;
+	switch (ev->kind) {
+	case SFB_EV_CONNECTED:
+		s->status = 0;
+		if (s->summary) g_print("CONNECTED\n");
+		else display("CONNECTED", ev->a, NULL);
+		break;
+	case SFB_EV_CONNECTION_ERROR:
+		s->status = 3;
+		display("ERROR", NULL, ev->a);
+		break;
+	case SFB_EV_BUDDY:
+		if (!ev->a) break;
+		if (ev->n1) g_hash_table_add(s->contacts, g_ascii_strdown(ev->a, -1));
+		else g_hash_table_remove(s->contacts, ev->a);
+		if (!s->summary) display(ev->n1 ? "CONTACT" : "REMOVED", ev->a, ev->b);
+		break;
+	case SFB_EV_BUDDY_LIST_END:
+		s->lists++;
+		break;
+	case SFB_EV_BUDDY_STATUS:
+		if (!ev->a) break;
+		if (ev->n1) g_hash_table_add(s->presence, g_ascii_strdown(ev->a, -1));
+		if (!s->summary) display("STATUS", ev->a, activity(ev->n1));
+		break;
+	case SFB_EV_IM:
+		s->messages++;
+		if (!s->summary) display("IM", ev->a, ev->b);
+		break;
+	default:
+		break;
+	}
+}
+
+static gboolean timeout(gpointer data)
+{
+	*(gboolean *)data = TRUE;
+	return G_SOURCE_REMOVE;
+}
+
+static void iterate(Session *s, guint ms, int expected)
+{
+	gboolean expired = FALSE;
+	guint timer = g_timeout_add(ms, timeout, &expired);
+	while (s->status == expected && !expired) g_main_context_iteration(NULL, TRUE);
+	if (!expired) g_source_remove(timer);
+}
+
+int main(int argc, char **argv)
+{
+	gint watch = 0;
+	gboolean summary = FALSE, from_stdin = FALSE;
+	GOptionEntry options[] = {
+		{"watch", 0, 0, G_OPTION_ARG_INT, &watch, "Monitor events after sign-in", "SECONDS"},
+		{"summary", 0, 0, G_OPTION_ARG_NONE, &summary, "Only show connection and counts", NULL},
+		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Read password from a pipe", NULL},
+		{NULL}
+	};
+	GOptionContext *args = g_option_context_new("signin server port [tls|tcp]");
+	g_option_context_add_main_entries(args, options, NULL);
+	gboolean parsed = g_option_context_parse(args, &argc, &argv, NULL);
+	g_option_context_free(args);
+	if (!parsed || watch < 0 || watch > 86400) {
+		g_printerr("Use --help for options. Watch duration must be 0..86400 seconds.\n");
+		return 2;
+	}
+	Session s = {.status = 4, .summary = summary};
+	sfb_client *client = NULL;
+	int result = sign_in_client(argv, argc, from_stdin, event, &s, &client);
+	if (result) return result;
+	s.contacts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	s.presence = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	sfb_client_connect(client);
+	iterate(&s, 20000, 4);
+	if (s.status == 4) g_printerr("TIMEOUT\n");
+	if (!s.status && watch) {
+		iterate(&s, watch * 1000, 0);
+		GHashTableIter iter;
+		gpointer uri;
+		guint known = 0;
+		g_hash_table_iter_init(&iter, s.contacts);
+		while (g_hash_table_iter_next(&iter, &uri, NULL))
+			if (g_hash_table_contains(s.presence, uri)) known++;
+		g_print("SUMMARY lists=%u contacts=%u with_status=%u incoming=%u\n",
+			s.lists, g_hash_table_size(s.contacts), known, s.messages);
+		if (!s.status) {
+			sfb_client_deregister(client);
+			iterate(&s, 500, 0);
+		}
+	}
+	sfb_client_free(client);
+	g_hash_table_destroy(s.contacts);
+	g_hash_table_destroy(s.presence);
+	return s.status;
+}

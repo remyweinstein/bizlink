@@ -69,3 +69,32 @@ sipe_backend_ft_deallocate() so the backend never keeps a freed transfer.
 - sipe-media.c / sipe-ft-lync.c: outgoing file-transfer offer says TCP/RTP/SAVP under RequireEncryption and carries a=connection:new (UCWA-based clients answered 488 to AVP+crypto).
 - sfb-media.c: sfb_call_add_video — camera on in an audio call adds m=video by re-INVITE (we become the offerer).
 - sipe-ft-lync.c: sender reports done only when the receiver's fileTransferProgress confirms every byte (sipe_backend_ft_set_completed).
+
+Portable CLI:
+- src/core/sipe-core.c: user_state_publications is allocated lazily. Skip
+  destruction when registration ends before the first publication.
+- src/core/sipe-xml.c: keep the pre-2.12 callback signature on older libxml2.
+- src/core/sipe-cal.c: omit the Windows Lotus Domino integration in SFB_PORTABLE.
+- src/core/sip-transport.c: the CLI uses a separate endpoint ID so it can
+  register concurrently with the Swift app on the same host.
+- src/core/sipe-notify.c and sipe-ocs2007.c: empty note bodies may have
+  no XML text. Preserve NULL instead of passing it to g_markup_escape_text.
+- src/core/sipe-im.c: guard optional content types for ordinary text messages.
+  SFB_PORTABLE reports positive SIP responses to an IM in INVITE or MESSAGE.
+
+Qt desktop:
+- sip-transport.c and sipe-im.c: the media-enabled desktop has its own
+  endpoint ID and emits the same IM acknowledgements as the CLI.
+- sipe-ft-lync.c: SFB_QT_MEDIA uses a bounded in-process channel instead of
+  a POSIX pipe. Its two ends run on the same GLib context.
+- sipe-media.c: use OpenSSL RAND_bytes for the SRTP key under SFB_QT_MEDIA.
+- sipe-ocs2007.c: sipe_ocs2007_process_roaming_self ignores an aggregate
+  availability of 18000 (no endpoint signed in) once we are signed in. After
+  a reconnect the stale aggregate of the dropped connection arrives late and
+  upstream switched to invisible, publishing "Appear offline" (18500).
+  An explicit 18500 from another endpoint still switches to invisible.
+- sip-transport.c: the transaction watchdog only declares the connection
+  dead when nothing at all arrived during its 40 s. A peer leaving one
+  in-dialog request unanswered dropped the connection and the calls on it.
+- sipe-incoming.c: an INFO for a dialog we do not know is answered with
+  481 instead of silence (e.g. a typing notice sent to our previous run).

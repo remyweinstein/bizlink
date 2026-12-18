@@ -6,6 +6,7 @@
 
 #include <stdarg.h>
 #include <fcntl.h>
+#include <glib/gstdio.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -13,13 +14,16 @@
 
 #include <openssl/evp.h>
 #include <openssl/provider.h>
+#ifndef SFB_PORTABLE
 #include <mach-o/dyld.h>
+#endif
 
 /* ------------------------------------------------------------------ */
 /* queue & events                                                      */
 /* ------------------------------------------------------------------ */
 
 static gboolean global_debug = FALSE;
+static gboolean ui_debug = FALSE;  /* core debug lines also go to the UI journal */
 static sfb_event_cb log_cb;   /* debug output carries no client: global sink */
 static void *log_ctx;
 static sfb_client *ask_client; /* ask_close carries no client */
@@ -27,6 +31,15 @@ static gchar *log_secret;      /* the password, removed literally from any log l
 static FILE *log_file;
 static void log_file_open(void);
 
+#ifdef SFB_PORTABLE
+/* The CLI owns the default GLib context. All calls run on its thread. */
+#define SFB_MUTABLE
+#define SFB_SYNC(...) do __VA_ARGS__ while (0)
+#define SFB_ASYNC(...) SFB_SYNC(__VA_ARGS__)
+#else
+#define SFB_MUTABLE __block
+#define SFB_SYNC(...) run_sync(^__VA_ARGS__)
+#define SFB_ASYNC(...) dispatch_async(sfb_queue(), ^__VA_ARGS__)
 dispatch_queue_t sfb_queue(void)
 {
 	static dispatch_queue_t q;
@@ -37,6 +50,8 @@ dispatch_queue_t sfb_queue(void)
 	return q;
 }
 
+#endif
+
 void sfb_emit(sfb_client *c, sfb_event_kind kind,
 	      const char *a, const char *b, const char *c_, const char *d,
 	      int64_t n1, int64_t n2, void *ptr)
@@ -46,6 +61,7 @@ void sfb_emit(sfb_client *c, sfb_event_kind kind,
 	c->cb(c->cb_ctx, &ev);
 }
 
+#ifndef SFB_PORTABLE
 /* Run block on the SIPE queue synchronously, re-entrancy safe. */
 static void run_sync(dispatch_block_t block)
 {
@@ -60,6 +76,8 @@ static void run_sync(dispatch_block_t block)
 		dispatch_sync(sfb_queue(), block);
 	}
 }
+
+#endif
 
 /* ------------------------------------------------------------------ */
 /* lifecycle                                                           */
@@ -76,6 +94,7 @@ static void crypto_providers_init(void)
 {
 	/* a release bundle carries legacy.dylib in Contents/Frameworks/ossl-modules:
 	 * the compiled-in module path points into Homebrew, absent on testers' Macs */
+#ifndef SFB_PORTABLE
 	char exe[4096];
 	uint32_t sz = sizeof exe;
 	if (_NSGetExecutablePath(exe, &sz) == 0) {
@@ -86,6 +105,7 @@ static void crypto_providers_init(void)
 		g_free(mods);
 		g_free(dir);
 	}
+#endif
 	OSSL_PROVIDER *def = OSSL_PROVIDER_load(NULL, "default");
 	OSSL_PROVIDER *legacy = OSSL_PROVIDER_load(NULL, "legacy");
 	EVP_CIPHER *rc4 = EVP_CIPHER_fetch(NULL, "RC4", NULL);
@@ -101,58 +121,82 @@ static void crypto_providers_init(void)
 
 void sfb_global_init(void)
 {
+#ifdef SFB_PORTABLE
+	static gsize initialized;
+	if (g_once_init_enter(&initialized)) {
+		crypto_providers_init();
+		sipe_core_init(NULL);
+		g_once_init_leave(&initialized, 1);
+	}
+#else
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		crypto_providers_init();
 		dispatch_sync(sfb_queue(), ^{ sipe_core_init(NULL); });
 	});
+#endif
+}
+
+static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
+				  void *ctx, const gchar **err)
+{
+	struct sipe_core_public *pub;
+	const gchar *login = (config->login && *config->login) ? config->login : NULL;
+
+#ifdef SFB_QT_MAC
+	/* Like the Swift app: the Mac client always keeps a redacted
+	 * ~/Library/Logs/BizLink/sipe.log that testers can send with a bug report. */
+	global_debug = TRUE;
+#else
+	global_debug = config->debug;
+#endif
+	ui_debug = config->debug;
+	pub = sipe_core_allocate(config->signin,
+				 FALSE, /* SSO: not yet (needs GSSAPI) */
+				 login,
+				 config->password,
+				 NULL, NULL, /* EWS email / URL: autodiscover */
+				 err);
+	if (!pub) return NULL;
+
+	sfb_client *c = g_new0(sfb_client, 1);
+	c->public = pub;
+	c->backend.client = c;
+	pub->backend_private = &c->backend;
+	c->cb = cb;
+	c->cb_ctx = ctx;
+	c->debug = config->debug;
+	c->transport = config->transport;
+	c->auth = config->auth;
+	c->server = (config->server && *config->server) ? g_strdup(config->server) : NULL;
+	c->port = (config->port && *config->port) ? g_strdup(config->port) : NULL;
+	c->user_agent = (config->user_agent && *config->user_agent) ? g_strdup(config->user_agent) : NULL;
+	c->activity = SIPE_ACTIVITY_AVAILABLE;
+	c->valid = TRUE;
+	c->next_search_token = 1;
+	log_cb = cb; log_ctx = ctx;
+	g_free(log_secret);
+	log_secret = g_strdup(config->password);
+#ifdef SFB_QT_MAC
+	if (!log_file) log_file_open();
+#elif !defined(SFB_QT_MEDIA)
+	if (config->debug && !log_file) log_file_open();
+#endif
+	return c;
 }
 
 sfb_client *sfb_client_new(const sfb_config *config, sfb_event_cb cb, void *ctx,
 			   const char **errmsg)
 {
-	__block sfb_client *result = NULL;
-	__block const gchar *err = NULL;
+	SFB_MUTABLE sfb_client *result = NULL;
+	SFB_MUTABLE const gchar *err = NULL;
 
 	sfb_global_init();
 	if (!crypto_ok) {
 		if (errmsg) *errmsg = "OpenSSL legacy provider (RC4/DES) is not available: NTLM cannot work";
 		return NULL;
 	}
-	run_sync(^{
-		struct sipe_core_public *pub;
-		const gchar *login = (config->login && *config->login) ? config->login : NULL;
-
-		global_debug = config->debug;
-		pub = sipe_core_allocate(config->signin,
-					 FALSE, /* SSO: not yet (needs GSSAPI) */
-					 login,
-					 config->password,
-					 NULL, NULL, /* EWS email / URL: autodiscover */
-					 &err);
-		if (!pub) return;
-
-		sfb_client *c = g_new0(sfb_client, 1);
-		c->public = pub;
-		c->backend.client = c;
-		pub->backend_private = &c->backend;
-		c->cb = cb;
-		c->cb_ctx = ctx;
-		c->debug = config->debug;
-		c->transport = config->transport;
-		c->auth = config->auth;
-		c->server = (config->server && *config->server) ? g_strdup(config->server) : NULL;
-		c->port = (config->port && *config->port) ? g_strdup(config->port) : NULL;
-		c->user_agent = (config->user_agent && *config->user_agent) ? g_strdup(config->user_agent) : NULL;
-		c->activity = SIPE_ACTIVITY_AVAILABLE;
-		c->valid = TRUE;
-		c->next_search_token = 1;
-		log_cb = cb; log_ctx = ctx;
-		g_free(log_secret);
-		log_secret = g_strdup(config->password);
-		if (config->debug && !log_file) log_file_open();
-		result = c;
-	});
+	SFB_SYNC({ result = allocate_client(config, cb, ctx, &err); });
 
 	if (!result && errmsg) *errmsg = err ? err : "Invalid sign-in name";
 	return result;
@@ -160,7 +204,7 @@ sfb_client *sfb_client_new(const sfb_config *config, sfb_event_cb cb, void *ctx,
 
 void sfb_client_connect(sfb_client *c)
 {
-	dispatch_async(sfb_queue(), ^{
+	SFB_ASYNC({
 		guint transport = c->transport;
 		if (transport == SIPE_TRANSPORT_AUTO && c->server)
 			transport = SIPE_TRANSPORT_TLS;
@@ -174,7 +218,7 @@ void sfb_core_deregister(struct sipe_core_public *sipe_public);   /* vendor patc
 void sfb_client_deregister(sfb_client *c)
 {
 	if (!c) return;
-	run_sync(^{
+	SFB_SYNC({
 		if (c->valid) {
 			SIPE_DEBUG_INFO_NOFORMAT("deregister: signing out before sleep");
 			sfb_core_deregister(c->public);
@@ -185,13 +229,25 @@ void sfb_client_deregister(sfb_client *c)
 void sfb_client_free(sfb_client *c)
 {
 	if (!c) return;
-	run_sync(^{
+#ifdef SFB_QT_MEDIA
+    media_queue_drain();
+#endif
+	SFB_SYNC({
 		c->valid = FALSE;
 		c->cb = NULL; /* no more events */
-		if (log_ctx == c->cb_ctx) { log_cb = NULL; log_ctx = NULL; }
+		if (log_ctx == c->cb_ctx) {
+			log_cb = NULL;
+			log_ctx = NULL;
+			g_clear_pointer(&log_secret, g_free);
+		}
 		if (log_file) { fclose(log_file); log_file = NULL; }
 		if (ask_client == c) ask_client = NULL;
-		sipe_core_deallocate(c->public);
+        sipe_core_deallocate(c->public);
+#ifdef SFB_QT_MEDIA
+        /* Teardown can enqueue final stream callbacks that still check the
+         * client's live-call list. Run them before releasing the client. */
+        media_queue_drain();
+#endif
 		sfb_transports_shutdown(c);
 		sfb_timers_shutdown(c);
 		sfb_dns_shutdown(c);
@@ -232,7 +288,7 @@ static gchar *normalize_uri(const char *who)
 
 #define ASYNC(body) do { \
 	if (!c) return; \
-	dispatch_async(sfb_queue(), ^{ if (c->valid) { body; } }); \
+	SFB_ASYNC({ if (c->valid) { body; } }); \
 } while (0)
 
 void sfb_set_status(sfb_client *c, unsigned activity, const char *note)
@@ -301,13 +357,13 @@ void sfb_buddy_get_info(sfb_client *c, const char *uri_in)
 int64_t sfb_search(sfb_client *c, const char *given_name, const char *surname,
 		   const char *email, const char *sipid, const char *company)
 {
-	__block int64_t token = 0;
+	SFB_MUTABLE int64_t token = 0;
 	if (!c) return 0;
 	gchar *g = g_strdup(given_name), *s = g_strdup(surname), *e = g_strdup(email),
 	      *u = g_strdup(sipid), *co = g_strdup(company);
-	run_sync(^{ token = c->next_search_token++; });
+	SFB_SYNC({ token = c->next_search_token++; });
 	/* not ASYNC(): its "return;" does not fit a function returning a value */
-	dispatch_async(sfb_queue(), ^{
+	SFB_ASYNC({
 		if (c->valid)
 			sipe_core_buddy_search(c->public,
 					       (struct sipe_backend_search_token *) GINT_TO_POINTER((gint) token),
@@ -322,11 +378,11 @@ void sfb_core_buddy_search_text(struct sipe_core_public *sipe_public,
 
 int64_t sfb_search_text(sfb_client *c, const char *text)
 {
-	__block int64_t token = 0;
+	SFB_MUTABLE int64_t token = 0;
 	if (!c || !text) return 0;
 	gchar *t = g_strdup(text);
-	run_sync(^{ token = c->next_search_token++; });
-	dispatch_async(sfb_queue(), ^{
+	SFB_SYNC({ token = c->next_search_token++; });
+	SFB_ASYNC({
 		if (c->valid)
 			sfb_core_buddy_search_text(c->public,
 						   (struct sipe_backend_search_token *) GINT_TO_POINTER((gint) token), t);
@@ -383,6 +439,16 @@ void sfb_conf_join(sfb_client *c, const char *link, bool audio)
 	});
 }
 
+#ifdef HAVE_VV
+void sfb_core_conf_call(struct sipe_core_public *sipe_public, const gchar *who);
+
+void sfb_call_in_new_chat(sfb_client *c, const char *uri_in)
+{
+	if (!c || !uri_in) return;
+	gchar *uri = normalize_uri(uri_in);
+	ASYNC({ sfb_core_conf_call(c->public, uri); g_free(uri); });
+}
+
 void sfb_conf_audio(sfb_client *c, void *chat)
 {
 	ASYNC({
@@ -391,6 +457,7 @@ void sfb_conf_audio(sfb_client *c, void *chat)
 	});
 }
 
+#endif
 void sfb_chat_leave(sfb_client *c, void *chat)
 {
 	ASYNC({
@@ -419,8 +486,8 @@ gboolean sipe_backend_debug_enabled(void)
 static gchar *redact(const gchar *msg)
 {
 	static GRegex *auth, *pw, *assertion, *cookie;
-	static dispatch_once_t once;
-	dispatch_once(&once, ^{
+	static gsize once;
+	if (g_once_init_enter(&once)) {
 		/* Authorization / Proxy-Authorization: keep scheme, drop credentials */
 		auth = g_regex_new("^((?:Proxy-)?Authorization:\\s*\\S+).*$",
 				   G_REGEX_RAW | G_REGEX_CASELESS | G_REGEX_MULTILINE, 0, NULL);
@@ -432,7 +499,8 @@ static gchar *redact(const gchar *msg)
 					G_REGEX_RAW | G_REGEX_CASELESS | G_REGEX_DOTALL, 0, NULL);
 		cookie = g_regex_new("^((?:Set-)?Cookie:|X-MS-WebTicket:).*$",
 				     G_REGEX_RAW | G_REGEX_CASELESS | G_REGEX_MULTILINE, 0, NULL);
-	});
+		g_once_init_leave(&once, 1);
+	}
 	/* RAW: log lines may carry non-UTF-8 bodies (e.g. windows-1251 error pages).
 	 * Any failure yields a placeholder, never the unredacted text. */
 	const gchar *fail = "[log line dropped: redaction failed]";
@@ -454,17 +522,34 @@ static gchar *redact(const gchar *msg)
 
 static void log_file_open(void)
 {
-	gchar *dir = g_build_filename(g_get_home_dir(), "Library", "Logs", "BizLink", NULL);
+#ifndef SFB_PORTABLE
+	/* BIZLINK_LOG_DIR keeps tests away from the user's own log */
+	const gchar *override = g_getenv("BIZLINK_LOG_DIR");
+	gchar *dir = override && *override ? g_strdup(override)
+		: g_build_filename(g_get_home_dir(), "Library", "Logs", "BizLink", NULL);
 	g_mkdir_with_parents(dir, 0700);
 	gchar *path = g_build_filename(dir, "sipe.log", NULL);
-	/* keep the previous sign-in's log (e.g. a failed attempt before a good one) */
-	gchar *prev = g_build_filename(dir, "sipe.prev.log", NULL);
-	(void) rename(path, prev);
-	g_free(prev);
-	int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
-	log_file = fd >= 0 ? fdopen(fd, "w") : NULL;
+	/* A new log once per app launch, the previous one kept as sipe.prev.log.
+	 * A reconnect within the same launch appends: rotating there pushed what
+	 * led up to the disconnect out of sipe.log (and, after a second
+	 * reconnect, out of sipe.prev.log too). Past 50 MB it rotates anyway. */
+	static gboolean opened_before;
+	GStatBuf st;
+	gboolean append = opened_before && g_stat(path, &st) == 0 &&
+			  st.st_size < 50 * 1024 * 1024;
+	opened_before = TRUE;
+	if (!append) {
+		gchar *prev = g_build_filename(dir, "sipe.prev.log", NULL);
+		(void) rename(path, prev);
+		g_free(prev);
+	}
+	int fd = open(path, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0600);
+	log_file = fd >= 0 ? fdopen(fd, append ? "a" : "w") : NULL;
+	if (log_file && append)
+		fputs("\n---------------- reconnect ----------------\n", log_file);
 	g_free(path);
 	g_free(dir);
+#endif
 }
 
 void sipe_backend_debug_literal(sipe_debug_level level, const gchar *msg);
@@ -485,10 +570,11 @@ void sipe_backend_debug_literal(sipe_debug_level level, const gchar *msg)
 			g_free(ts);
 			g_date_time_unref(now);
 		}
-		if (log_cb) {
+		const gboolean shown = level < SIPE_DEBUG_LEVEL_INFO || ui_debug;
+		if (log_cb && shown) {
 			sfb_event ev = { SFB_EV_LOG, safe, NULL, NULL, NULL, level, 0, NULL };
 			log_cb(log_ctx, &ev);
-		} else {
+		} else if (!log_cb && shown) {
 			g_printerr("[sipe %d] %s\n", level, safe);
 		}
 		g_free(safe);
@@ -535,8 +621,23 @@ void sipe_backend_connection_completed(struct sipe_core_public *sipe_public)
 	/* sip_name is only the user part: report the full own URI */
 	gchar *self = g_strdup_printf("sip:%s@%s", sipe_public->sip_name, sipe_public->sip_domain);
 	sfb_emit(c, SFB_EV_CONNECTED, self, NULL, NULL, NULL, 0, 0, NULL);
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit_cached_self_photo(c, self);
+#endif
 	g_free(self);
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	/* Subsequent status events only fire when the initial activity changes. */
+	sfb_emit(c, SFB_EV_SELF_STATUS, c->note, NULL, NULL, NULL, c->activity, 0, NULL);
+#endif
 }
+
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+void sfb_im_accepted(struct sipe_core_public *pub, const gchar *peer,
+                     const gchar *method, int code)
+{
+	sfb_emit(sfb_client_of(pub), SFB_EV_IM_ACCEPTED, peer, method, NULL, NULL, code, 0, NULL);
+}
+#endif
 
 void sipe_backend_connection_error(struct sipe_core_public *sipe_public,
 				   sipe_connection_error error, const gchar *msg)
@@ -843,11 +944,11 @@ void sipe_backend_chat_session_destroy(struct sipe_backend_chat_session *bs)
 {
 	struct sfb_chat *ch = CHAT(bs);
 	sfb_client *c = ch ? chat_owner(ch) : NULL;
-	if (!ch) return;
-	if (c) {
-		sfb_emit(c, SFB_EV_CHAT_CLOSED, NULL, NULL, NULL, NULL, 0, 0, ch);
-		c->chats = g_list_remove(c->chats, ch);
-	}
+	/* Lookup does not dereference the handle. Ignore callbacks for handles
+	 * already released by client teardown. */
+	if (!c) return;
+	sfb_emit(c, SFB_EV_CHAT_CLOSED, NULL, NULL, NULL, NULL, 0, 0, ch);
+	c->chats = g_list_remove(c->chats, ch);
 	chat_free(ch);
 }
 

@@ -26,14 +26,26 @@ struct sfb_transport {
 	transport_error_cb *error;
 	gboolean is_valid;       /* FALSE after disconnect requested */
 	gboolean ready;
-	gboolean timer_armed;    /* connect timeout pending: it frees t if cancelled meanwhile */
+	int timers;              /* pending dispatch_after blocks: the last one frees t if cancelled meanwhile */
 	gboolean cancelled;
+	gboolean viable;
+	unsigned viability;      /* bumped on each viability change, so a stale check does nothing */
 	gchar *local_ip;
 };
 
 /* TCP connect plus TLS handshake; a host that accepts TCP but never answers TLS
  * would otherwise keep sign-in hanging indefinitely. */
 #define SFB_CONNECT_TIMEOUT_SEC 20
+
+/* A dead connection must be noticed within about a minute: the server already
+ * shows the user offline, while the client would wait for the SIP keepalive
+ * (minutes) and then for TCP to give up (more minutes). */
+#define SFB_KEEPALIVE_IDLE_SEC 20
+#define SFB_KEEPALIVE_INTERVAL_SEC 10
+#define SFB_KEEPALIVE_COUNT 3
+#define SFB_DROP_UNACKED_SEC 45
+/* How long the network may be gone before the connection is given up. */
+#define SFB_NOT_VIABLE_SEC 10
 
 #define T(conn) ((struct sfb_transport *)(conn))
 
@@ -50,6 +62,18 @@ static void transport_fail(struct sfb_transport *t, const char *msg)
 	if (!t->is_valid) return;
 	SIPE_DEBUG_ERROR("transport error: %s", msg);
 	t->error(&t->public, msg);
+}
+
+/* Runs body on the transport queue after a delay, unless t was cancelled meanwhile. */
+static void transport_after(struct sfb_transport *t, int seconds, void (^body)(void))
+{
+	t->timers++;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) seconds * NSEC_PER_SEC),
+		       sfb_queue(), ^{
+		t->timers--;
+		if (t->cancelled) { if (!t->timers) transport_destroy(t); return; }
+		body();
+	});
 }
 
 /* Human-readable text for Network.framework errors (g_free result). */
@@ -155,14 +179,19 @@ struct sipe_transport_connection *sipe_backend_transport_connect(struct sipe_cor
 	g_snprintf(port, sizeof port, "%u", setup->server_port);
 	nw_endpoint_t endpoint = nw_endpoint_create_host(setup->server_name, port);
 
+	nw_parameters_configure_protocol_block_t tcp_options = ^(nw_protocol_options_t tcp) {
+		nw_tcp_options_set_enable_keepalive(tcp, true);
+		nw_tcp_options_set_keepalive_idle_time(tcp, SFB_KEEPALIVE_IDLE_SEC);
+		nw_tcp_options_set_keepalive_interval(tcp, SFB_KEEPALIVE_INTERVAL_SEC);
+		nw_tcp_options_set_keepalive_count(tcp, SFB_KEEPALIVE_COUNT);
+		nw_tcp_options_set_retransmit_connection_drop_time(tcp, SFB_DROP_UNACKED_SEC);
+	};
 	nw_parameters_t params;
 	if (setup->type == SIPE_TRANSPORT_TLS) {
 		/* System trust store: install the corporate root CA in Keychain if needed. */
-		params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DEFAULT_CONFIGURATION,
-							 NW_PARAMETERS_DEFAULT_CONFIGURATION);
+		params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DEFAULT_CONFIGURATION, tcp_options);
 	} else if (setup->type == SIPE_TRANSPORT_TCP) {
-		params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL,
-							 NW_PARAMETERS_DEFAULT_CONFIGURATION);
+		params = nw_parameters_create_secure_tcp(NW_PARAMETERS_DISABLE_PROTOCOL, tcp_options);
 	} else {
 		nw_release(endpoint);
 		setup->error(&t->public, "Unsupported transport type");
@@ -199,19 +228,30 @@ struct sipe_transport_connection *sipe_backend_transport_connect(struct sipe_cor
 			break;
 		}
 		case nw_connection_state_cancelled:
-			/* final state: no more callbacks reference t (except the connect timer) */
-			if (t->timer_armed) t->cancelled = TRUE;
+			/* final state: no more callbacks reference t (except pending timers) */
+			if (t->timers) t->cancelled = TRUE;
 			else transport_destroy(t);
 			break;
 		default:
 			break;
 		}
 	});
-	t->timer_armed = TRUE;
-	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t) SFB_CONNECT_TIMEOUT_SEC * NSEC_PER_SEC),
-		       sfb_queue(), ^{
-		t->timer_armed = FALSE;
-		if (t->cancelled) { transport_destroy(t); return; }
+	/* The network under the connection went away (Wi-Fi dropped, address
+	 * changed). If it does not come back soon, reconnect instead of waiting
+	 * for TCP to notice. */
+	t->viable = TRUE;
+	nw_connection_set_viability_changed_handler(t->conn, ^(bool viable) {
+		if (!t->is_valid || !t->ready) return;
+		t->viable = viable;
+		unsigned change = ++t->viability;
+		SIPE_DEBUG_INFO("transport: connection %s", viable ? "viable again" : "not viable");
+		if (viable) return;
+		transport_after(t, SFB_NOT_VIABLE_SEC, ^{
+			if (t->is_valid && !t->viable && t->viability == change)
+				transport_fail(t, "Нет подключения к сети");
+		});
+	});
+	transport_after(t, SFB_CONNECT_TIMEOUT_SEC, ^{
 		if (t->is_valid && !t->ready)
 			transport_fail(t, "Сервер не отвечает");
 	});

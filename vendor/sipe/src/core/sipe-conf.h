@@ -145,6 +145,11 @@ sipe_conf_cancel_unaccepted(struct sipe_core_private *sipe_private,
 gchar *
 sipe_conf_build_uri(const gchar *focus_uri, const gchar *session_type);
 
+/* SfbMac: see sipe-conf.c */
+gchar *
+sfb_conf_call_result(struct sipe_core_private *sipe_private,
+		     const gchar *av_uri, gboolean joined);
+
 /**
  * Invokes when we leave conversation.
  * Usually by closing chat wingow.

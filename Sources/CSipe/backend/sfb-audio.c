@@ -5,6 +5,7 @@
  */
 #include "sfb-audio.h"
 
+#ifndef SFB_QT_MEDIA
 #include <AudioToolbox/AudioToolbox.h>
 #include <dispatch/dispatch.h>
 #include <os/lock.h>
@@ -216,6 +217,7 @@ void sfb_audio_set_muted(struct sfb_audio *a, bool muted)
 	if (a) atomic_store(&a->muted, muted);
 }
 
+#endif
 /* ---------------- G.711 (ITU-T reference algorithm) ---------------- */
 
 uint8_t sfb_g711_ulaw_encode(int16_t s)
@@ -259,7 +261,9 @@ int16_t sfb_g711_alaw_decode(uint8_t a)
 	return (int16_t) (sign ? v : -v);
 }
 
+#ifndef SFB_QT_MEDIA
 unsigned sfb_audio_underruns(const struct sfb_audio *a)
 {
 	return a ? a->underruns : 0;
 }
+#endif

@@ -174,6 +174,12 @@ void process_incoming_info(struct sipe_core_private *sipe_private,
 	from = sipmsg_parse_from_address(msg);
 	session = sipe_session_find_chat_or_im(sipe_private, callid, from);
 	if (!session) {
+		/* SfbMac patch: answer, as RFC 3261 says, instead of leaving the
+		 * sender's transaction open (a typing notice into a conversation
+		 * from before our restart): the sender may take silence for a
+		 * dead connection. */
+		sip_transport_response(sipe_private, msg, 481,
+				       "Call Leg/Transaction Does Not Exist", NULL);
 		g_free(from);
 		return;
 	}

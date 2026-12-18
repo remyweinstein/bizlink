@@ -30,6 +30,9 @@
 #include <string.h>
 
 #include <glib.h>
+#ifdef SFB_QT_MEDIA
+#include <openssl/rand.h>
+#endif
 
 #include "sipe-common.h"
 #include "sipmsg.h"
@@ -1262,6 +1265,40 @@ void sipe_media_hangup(struct sipe_media_call_private *call_private)
 	}
 }
 
+/* SfbMac: the direct call that replaces a refused conversation audio */
+struct sfb_direct_call {
+	gchar *who;
+	guint tries;
+};
+
+static void
+sfb_direct_call_free(gpointer data)
+{
+	struct sfb_direct_call *call = data;
+	g_free(call->who);
+	g_free(call);
+}
+
+static void
+sfb_direct_call_cb(struct sipe_core_private *sipe_private, gpointer data)
+{
+	struct sfb_direct_call *call = data;
+
+	/* the refused attempt may take a moment to go away */
+	if (sipe_core_media_get_call(SIPE_CORE_PUBLIC)) {
+		if (call->tries < 20) {
+			struct sfb_direct_call *again = g_new0(struct sfb_direct_call, 1);
+			again->who = g_strdup(call->who);
+			again->tries = call->tries + 1;
+			sipe_schedule_mseconds(sipe_private, "<+sfb-direct-call>", again,
+					       250, sfb_direct_call_cb, sfb_direct_call_free);
+		}
+		return;
+	}
+	SIPE_DEBUG_INFO("sfb_direct_call_cb: calling %s directly", call->who);
+	sipe_core_media_initiate_call(SIPE_CORE_PUBLIC, call->who, FALSE);
+}
+
 static gint
 ssrc_range_compare(const struct ssrc_range *a, const struct ssrc_range *b)
 {
@@ -1440,7 +1477,12 @@ sipe_media_stream_add(struct sipe_media_call *call, const gchar *id,
 	if (get_encryption_policy(sipe_private) != SIPE_ENCRYPTION_POLICY_REJECTED) {
 		/* SfbMac patch: SRTP master key from a CSPRNG, not rand() seeded with time() */
 		stream_private->encryption_key = g_new0(guchar, SIPE_SRTP_KEY_LEN);
-		arc4random_buf(stream_private->encryption_key, SIPE_SRTP_KEY_LEN);
+#ifdef SFB_QT_MEDIA
+        if (RAND_bytes(stream_private->encryption_key, SIPE_SRTP_KEY_LEN) != 1)
+            g_error("No secure random source");
+#else
+        arc4random_buf(stream_private->encryption_key, SIPE_SRTP_KEY_LEN);
+#endif
 		stream_private->encryption_key_id = 1;
 		// We don't know yet whether the stream will be
 		// encrypted or not. Enable the require-encryption
@@ -2086,6 +2128,22 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 	}
 
 	if (msg->response >= 400) {
+		/* SfbMac: a call in a new conversation whose audio the server
+		 * refused (e.g. 3110, AllowIPAudio=False): call the person
+		 * directly, without an error, once this attempt is gone. */
+		gchar *direct = sfb_conf_call_result(sipe_private, with, FALSE);
+		if (direct) {
+			struct sfb_direct_call *call = g_new0(struct sfb_direct_call, 1);
+			call->who = direct;
+			sipe_media_send_ack(sipe_private, msg, trans);
+			sipe_media_hangup(call_private);
+			sipe_schedule_mseconds(sipe_private, "<+sfb-direct-call>", call,
+					       300, sfb_direct_call_cb, sfb_direct_call_free);
+			return TRUE;
+		}
+	}
+
+	if (msg->response >= 400) {
 		// An error occurred
 		const gchar *title;
 		GString *desc = g_string_new("");
@@ -2215,6 +2273,8 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 	stream_schedule_timeout(SIPE_MEDIA_CALL);
 	call_schedule_cancel_request_timeout(SIPE_MEDIA_CALL);
 	sipe_media_send_ack(sipe_private, msg, trans);
+	/* SfbMac: our audio is in the new conversation: now ring the person */
+	g_free(sfb_conf_call_result(sipe_private, with, TRUE));
 
 	return TRUE;
 

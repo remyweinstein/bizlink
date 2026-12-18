@@ -1,0 +1,21 @@
+--- a/agent/conncheck.c	2026-12-18 15:21:27
++++ b/agent/conncheck.c	2026-12-18 15:21:27
+@@ -1387,9 +1387,16 @@
+       if (component->selected_pair.local != NULL) {
+ 	CandidatePair *p = &component->selected_pair;
+ 
+-        /* Disable keepalive checks on TCP candidates unless explicitly enabled */
++        /* Disable keepalive checks on TCP candidates unless explicitly enabled.
++         * BizLink: except toward a Microsoft Edge (OC2007/OC2007R2). Nothing
++         * refreshes a TURN-over-TCP allocation in that mode, and with no STUN
++         * on the relayed session the Edge ends it after about 60 seconds, in
++         * the middle of a file transfer. Binding indications need no answer,
++         * so a silent peer cannot fail the pair. */
+         if (p->local->c.transport != NICE_CANDIDATE_TRANSPORT_UDP &&
+-            !NICE_AGENT_DO_KEEPALIVE_CONNCHECKS (agent))
++            !NICE_AGENT_DO_KEEPALIVE_CONNCHECKS (agent) &&
++            agent->compatibility != NICE_COMPATIBILITY_OC2007 &&
++            agent->compatibility != NICE_COMPATIBILITY_OC2007R2)
+           continue;
+ 
+         if (p->keepalive.next_tick) {

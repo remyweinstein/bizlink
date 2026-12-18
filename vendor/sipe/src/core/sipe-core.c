@@ -487,7 +487,7 @@ void sipe_core_deallocate(struct sipe_core_public *sipe_public)
 
 	sipe_buddy_free(sipe_private);
 	g_hash_table_destroy(sipe_private->our_publications);
-	g_hash_table_destroy(sipe_private->user_state_publications);
+	g_clear_pointer(&sipe_private->user_state_publications, g_hash_table_destroy);
 	g_hash_table_destroy(sipe_private->media_calls);
 	sipe_subscriptions_destroy(sipe_private);
 	sipe_group_free(sipe_private);

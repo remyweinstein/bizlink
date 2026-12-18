@@ -2298,7 +2298,7 @@ void sipe_ocs2007_process_roaming_self(struct sipe_core_private *sipe_private,
 				if (xn_body) {
 					char *tmp;
 
-					publication->note = g_markup_escape_text((tmp = sipe_xml_data(xn_body)), -1);
+					publication->note = (tmp = sipe_xml_data(xn_body)) ? g_markup_escape_text(tmp, -1) : NULL;
 					g_free(tmp);
 					if (publish_time >= sipe_private->note_since) {
 						g_free(sipe_private->note);
@@ -2543,6 +2543,16 @@ void sipe_ocs2007_process_roaming_self(struct sipe_core_private *sipe_private,
 			/* not offline */
 			sipe_status_set_token(sipe_private,
 					      sipe_ocs2007_status_from_legacy_availability(aggreg_avail, activity_token));
+		} else if (aggreg_avail < SIPE_OCS2007_AVAILABILITY_OFFLINE) {
+			/* SfbMac patch: 18000 means "no endpoint signed in". We are
+			 * signed in, so it is the stale aggregate left by our previous
+			 * connection (it arrives after a reconnect). Switching to
+			 * invisible here published "Appear offline" (18500) and the
+			 * user stayed offline for everyone until they changed it by
+			 * hand. Keep our own status. */
+			SIPE_DEBUG_INFO("sipe_ocs2007_process_roaming_self: ignoring stale aggregate availability %d",
+					aggreg_avail);
+			do_update_status = FALSE;
 		} else {
 			/* do not let offline status switch us off */
 			sipe_status_set_activity(sipe_private,

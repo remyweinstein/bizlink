@@ -248,12 +248,28 @@ static gchar *photo_path(const gchar *who, const gchar *ext)
 	gchar *lower = g_ascii_strdown(who, -1);
 	gchar *sum = g_compute_checksum_for_string(G_CHECKSUM_SHA1, lower, -1);
 	gchar *name = g_strconcat(sum, ext, NULL);
-	gchar *path = g_build_filename(g_get_home_dir(), "Library", "Caches", "BizLink", "photos", name, NULL);
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+    gchar *path = g_build_filename(g_get_user_cache_dir(), "BizLink", "photos", name, NULL);
+#else
+    gchar *path = g_build_filename(g_get_home_dir(), "Library", "Caches", "BizLink", "photos", name, NULL);
+#endif
 	g_free(name);
 	g_free(sum);
 	g_free(lower);
 	return path;
 }
+
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+/* Our own URI may not be a roster entry. In that case the core never
+ * asks for its photo hash, even when the image is already on disk. */
+void sfb_emit_cached_self_photo(sfb_client *c, const gchar *uri)
+{
+	gchar *img = photo_path(uri, ".img");
+	if (g_file_test(img, G_FILE_TEST_IS_REGULAR))
+		sfb_emit(c, SFB_EV_PHOTO, uri, img, NULL, NULL, 0, 0, NULL);
+	g_free(img);
+}
+#endif
 
 gboolean sipe_backend_uses_photo(void)
 {
@@ -299,8 +315,12 @@ const gchar *sipe_backend_buddy_get_photo_hash(struct sipe_core_public *sipe_pub
 	if (!found->photo_hash) {
 		gchar *hp = photo_path(who, ".hash"), *img = photo_path(who, ".img");
 		gchar *hash = NULL;
-		if (g_file_test(img, G_FILE_TEST_EXISTS) && g_file_get_contents(hp, &hash, NULL, NULL))
-			found->photo_hash = hash;
+		if (g_file_test(img, G_FILE_TEST_EXISTS) && g_file_get_contents(hp, &hash, NULL, NULL)) {
+            found->photo_hash = hash;
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+            sfb_emit(c, SFB_EV_PHOTO, who, img, NULL, NULL, 0, 0, NULL);
+#endif
+        }
 		g_free(hp);
 		g_free(img);
 	}
@@ -384,7 +404,7 @@ void sipe_backend_buddy_tooltip_add(SIPE_UNUSED_PARAMETER struct sipe_core_publi
 				    SIPE_UNUSED_PARAMETER const gchar *description,
 				    SIPE_UNUSED_PARAMETER const gchar *value) {}
 
-/* menus are built natively in SwiftUI */
+/* menus are built by the client UI */
 struct sipe_backend_buddy_menu *sipe_backend_buddy_menu_start(SIPE_UNUSED_PARAMETER struct sipe_core_public *p) { return NULL; }
 struct sipe_backend_buddy_menu *sipe_backend_buddy_menu_add(SIPE_UNUSED_PARAMETER struct sipe_core_public *p,
 							    struct sipe_backend_buddy_menu *menu,

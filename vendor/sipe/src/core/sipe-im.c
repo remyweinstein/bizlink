@@ -48,6 +48,11 @@
 #include "sipe-utils.h"
 #include "sipe-xml.h"
 
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+void sfb_im_accepted(struct sipe_core_public *pub, const gchar *peer,
+                     const gchar *method, int code);
+#endif
+
 /*
  * Hash key template for unconfirmed messages
  *
@@ -177,7 +182,7 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 		/* cancel file transfer as rejected by server */
 		if (msg->response == 606 &&	/* Not acceptable all. */
 		    warning == 309 &&		/* Message contents not allowed by policy */
-		    message && g_str_has_prefix(message->content_type, "text/x-msmsgsinvite"))
+		    message && message->content_type && g_str_has_prefix(message->content_type, "text/x-msmsgsinvite"))
 		{
 			GSList *parsed_body = sipe_ft_parse_msg_body(message->body);
 			sipe_ft_incoming_cancel(dialog, parsed_body);
@@ -241,6 +246,10 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 
 	if(g_slist_find_custom(dialog->supported, "ms-text-format", (GCompareFunc)g_ascii_strcasecmp)) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_invite_response: remote system accepted message in INVITE");
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+		if (!session->chat_session && sipmsg_find_header(request_msg, "ms-text-format"))
+			sfb_im_accepted(SIPE_CORE_PUBLIC, with, "INVITE", msg->response);
+#endif
 		sipe_session_dequeue_message(session);
 	}
 
@@ -327,7 +336,7 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 		const gchar *msgr = "";
 		gchar *tmp = NULL;
 
-		if (!g_str_has_prefix(content_type, "text/x-msmsgsinvite")) {
+		if (!content_type || !g_str_has_prefix(content_type, "text/x-msmsgsinvite")) {
 			char *msgformat = NULL;
 			gchar *msgr_value;
 
@@ -471,7 +480,7 @@ process_message_response(struct sipe_core_private *sipe_private,
 		/* cancel file transfer as rejected by server */
 		if (msg->response == 606 &&	/* Not acceptable all. */
 		    warning == 309 &&		/* Message contents not allowed by policy */
-		    message && g_str_has_prefix(message->content_type, "text/x-msmsgsinvite"))
+		    message && message->content_type && g_str_has_prefix(message->content_type, "text/x-msmsgsinvite"))
 		{
 			GSList *parsed_body = sipe_ft_parse_msg_body(msg->body);
 			sipe_ft_incoming_cancel(dialog, parsed_body);
@@ -499,6 +508,10 @@ process_message_response(struct sipe_core_private *sipe_private,
 		ret = FALSE;
 	} else {
 		const gchar *message_id = sipmsg_find_header(msg, "Message-Id");
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+		if (!session->chat_session && message && msg->response >= 200 && msg->response < 300)
+			sfb_im_accepted(SIPE_CORE_PUBLIC, with, "MESSAGE", msg->response);
+#endif
 		if (message_id) {
 			g_hash_table_insert(session->conf_unconfirmed_messages, g_strdup(message_id), g_strdup(message->body));
 			SIPE_DEBUG_INFO("process_message_response: added message with id %s to conf_unconfirmed_messages(count=%d)",
@@ -579,7 +592,7 @@ static void sipe_im_send_message(struct sipe_core_private *sipe_private,
 	if (content_type == NULL)
 		content_type = "text/plain";
 
-	if (!g_str_has_prefix(content_type, "text/x-msmsgsinvite")) {
+	if (!content_type || !g_str_has_prefix(content_type, "text/x-msmsgsinvite")) {
 		char *msgformat = NULL;
 		gchar *msgr_value;
 

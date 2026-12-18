@@ -1,102 +1,49 @@
 #!/bin/sh
-# Builds a self-contained BizLink.app for testers: release build, the dylibs
-# from deps/prefix (scripts/build-deps.sh, built for macOS 14) copied into
-# Contents/Frameworks with their install names rewritten, everything signed,
-# zipped into dist/BizLink-<version>.zip.
-#
-# Limits: Apple Silicon only, macOS 14+ (see "minos" in the output). Not
-# notarized: testers open it once with right-click → Open (see README-testers).
-set -e
+# Package the Qt macOS application and its runtime libraries.
+set -eu
 cd "$(dirname "$0")/.."
-. scripts/env.sh
-[ -f deps/prefix/lib/libglib-2.0.0.dylib ] || { echo "run scripts/build-deps.sh first" >&2; exit 1; }
 
-VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Sources/SfbMac/Info.plist)
-swift build -c release --product SfbMac
+QT_ROOT="${QT_ROOT_DIR:-$PWD/.build/qt}"
+DEPLOY="$QT_ROOT/bin/macdeployqt"
+PROVIDER="$PWD/deps/prefix/lib/ossl-modules/legacy.dylib"
+[ -x "$DEPLOY" ] || { echo "Set QT_ROOT_DIR to the Qt macOS SDK" >&2; exit 1; }
+[ -f "$PROVIDER" ] || { echo "Run scripts/build-deps.sh first" >&2; exit 1; }
 
-APP=dist/BizLink.app
-FW="$APP/Contents/Frameworks"
-rm -rf dist
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" "$FW"
-cp .build/release/SfbMac "$APP/Contents/MacOS/BizLink"
-cp Sources/SfbMac/Info.plist "$APP/Contents/Info.plist"
-cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+BUILD_DIR=.build/qt-release
+BIZLINK_BUILD_DIR="$BUILD_DIR" BIZLINK_BUILD_TYPE=Release QT_ROOT_DIR="$QT_ROOT" scripts/make-app.sh
+VERSION=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' gui/apple/Info.plist)
+STAGE=$(mktemp -d)
+trap 'rm -rf "$STAGE"' EXIT
+APP="$STAGE/BizLink.app"
+FRAMEWORKS="$APP/Contents/Frameworks"
+ditto "$BUILD_DIR/gui/BizLink.app" "$APP"
+"$DEPLOY" "$APP" -qmldir="$PWD/gui" -always-overwrite
+# Qt's style imports can pull in optional database drivers through QtSql.
+# BizLink stores its history locally as JSON and does not use these drivers.
+rm -rf "$APP/Contents/PlugIns/sqldrivers"
 
-# non-system dylibs a Mach-O file links to
-deps() {
-    otool -L "$1" | tail -n +2 | awk '{print $1}' |
-        grep -v -e '^/System/' -e '^/usr/lib/' -e '^@' || true
-}
-
-# copy every dependency, recursively, and point all references at @rpath
-queue="$APP/Contents/MacOS/BizLink"
-done_list=""
-while [ -n "$queue" ]; do
-    set -- $queue
-    f=$1; shift; queue="$*"
-    for d in $(deps "$f"); do
-        base=$(basename "$d")
-        real=$(cd "$(dirname "$d")" && pwd -P)/$(basename "$(readlink "$d" || echo "$d")")
-        [ -f "$real" ] || real="$d"
-        if [ ! -f "$FW/$base" ]; then
-            cp "$real" "$FW/$base"
-            chmod u+w "$FW/$base"
-            install_name_tool -id "@rpath/$base" "$FW/$base" 2>/dev/null
-            queue="$queue $FW/$base"
-        fi
-        install_name_tool -change "$d" "@rpath/$base" "$f" 2>/dev/null
+EXECUTABLE="$APP/Contents/MacOS/BizLink"
+otool -l "$EXECUTABLE" | awk '/cmd LC_RPATH/{getline; getline; if ($2 ~ /^\// && $2 !~ /^\/usr\/lib\//) print $2}' |
+    while IFS= read -r rpath; do
+        install_name_tool -delete_rpath "$rpath" "$EXECUTABLE"
     done
-    done_list="$done_list $f"
-done
-# OpenSSL loads the legacy provider (NTLM needs RC4/DES) as a module at run
-# time; sfb-client.c points it at Contents/Frameworks/ossl-modules
-mkdir -p "$FW/ossl-modules"
-cp deps/prefix/lib/ossl-modules/legacy.dylib "$FW/ossl-modules/"
-chmod u+w "$FW/ossl-modules/legacy.dylib"
-for d in $(deps "$FW/ossl-modules/legacy.dylib"); do
-    install_name_tool -change "$d" "@loader_path/../$(basename "$d")" "$FW/ossl-modules/legacy.dylib" 2>/dev/null
-done
-install_name_tool -add_rpath "@executable_path/../Frameworks" "$APP/Contents/MacOS/BizLink" 2>/dev/null || true
-for l in "$FW"/*.dylib; do
-    install_name_tool -add_rpath "@loader_path" "$l" 2>/dev/null || true
-done
 
-# nothing may still point into Homebrew or the build folders
-if otool -L "$APP/Contents/MacOS/BizLink" "$FW"/*.dylib "$FW"/ossl-modules/*.dylib | grep -q -e /opt/homebrew -e /Users/; then
-    echo "error: build paths left:" >&2
-    otool -L "$APP/Contents/MacOS/BizLink" "$FW"/*.dylib "$FW"/ossl-modules/*.dylib | grep -e /opt/homebrew -e /Users/ >&2
-    exit 1
-fi
+# NTLM needs the OpenSSL legacy provider, which is loaded at runtime.
+mkdir -p "$FRAMEWORKS/ossl-modules"
+MODULE="$FRAMEWORKS/ossl-modules/legacy.dylib"
+cp "$PROVIDER" "$MODULE"
+CRYPTO=$(otool -L "$MODULE" | awk '$1 ~ /\/libcrypto\.3\.dylib$/ {print $1; exit}')
+[ -n "$CRYPTO" ] && [ -f "$FRAMEWORKS/libcrypto.3.dylib" ] ||
+    { echo "Missing OpenSSL library for the NTLM provider" >&2; exit 1; }
+install_name_tool -change "$CRYPTO" '@loader_path/../libcrypto.3.dylib' "$MODULE"
 
-# sign inside out. Ad-hoc by default: an "Apple Development" certificate
-# carries the developer's e-mail and does not get past Gatekeeper on other
-# Macs anyway. With a Developer ID: BIZLINK_SIGN_ID="Developer ID Application: …"
-ID="${BIZLINK_SIGN_ID:--}"
-for l in "$FW"/*.dylib "$FW"/ossl-modules/*.dylib; do codesign --force --sign "$ID" "$l"; done
-codesign --force --sign "$ID" "$APP"
+python3 scripts/check-macos-bundle.py "$APP"
+scripts/sign-app.sh "$APP" --deep
 codesign --verify --deep --strict "$APP"
 
-MINOS=$(for l in "$FW"/*.dylib "$APP/Contents/MacOS/BizLink"; do
-    otool -l "$l" | awk '/LC_BUILD_VERSION/{f=1} f && /minos/{print $2; f=0}'
-done | sort -V | tail -1)
-
-ZIP="dist/BizLink-$VERSION.zip"
-ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
-cat > dist/README-testers.txt <<EOF
-BizLink $VERSION — клиент Skype for Business для macOS (тестовая сборка)
-
-Требования: Mac на Apple Silicon (M1 и новее), macOS $MINOS или новее.
-
-Установка:
-1. Распакуйте BizLink-$VERSION.zip и перенесите BizLink в «Программы».
-2. Первый запуск: щёлкните BizLink правой кнопкой → «Открыть» → «Открыть».
-   Сборка не заверена Apple, поэтому обычный двойной щелчок macOS заблокирует.
-   Если macOS всё равно не даёт открыть: Системные настройки → Конфиденциальность
-   и безопасность → внизу «BizLink заблокирован» → «Всё равно открыть».
-3. Войдите своей рабочей учётной записью Skype for Business.
-4. Разрешите доступ к микрофону, камере и записи экрана, когда macOS спросит.
-
-Журнал для разработчика: ~/Library/Logs/BizLink/sipe.log
-(пароль в нём не записывается). При ошибке пришлите этот файл.
-EOF
-echo "$ZIP (signed: $ID, needs macOS $MINOS, $(ls "$FW" | wc -l | tr -d ' ') bundled libraries)"
+ARCH=$(lipo -archs "$EXECUTABLE")
+ZIP="BizLink-$VERSION-macos-$ARCH.zip"
+mkdir -p dist
+ditto -c -k --sequesterRsrc --keepParent "$APP" "$STAGE/$ZIP"
+mv "$STAGE/$ZIP" "dist/$ZIP"
+echo "dist/$ZIP"

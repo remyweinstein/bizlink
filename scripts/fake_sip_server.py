@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Minimal fake SIP registrar for local smoke tests: answers REGISTER with an NTLM challenge, then 403."""
+"""Minimal fake SIP registrar for local smoke tests: answers REGISTER with an NTLM challenge, then 403 or a simulated 200."""
 import socket, sys
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 15060
 srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind(("127.0.0.1", port)); srv.listen(1)
-print("listening", port, flush=True)
+print("listening", srv.getsockname()[1], flush=True)
 conn, _ = srv.accept()
 n = 0
 buf = b""
-while n < 2:
+# The message fixture has no NTLM signing context. Accept the first REGISTER.
+message = "--message" in sys.argv
+while n < (1 if message else 2):
     data = conn.recv(65536)
     if not data: break
     buf += data
@@ -17,12 +19,102 @@ while n < 2:
     lines = req.decode(errors="replace").split("\r\n")
     print("REQ>", lines[0], flush=True)
     hdr = {l.split(":",1)[0].lower(): l.split(":",1)[1].strip() for l in lines[1:] if ":" in l}
+    if n == 1 and hdr.get("authorization", "").startswith("NTLM "):
+        print("NTLM response", flush=True)
     common = "".join(f"{k}: {hdr[k.lower()]}\r\n" for k in ("Via","From","To","Call-ID","CSeq") if k.lower() in hdr)
-    if n == 0:
+    if n == 0 and not message:
         resp = ("SIP/2.0 401 Unauthorized\r\n" + common +
                 'WWW-Authenticate: NTLM realm="SIP Communications Service", targetname="fake.local", version=4\r\n'
                 "Content-Length: 0\r\n\r\n")
+    elif "--accept" in sys.argv:
+        resp = "SIP/2.0 200 OK\r\n" + common + "Expires: 3600\r\nContent-Length: 0\r\n\r\n"
     else:
         resp = "SIP/2.0 403 Forbidden\r\n" + common + "Content-Length: 0\r\n\r\n"
     conn.sendall(resp.encode()); n += 1
-import time; time.sleep(1); conn.close()
+if message:
+    body = b"Local message"
+    conn.sendall((
+        "MESSAGE sip:test@example.org SIP/2.0\r\n"
+        "Via: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-local\r\n"
+        "From: <sip:sender@example.org>;tag=sender\r\n"
+        "To: <sip:test@example.org>;tag=test\r\n"
+        "Call-ID: local-im@example.org\r\n"
+        "CSeq: 1 MESSAGE\r\n"
+        "Content-Type: text/plain; charset=UTF-8\r\n"
+        f"Content-Length: {len(body)}\r\n\r\n"
+    ).encode() + body)
+    if "--readonly" in sys.argv:
+        # A typing notice into a conversation this client never had (sent to
+        # an earlier run): it must be answered, not left open.
+        info = b'<?xml version="1.0"?><KeyboardActivity> <status status="idle" /></KeyboardActivity>'
+        conn.sendall((
+            "INFO sip:test@example.org SIP/2.0\r\n"
+            "Via: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-stale\r\n"
+            "From: <sip:sender@example.org>;tag=old\r\n"
+            "To: <sip:test@example.org>;tag=gone\r\n"
+            "Call-ID: stale-dialog@example.org\r\n"
+            "CSeq: 11 INFO\r\n"
+            "Content-Type: application/xml\r\n"
+            f"Content-Length: {len(info)}\r\n\r\n"
+        ).encode() + info)
+    conn.settimeout(4)
+    if "--outbound" in sys.argv:
+        import base64
+        invites = 0
+        while True:
+            while b"\r\n\r\n" not in buf:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    break
+                buf += chunk
+            if b"\r\n\r\n" not in buf:
+                break
+            head, buf = buf.split(b"\r\n\r\n", 1)
+            lines = head.decode().split("\r\n")
+            fields = {k.lower(): v.strip() for k, v in
+                      (line.split(":", 1) for line in lines[1:] if ":" in line)}
+            size = int(fields.get("content-length", 0))
+            while len(buf) < size:
+                chunk = conn.recv(65536)
+                if not chunk:
+                    sys.exit("Truncated SIP body")
+                buf += chunk
+            buf = buf[size:]
+            if lines[0].startswith("MESSAGE "):
+                sys.exit("Unexpected additional MESSAGE")
+            if not lines[0].startswith("INVITE "):
+                continue
+            invites += 1
+            assert "sip:sender@example.org" in fields["to"]
+            payload = fields["ms-text-format"].split("ms-body=")[1]
+            assert base64.b64decode(payload).decode() == "Привет BizLink"
+            fields["to"] += ";tag=local"
+            headers = "".join(f"{k}: {fields[k.lower()]}\r\n"
+                              for k in ("Via", "From", "To", "Call-ID", "CSeq"))
+            conn.sendall(("SIP/2.0 200 OK\r\n" + headers +
+                          "Contact: <sip:sender@example.org>\r\n"
+                          "Supported: ms-text-format\r\nContent-Length: 0\r\n\r\n").encode())
+        assert invites == 1
+        print("Single INVITE accepted")
+        conn.close()
+        sys.exit(0)
+    while True:
+        chunk = conn.recv(65536)
+        if not chunk:
+            break
+        buf += chunk
+    if "--readonly" in sys.argv:
+        if b"private-draft" in buf or any(line.startswith((b"MESSAGE ", b"INVITE ", b"INFO "))
+                                         for line in buf.splitlines()):
+            sys.exit("Unexpected outgoing message or typing indication")
+        print("No outgoing IM")
+        if any(b"Call-ID: stale-dialog@example.org" in part and part.lstrip().startswith(b"SIP/2.0 481")
+               for part in buf.split(b"\r\n\r\n")):
+            print("Stale INFO answered")
+    if any(b"Call-ID: local-im@example.org" in part and b"CSeq: 1 MESSAGE" in part
+           and b"SIP/2.0 200 OK" in part for part in buf.split(b"\r\n\r\n")):
+        print("MESSAGE acknowledged")
+else:
+    import time
+    time.sleep(1)
+conn.close()

@@ -34,6 +34,13 @@
 #include <unistd.h>
 #endif
 
+#ifdef SFB_QT_MEDIA
+#include "channel.h"
+#else
+#define channel_close close
+#define channel_read read
+#define channel_write write
+#endif
 #include "sip-transport.h"
 #include "sipe-backend.h"
 #include "sipe-common.h"
@@ -95,7 +102,7 @@ sipe_file_transfer_lync_free(struct sipe_file_transfer_lync *ft_private)
 
 	if (ft_private->backend_pipe[our_pipe_end] != 0) {
 		// Backend is responsible for closing the pipe's other end.
-		close(ft_private->backend_pipe[our_pipe_end]);
+		channel_close(ft_private->backend_pipe[our_pipe_end]);
 	}
 
 	g_free(ft_private->file_name);
@@ -222,7 +229,9 @@ candidate_pairs_established_cb(struct sipe_media_stream *stream)
 static gboolean
 create_pipe(int pipefd[2])
 {
-#ifdef _WIN32
+#ifdef SFB_QT_MEDIA
+	return channel_new(pipefd);
+#elif defined(_WIN32)
 #error "Pipes not implemented for Windows"
 /* Those interested in porting the code may use Pidgin's wpurple_input_pipe() in
  * win32dep.c as an inspiration. */
@@ -315,7 +324,7 @@ read_cb(struct sipe_media_stream *stream)
 
 		buffer = ft_private->buffer + ft_private->buffer_read_pos;
 		len = ft_private->buffer_len - ft_private->buffer_read_pos;
-		written = write(ft_private->backend_pipe[1], buffer, len);
+		written = channel_write(ft_private->backend_pipe[1], buffer, len);
 
 		if (written > 0) {
 			ft_private->buffer_read_pos += written;
@@ -577,7 +586,7 @@ send_file_chunk(SIPE_UNUSED_PARAMETER GIOChannel *source,
 		return TRUE; /* G_SOURCE_CONTINUE */
 	}
 
-	bytes_read = read(ft_private->backend_pipe[0],
+	bytes_read = channel_read(ft_private->backend_pipe[0],
 			  ft_private->buffer, sizeof (ft_private->buffer));
 	if (bytes_read > 0) {
 		write_chunk(stream, SIPE_XDATA_DATA_CHUNK,

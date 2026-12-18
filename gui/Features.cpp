@@ -1,0 +1,670 @@
+// Desktop features shared by the Qt platforms. GPLv2+
+#include "Client.h"
+#include "Calendar.h"
+#include <QClipboard>
+#include <QFileDialog>
+#include <QStandardPaths>
+#include <QDir>
+#include <QFile>
+#include <QLocale>
+#include <algorithm>
+#include <QBuffer>
+#include <QImageReader>
+#include <QPainter>
+#include <QPainterPath>
+#include <QColor>
+#include <QCryptographicHash>
+#include <QDateTime>
+#include <QDir>
+#include <QGuiApplication>
+#include <QJsonDocument>
+#include <QRegularExpression>
+#include <QSaveFile>
+#include <QNetworkInformation>
+#include <QSettings>
+#include <QStandardPaths>
+#include <openssl/crypto.h>
+#ifdef SFB_QT_MAC
+#include "apple/Bridge.h"
+#elif defined(Q_OS_WIN)
+#include <windows.h>
+#include <wincred.h>
+#elif defined(HAVE_SECRET)
+#include <libsecret/secret.h>
+#endif
+
+static QString normalized(QString id)
+{
+    id = id.trimmed().toLower();
+    return id.startsWith("sip:") ? id.mid(4) : id;
+}
+
+static QString token(void *p) { return QString::number(quintptr(p),16); }
+static QString hashOf(QString s)
+{
+    return QCryptographicHash::hash(s.toUtf8(),QCryptographicHash::Sha256).toHex();
+}
+
+static QByteArray passwordFor(QString account, const QByteArray *save = nullptr)
+{
+    QByteArray result;
+#ifdef SFB_QT_MAC
+    if (auto raw = apple_password(account.toUtf8(), save ? save->constData() : nullptr)) {
+        result = raw;
+        OPENSSL_cleanse(raw,result.size());
+        free(raw);
+    }
+#elif defined(Q_OS_WIN)
+    auto name = (QStringLiteral("BizLink/")+account).toStdWString();
+    if (save && save->isEmpty()) CredDeleteW(name.c_str(), CRED_TYPE_GENERIC, 0);
+    else if (save) {
+        CREDENTIALW item{};
+        item.Type = CRED_TYPE_GENERIC;
+        item.TargetName = name.data();
+        item.Persist = CRED_PERSIST_LOCAL_MACHINE;
+        item.CredentialBlob = reinterpret_cast<LPBYTE>(const_cast<char *>(save->constData()));
+        item.CredentialBlobSize = DWORD(save->size());
+        CredWriteW(&item, 0);
+    } else {
+        PCREDENTIALW item = nullptr;
+        if (CredReadW(name.c_str(), CRED_TYPE_GENERIC, 0, &item)) {
+            result = QByteArray(reinterpret_cast<char *>(item->CredentialBlob), item->CredentialBlobSize);
+            CredFree(item);
+        }
+    }
+#elif defined(HAVE_SECRET)
+    static const SecretSchema schema = {"org.bizlink.Qt", SECRET_SCHEMA_NONE, {{"profile", SECRET_SCHEMA_ATTRIBUTE_STRING}, {nullptr,SECRET_SCHEMA_ATTRIBUTE_STRING}}};
+    const auto key = account.toUtf8();
+    if (save && save->isEmpty()) secret_password_clear_sync(&schema,nullptr,nullptr,"profile",key.constData(),nullptr);
+    else if (save) secret_password_store_sync(&schema,SECRET_COLLECTION_DEFAULT,"BizLink Qt",save->constData(),nullptr,nullptr,"profile",key.constData(),nullptr);
+    else if (auto raw=secret_password_lookup_sync(&schema,nullptr,nullptr,"profile",key.constData(),nullptr)) {
+        result = raw;
+        secret_password_free(raw);
+    }
+#endif
+    return result;
+}
+
+QVariantMap Client::settings() const
+{
+    QSettings prefs;
+    QVariantMap map;
+    for (auto k : prefs.allKeys()) map[k]=prefs.value(k);
+#if defined(SFB_QT_MAC) || defined(Q_OS_WIN) || defined(HAVE_SECRET)
+    map["keychain"]=true;
+#endif
+    return map;
+}
+
+void Client::setting(QString key, QVariant value)
+{
+    QSettings prefs;
+    if (key=="remember" && !value.toBool()) {
+        auto slot=prefs.value("slot").toString();
+        if (!slot.isEmpty()) { QByteArray empty; passwordFor(slot,&empty); }
+        prefs.remove("slot");
+        prefs.remove("auto");
+    }
+    prefs.setValue(key,value);
+    Q_EMIT settingsChanged();
+}
+
+void Client::restoreLogin()
+{
+    auto s=settings();
+    if (mode!="login" || !s["auto"].toBool() || !s["remember"].toBool()) return;
+    auto id=s["signin"].toString(), name=s["login"].toString(), host=s["host"].toString(), port=s["port"].toString();
+    auto key=hashOf(id+"\n"+name+"\n"+host+"\n"+port);
+    if (key!=s["slot"].toString()) return;
+    auto pw=passwordFor(key);
+    if (!pw.isEmpty()) login(id,name,QString::fromUtf8(pw),host,port);
+    OPENSSL_cleanse(pw.data(),pw.size());
+}
+
+void Client::recordLog(QString text)
+{
+    journal << QTime::currentTime().toString("HH:mm:ss  ")+text.left(4096);
+    while (journal.size()>500) journal.removeFirst();
+    Q_EMIT logChanged();
+}
+
+void Client::connected()
+{
+    if (!wasOnline) {
+        QSettings prefs;
+        prefs.setValue("signin",profile);
+        prefs.setValue("login",loginName);
+        prefs.setValue("host",hostName);
+        prefs.setValue("port",servicePort);
+        if (prefs.value("remember").toBool()) {
+            auto slot=hashOf(profile+"\n"+loginName+"\n"+hostName+"\n"+servicePort);
+            passwordFor(slot,&credential);
+            prefs.setValue("slot",slot);
+            prefs.setValue("auto",true);
+        }
+        loadHistory();
+    }
+    wasOnline=true;
+    attempts=0;
+    reconnect.stop();
+    periodic.start();
+    recordLog("Вход выполнен · "+user);
+    Q_EMIT settingsChanged();
+    Q_EMIT peopleChanged();
+}
+
+void Client::lost(QString reason,bool retryForever)
+{
+    if (!wasOnline || (!retryForever && attempts>=6)) {
+        recordLog(reason);
+        reset(true);
+        warn(reason);
+        return;
+    }
+    if (mode=="online" && ownStatus) { resumeStatus=publishableStatus(ownStatus); resumeNote=ownNote; resumeIdle=idleAway; }
+    offlineGrace.stop();
+    disconnectCore();
+    for (auto &p:peers) { p.chat=nullptr; p.typing=false; p.groups.clear(); }
+    mode="retry";
+    Q_EMIT messagesChanged();
+    // 2, 4, 8 … seconds, then once a minute for as long as it takes.
+    int seconds=qMin(60, 2<<qMin(attempts,5));
+    ++attempts;
+    recordLog(reason);
+    reconnect.start(seconds*1000);
+    Q_EMIT stateChanged();
+    Q_EMIT peopleChanged();
+}
+
+void Client::retry()
+{
+    if (asleep || mode!="retry" || client) return;
+    reconnect.stop();
+    // No network at all: wait for it to come back (watchNetwork) instead of failing again.
+    if (auto net=QNetworkInformation::instance();
+        net && net->reachability()==QNetworkInformation::Reachability::Disconnected) {
+        reconnect.start(60000);
+        return;
+    }
+    login(profile,loginName,QString::fromUtf8(credential),hostName,servicePort);
+}
+
+QVariantList Client::callHistory() const
+{
+    QVariantList history;
+    history.reserve(recentCalls.size());
+    for (const auto &entry:recentCalls) {
+        const auto call=entry.toMap();
+        const auto uri=call.value("uri").toString();
+        auto row=personFor(uri);
+        for (auto it=call.cbegin();it!=call.cend();++it) row.insert(it.key(),it.value());
+        history.append(row);
+    }
+    return history;
+}
+
+void Client::chooseWallpaper()
+{
+    const auto image=QFileDialog::getOpenFileName(nullptr,"Обои чата",
+        QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
+        "Изображения (*.png *.jpg *.jpeg *.heic *.webp *.bmp)");
+    if (!image.isEmpty() && !useWallpaper(image)) warn("Не удалось открыть изображение для обоев.");
+}
+
+// Keeps a copy of the picture, so the wallpaper survives the original being moved.
+bool Client::useWallpaper(const QString &image)
+{
+    QImageReader reader(image);
+    reader.setDecideFormatFromContent(true);
+    reader.setAutoTransform(true);
+    auto picture=reader.read();
+    if (picture.isNull()) return false;
+    if (picture.width()>2560 || picture.height()>2560)
+        picture=picture.scaled(2560,2560,Qt::KeepAspectRatio,Qt::SmoothTransformation);
+    const QDir dir(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation));
+    if (!dir.mkpath(".")) return false;
+    QSettings prefs;
+    const auto old=prefs.value("wallpaperFile").toString();
+    // A new name each time, so the view does not show a cached old picture.
+    const auto target=dir.filePath(QString("wallpaper-%1.jpg").arg(QDateTime::currentMSecsSinceEpoch()));
+    if (!picture.convertToFormat(QImage::Format_RGB32).save(target,"JPEG",88)) return false;
+    if (!old.isEmpty() && old!=target && QFileInfo(old).absolutePath()==dir.absolutePath()) QFile::remove(old);
+    setting("wallpaperFile",target);
+    setting("wallpaperUrl",QUrl::fromLocalFile(target).toString());
+    setting("wallpaperName",QFileInfo(image).fileName());
+    setting("wallpaper","custom");
+    return true;
+}
+
+QString Client::dataSize(qint64 bytes) const
+{
+    static const char *units[]={"Б","КБ","МБ","ГБ","ТБ"};
+    double value=qMax<qint64>(0,bytes);
+    int unit=0;
+    while (value>=1024 && unit<4) { value/=1024; ++unit; }
+    const int decimals=unit>0 && value<10?1:0;
+    return QLocale().toString(value,'f',decimals)+QString::fromUtf8("\u00a0")+QString::fromUtf8(units[unit]);
+}
+
+QVariantMap Client::data() const
+{
+    QVariantList live, files;
+    for (auto &v:calls) live.append(v);
+    auto rows=transfers.values();
+    std::sort(rows.begin(),rows.end(),[](const QVariantMap &a,const QVariantMap &b){
+        return a.value("serial").toLongLong()<b.value("serial").toLongLong(); });
+    for (auto &v:rows) files.append(v);
+    QVariantMap d{{"name",ownName.isEmpty()?user:ownName},{"note",ownNote},{"meetings",meetings},{"invitation",invitation},
+        {"calls",live},{"files",files},{"results",directory},
+        {"calendarError",calendarError},{"updated",updated},{"photo",peers.value(user).photo},
+        {"screens",screens},{"screensState",screensState},{"screensError",screensError}};
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+    d["media"]=true;
+#else
+    d["media"]=offlineDemo;
+#endif
+    return d;
+}
+
+// SIPE publishes only five states as the user's own (OCS 2007+): available,
+// busy, do not disturb, be right back and away; any other activity goes out
+// as 18500, "Appear offline". The automatic ones (on the phone, in a
+// conference, inactive…) must become the nearest of the five, or restoring
+// the status after a reconnect during a call signed the user out for everyone.
+int Client::publishableStatus(int activity)
+{
+    switch (activity) {
+    case 4: case 5: case 14: return 4;             // busy, busy-idle, in a meeting
+    case 6: case 16: case 17: return 6;            // DND, urgent only, presenting
+    case 7: return 7;                              // be right back
+    case 8: case 9: case 15: return 8;             // away, lunch, out of office
+    case 10: case 11: return 11;                   // invisible: the user's own choice
+    default: return 1;                             // available, inactive, phone, conference
+    }
+}
+
+void Client::status(int activity,QString note)
+{
+    if (mode!="online" || activity<1 || activity>17) return;
+    activity=publishableStatus(activity);
+    idleAway=false;
+    ownStatus=activity;
+    ownNote=note;
+    if (client) sfb_set_status(client,activity,note.toUtf8());
+    Q_EMIT peopleChanged();
+}
+
+void Client::activeWindow(bool visible)
+{
+    focused=visible;
+    if (visible && peers.value(active).unread>0) {
+        peers[active].unread=0;
+        if (!refresh.isActive()) refresh.start(0);
+    }
+}
+
+void Client::setCallChatReading(const QString &call,const QString &peer,bool reading)
+{
+    if (!reading) {
+        readingCallChats.remove(call);
+        return;
+    }
+    readingCallChats.insert(call,peer);
+    auto person=peers.find(peer);
+    if (person!=peers.end() && person->unread>0) {
+        person->unread=0;
+        if (!refresh.isActive()) refresh.start(0);
+    }
+}
+
+int Client::badgeCount() const
+{
+    if (offlineDemo || (mode!="online" && mode!="retry")) return 0;
+    int count=0;
+    for (const auto &person:peers) count+=person.unread;
+    for (const auto &transfer:transfers)
+        if (transfer.value("incoming").toBool() && transfer.value("state").toInt()==SFB_FT_PROGRESS)
+            ++count;
+    return count;
+}
+
+void Client::typing(bool on,QString recipient)
+{
+    if (recipient.isEmpty()) recipient=active;
+    if (client && mode=="online" && !recipient.isEmpty() && !peers.value(recipient).multi)
+        sfb_typing(client,recipient.toUtf8(),on);
+}
+
+void Client::copy(QString text) { QGuiApplication::clipboard()->setText(text); }
+
+void Client::contact(QString action,QString id,QString groupName)
+{
+    id=normalized(id);
+    // The history is local: it can be deleted while offline too.
+    if (action=="delete") {
+        if (!peers.contains(id)) return;
+        auto &p=peers[id];
+        p.items.clear(); p.draft.clear(); p.order=0; p.unread=0;
+        if (active==id) { active.clear(); Q_EMIT selectedChanged(); Q_EMIT messagesChanged(); }
+        saveHistory();
+        Q_EMIT peopleChanged();
+        return;
+    }
+    if (mode!="online") return;
+    static const QRegularExpression valid("^[^@\\s<>;]+@[^@\\s<>;]+$");
+    if (!valid.match(id).hasMatch()) { warn("Введите адрес вида user@company.ru"); return; }
+    auto &p=peers[id];
+    if (action=="add") {
+        if (groupName.trimmed().isEmpty()) groupName="Other Contacts";
+        if (client) sfb_buddy_add(client,id.toUtf8(),groupName.toUtf8());
+        else p.groups.insert(groupName);
+    } else if (action=="remove") {
+        const auto groups=p.groups;
+        for (auto &name:groups) if (groupName.isEmpty() || name==groupName) {
+            if (client) sfb_buddy_remove(client,id.toUtf8(),name.toUtf8());
+            else p.groups.remove(name);
+        }
+    } else if (action=="open") {
+        select(id);
+        Q_EMIT showChat();
+    } else if (action=="info" && client) sfb_buddy_get_info(client,id.toUtf8());
+    Q_EMIT peopleChanged();
+}
+
+void Client::search(QString query)
+{
+    directory.clear();
+    searchToken=0;
+    query=query.trimmed();
+    if (query.size()>=2 && mode=="online") {
+        if (client) searchToken=sfb_search_text(client,query.toUtf8());
+        else if (QString("Дмитрий Левин dmitry@example.org").contains(query,Qt::CaseInsensitive))
+        {
+            auto &p=peers["dmitry@example.org"];
+            p.name="Дмитрий Левин";
+            directory.append(info("dmitry@example.org",p));
+        }
+    }
+    Q_EMIT peopleChanged();
+}
+
+void Client::group(QString action, QString id,QString value)
+{
+    if (mode!="online" || !peers.contains(id)) return;
+    auto &p=peers[id];
+    if (action=="new" && !p.multi) {
+        if (client) sfb_chat_new_with(client,id.toUtf8());
+        else {
+            auto key="chat:"+id;
+            auto &room=peers[key];
+            room.multi=true; room.name="Беседа · "+p.name;
+            room.members={user,id}; room.order=++sequence;
+            select(key); Q_EMIT showChat();
+        }
+    } else if (action=="invite" && p.multi && (p.chat || offlineDemo)) {
+        value=normalized(value);
+        if (!value.contains(QRegularExpression("^[^@\\s<>;]+@[^@\\s<>;]+$"))) { warn("Проверьте адрес участника."); return; }
+        if (client) sfb_chat_invite(client,p.chat,value.toUtf8());
+        else p.members.insert(value);
+    } else if (action=="leave" && p.multi) {
+        if (p.chat && client) sfb_chat_leave(client,p.chat);
+        if (active==id) { active.clear(); Q_EMIT selectedChanged(); Q_EMIT messagesChanged(); }
+        peers.remove(id);
+    }
+    Q_EMIT peopleChanged();
+}
+
+void Client::answer(QString key,bool yes)
+{
+    if (client && requests.contains(key)) sfb_ask_reply(client,requests.take(key),yes);
+}
+
+// The cache uses .img for every format. Decode on receipt and give QML a
+// content-specific source so replacing a photo at the same path refreshes it.
+static QString avatarSource(const QString &path)
+{
+    QImageReader reader(path);
+    reader.setDecideFormatFromContent(true);
+    reader.setAutoTransform(true);
+    auto size=reader.size();
+    if (!size.isValid() || size.isEmpty()) return {};
+    constexpr int limit=280; // 140 pt contact portrait at 2x
+    if (qMax(size.width(),size.height())>limit)
+        reader.setScaledSize(size.scaled(limit,limit,Qt::KeepAspectRatio));
+    const auto src=reader.read();
+    if (src.isNull()) return {};
+    const int side=qMin(src.width(),src.height());
+    QImage image(side,side,QImage::Format_ARGB32_Premultiplied);
+    image.fill(Qt::transparent);
+    QPainter painter(&image);
+    painter.setRenderHint(QPainter::Antialiasing);
+    QPainterPath circle;
+    circle.addEllipse(QRectF(0,0,side,side));
+    painter.setClipPath(circle);
+    painter.drawImage((side-src.width())/2,(side-src.height())/2,src);
+    painter.end();
+    QByteArray png;
+    QBuffer buffer(&png);
+    buffer.open(QIODevice::WriteOnly);
+    if (!image.save(&buffer,"PNG")) return {};
+    return "data:image/png;base64,"+QString::fromLatin1(png.toBase64());
+}
+
+void Client::handleExtra(const sfb_event &e)
+{
+    const auto a=QString::fromUtf8(e.a), b=QString::fromUtf8(e.b), c=QString::fromUtf8(e.c);
+    const auto id=normalized(a), key=token(e.ptr), room="chat:"+key;
+    switch (e.kind) {
+    case SFB_EV_NOTIFY_ERROR: warn(a+" · "+b); return;
+    case SFB_EV_LOG: recordLog(a); return;
+    case SFB_EV_TYPING: peers[id].typing=e.n1; break;
+    case SFB_EV_BUDDY_INFO:
+        peers[id].fields[b]=c;
+        if (id==user && b=="display_name") ownName=c;
+        break;
+    case SFB_EV_PHOTO: {
+        const auto source=avatarSource(b);
+        if (!source.isEmpty()) peers[id].photo=source;
+        break;
+    }
+    case SFB_EV_GROUP_RENAMED:
+        for (auto &p:peers) if (p.groups.remove(a)) p.groups.insert(b);
+        break;
+    case SFB_EV_SEARCH_RESULT:
+        if (e.n1==searchToken && !id.isEmpty()) {
+            auto &p=peers[id];
+            if (!b.isEmpty()) p.name=b;
+            p.fields["company"]=c;
+            directory.append(info(id,p));
+        }
+        break;
+    case SFB_EV_SEARCH_DONE: if (e.n1==searchToken && e.n2) warn(a); break;
+    case SFB_EV_ASK: requests[key]=e.ptr; Q_EMIT question(key,a,b,c); break;
+    case SFB_EV_ASK_CLOSE: requests.remove(key); Q_EMIT questionClosed(key); break;
+    case SFB_EV_CHAT_OPEN: {
+        auto &p=peers[room];
+        bool fresh=!p.chat;
+        p.multi=true; p.chat=e.ptr;
+        if (e.n1==2) {
+            p.meeting=true;
+            p.conferenceKey=Calendar::conferenceKey(c);
+        }
+        if (!a.isEmpty()) p.name=a;
+        // The conversation made for a call is named after the person called.
+        while (fresh && !callChats.isEmpty()) {
+            const auto asked=callChats.takeFirst();
+            if (QDateTime::currentSecsSinceEpoch()-asked.second>60) continue;
+            const auto person=peers.value(asked.first).name;
+            p.name="Беседа · "+(person.isEmpty()?asked.first:person);
+            p.meeting=false;
+            callRooms[asked.first]=room;
+            // its audio may have started before the conversation opened
+            for (auto &call:calls)
+                if (call.value("awaitingRoom").toBool() &&
+                    Calendar::conferenceKey(call.value("uri").toString())==p.conferenceKey) {
+                    call["chat"]=room; call["person"]=asked.first; call.remove("awaitingRoom");
+                }
+            break;
+        }
+        if (p.name.isEmpty()) p.name=p.meeting?"Собрание":"Групповой чат";
+        if (fresh) { p.order=++sequence; select(room); Q_EMIT showChat(); }
+        break;
+    }
+    case SFB_EV_CHAT_MEMBER:
+        if (e.n1) peers[room].members.insert(id); else peers[room].members.remove(id);
+        break;
+    case SFB_EV_CHAT_TOPIC:
+        if (!a.isEmpty()) {
+            auto &p=peers[room];
+            p.name=a;
+            const auto title=Calendar::conferenceTitle(a);
+            if (!p.conferenceKey.isEmpty() && !title.isEmpty()) {
+                conferenceTopics[p.conferenceKey]=title;
+                saveSoon();
+            }
+        }
+        break;
+    case SFB_EV_CHAT_MESSAGE:
+        if (id!=user && peers.contains(room)) {
+            append(room,b,false);
+            auto &items=peers[room].items;
+            auto msg=items.last().toMap(); msg["author"]=peers.value(id).name.isEmpty()?id:peers.value(id).name;
+            items.last()=msg; Q_EMIT messagesChanged();
+        }
+        break;
+    case SFB_EV_CHAT_CLOSED: if (peers.contains(room)) peers[room].chat=nullptr; break;
+    case SFB_EV_EWS: {
+        QUrl url(a);
+        QString domain=profile.section('@',-1);
+        if (url.isValid() && url.userInfo().isEmpty() && url.scheme()=="https" && (url.host()==domain || url.host().endsWith("."+domain))) {
+            ews=a; refreshCalendar();
+        } else calendarError="Адрес Exchange не совпадает с доменом учётной записи.";
+        break;
+    }
+    case SFB_EV_CALL: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
+    default: return;
+    }
+    if (!refresh.isActive()) refresh.start(50);
+}
+
+void Client::saveSoon()
+{
+    if (!offlineDemo && !historyFile.isEmpty() && !persist.isActive()) persist.start(500);
+}
+
+void Client::saveHistory()
+{
+    if (historyFile.isEmpty() || offlineDemo) return;
+    QVariantMap threads;
+    QVariantMap titles;
+    const auto storeTitle=[&](const QString &uri) {
+        const auto key=Calendar::conferenceKey(uri);
+        const auto title=conferenceTitle(key);
+        if (!title.isEmpty()) {
+            titles[key]=title;
+            conferenceTopics[key]=title;
+        }
+    };
+    for (auto it=peers.cbegin();it!=peers.cend();++it) {
+        if (it->multi || it->items.isEmpty()) continue;
+        threads[it.key()]=QVariantMap{{"items",it->items},{"name",it->name},{"order",it->order}};
+        storeTitle(it.key());
+    }
+    for (const auto &call:recentCalls) storeTitle(call.toMap().value("uri").toString());
+    QSaveFile file(historyFile);
+    if (!file.open(QIODevice::WriteOnly)) { warn("Не удалось открыть историю."); return; }
+    file.setPermissions(QFile::ReadOwner|QFile::WriteOwner);
+    file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",threads},{"calls",recentCalls},{"conferenceTitles",titles}}).toJson(QJsonDocument::Compact));
+    if (!file.commit()) warn("Не удалось сохранить историю.");
+}
+
+QString Client::finishedCallNotice(qint64 seconds)
+{
+    return QStringLiteral("Звонок завершён, %1:%2")
+        .arg(seconds/60).arg(seconds%60,2,10,QChar('0'));
+}
+
+bool Client::repairCallNotice(QVariantMap &message)
+{
+    const auto text=message.value("text").toString();
+    if (!message.value("notice").toBool() || !text.startsWith("Звонок завершён, "))
+        return false;
+    const qint64 ended=message.value("date").toLongLong()/1000;
+    if (ended<86400) return false;
+    // Older builds stored the Unix timestamp as duration for unconnected calls.
+    // The notice timestamp is captured just after the calculation.
+    if (text!=finishedCallNotice(ended) && text!=finishedCallNotice(ended-1))
+        return false;
+    message["text"]=QStringLiteral("Звонок завершён");
+    return true;
+}
+
+void Client::loadHistory()
+{
+    const QString dir=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/History";
+    QDir().mkpath(dir);
+    historyFile=dir+"/"+hashOf(user)+".json";
+    QFile file(historyFile);
+    if (!file.open(QIODevice::ReadOnly)) return;
+    auto data=QJsonDocument::fromJson(file.readAll());
+    if (!data.isObject()) { historyFile.clear(); warn("Файл истории повреждён. Перезапись отключена."); return; }
+    auto root=data.toVariant().toMap();
+    recentCalls=root.value("calls").toList();
+    const auto titles=root.value("conferenceTitles").toMap();
+    for (auto it=titles.cbegin();it!=titles.cend();++it)
+        conferenceTopics.insert(it.key(),it.value().toString());
+    const auto threads=root.value("threads").toMap();
+    bool repaired=false;
+    for (auto it=threads.cbegin();it!=threads.cend();++it) {
+        auto row=it.value().toMap();
+        auto &p=peers[it.key()];
+        p.name=row["name"].toString();
+        p.items=row["items"].toList();
+        p.order=row["order"].toLongLong();
+        sequence=qMax(sequence,p.order);
+        for (auto &entry:p.items) {
+            auto msg=entry.toMap();
+            if (repairCallNotice(msg)) {
+                entry=msg;
+                repaired=true;
+            } else if (msg.value("receipt")=="pending") {
+                msg["receipt"]="unknown";
+                entry=msg;
+            }
+        }
+    }
+    if (repaired) saveSoon();
+}
+
+QString Client::presenceImage(QString color, QString mark, bool dark) const
+{
+#ifdef SFB_QT_MAC
+    static QMap<QString,QString> icons;
+    const auto key=color+mark+(dark?"dark":"light");
+    if (!icons.contains(key)) {
+        const QByteArray glyph=mark=="tick"?QByteArray("checkmark"):mark.toUtf8();
+        auto png=apple_presence(QColor(color).rgba(),glyph.constData(),dark);
+        icons.insert(key,QString::fromLatin1(png));
+        free(png);
+    }
+    return icons.value(key);
+#else
+    return {};
+#endif
+}
+
+QString Client::symbol(QString name,QString color) const
+{
+#ifdef SFB_QT_MAC
+    static QMap<QString,QString> icons;
+    const auto key=name+color;
+    if (!icons.contains(key)) {
+        auto png=apple_symbol(name.toUtf8(),QColor(color).rgba());
+        icons.insert(key,QString::fromLatin1(png));
+        free(png);
+    }
+    return icons.value(key);
+#else
+    return {};
+#endif
+}

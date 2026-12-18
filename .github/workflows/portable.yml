@@ -1,0 +1,67 @@
+name: BizLink portable and Qt
+
+on: [push, pull_request, workflow_dispatch]
+
+permissions:
+  contents: read
+
+jobs:
+  unix:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking
+          sudo apt-get install -y clang libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev gstreamer1.0-pipewire
+          sudo apt-get install -y gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav
+          echo "CC=clang" >> "$GITHUB_ENV"
+          echo "MEDIA_FLAGS=-DBIZLINK_GSTREAMER=ON -DBIZLINK_TEST_CODECS=ON" >> "$GITHUB_ENV"
+          sudo apt-get install -y qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev libsecret-1-dev fonts-dejavu-core \
+            qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
+            qml6-module-qtquick-shapes qml6-module-qtquick-templates qml6-module-qtquick-window \
+            qml6-module-qtqml-workerscript
+      - if: runner.os == 'macOS'
+        run: |
+          brew install ninja pkgconf glib openssl@3 libxml2 libnice libsrtp qt
+          echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig" >> "$GITHUB_ENV"
+      - run: cmake -G Ninja -S . -B .build/portable -DBIZLINK_GUI=ON $MEDIA_FLAGS
+      - run: cmake --build .build/portable
+      - run: ctest --test-dir .build/portable --output-on-failure
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-libblocksruntime-swift
+            mingw-w64-clang-x86_64-libsrtp
+            mingw-w64-clang-x86_64-libnice
+            mingw-w64-clang-x86_64-gst-plugins-base
+            mingw-w64-clang-x86_64-glib-networking
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-glib2
+            mingw-w64-clang-x86_64-libxml2
+            mingw-w64-clang-x86_64-openssl
+            mingw-w64-clang-x86_64-python
+            mingw-w64-clang-x86_64-qt6-base
+            mingw-w64-clang-x86_64-qt6-svg
+            mingw-w64-clang-x86_64-qt6-declarative
+      - shell: msys2 {0}
+        run: |
+          export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
+          cmake -G Ninja -S . -B .build/portable -DBIZLINK_GUI=ON -DBIZLINK_GSTREAMER=ON -DCMAKE_C_COMPILER=clang
+          cmake --build .build/portable
+          ctest --test-dir .build/portable --output-on-failure

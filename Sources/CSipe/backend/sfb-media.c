@@ -26,9 +26,19 @@
 #include <string.h>
 #include <errno.h>
 #include <unistd.h>
+#ifdef _WIN32
+#include <openssl/rand.h>
+static uint32_t media_random(void) {
+    uint32_t n;
+    if (RAND_bytes((unsigned char *)&n, sizeof n) != 1) g_error("No secure random source");
+    return n;
+}
+#define arc4random media_random
+#else
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <sys/socket.h>
+#endif
 #include <stdlib.h>
 
 #include "sipe-utils.h"
@@ -98,6 +108,12 @@ struct rtp {
 	uint16_t seq;
 	uint32_t ts;
 	uint32_t packets, octets;
+	/* data channel: one x-data packet already numbered and SRTP-protected
+	 * that libnice would not take yet. It goes out before anything else:
+	 * dropping it would leave a hole in the sequence, which Skype for
+	 * Business treats as a broken transfer and hangs up. */
+	guint8 *xpending;
+	gint xpending_len;
 	unsigned frames;
 	gboolean held;
 	gchar *cname;
@@ -238,8 +254,25 @@ static void nice_log_cb(SIPE_UNUSED_PARAMETER const gchar *domain,
 		"discovery", "Discovery", "alloc", "Alloc", "gathering", "Gathering",
 		"fail", "Fail", "error", "Error", "timeout", "timed out", "Unable",
 		"Could not", "could not", "local candidate", "srflx", "tcp", "TCP", NULL };
+	/* why a working connection ends: always logged, whatever the count */
+	static const char *always[] = { "HUP", "destroyed", "declaring failed", "FAILED",
+		"consent", "refresh", "Refresh", "lifetime", "deallocate", "closed",
+		"STATE-CHANGE", "pseudo Tcp", NULL };
+	/* once per packet: would use up the budget within seconds of a transfer */
+	static const char *noise[] = { "Packet received from a TURN socket",
+		"inbound STUN packet", "agent_recv_message_unlocked",
+		"component_io_cb: error receiving", "compact_output_message", NULL };
 	static int lines = 0;
-	if (!message || lines > 8000) return;
+	if (!message) return;
+	for (int i = 0; noise[i]; i++)
+		if (strstr(message, noise[i])) return;
+	for (int i = 0; always[i]; i++) {
+		if (strstr(message, always[i])) {
+			SIPE_DEBUG_INFO("nice: %s", message);
+			return;
+		}
+	}
+	if (lines > 20000) return;
 	if (g_get_monotonic_time() < nice_verbose_until) {   /* ICE-TCP being debugged */
 		lines++;
 		SIPE_DEBUG_INFO("nice: %s", message);
@@ -862,7 +895,16 @@ static void rtp_capture_cb(void *ctx, const int16_t *pcm, size_t samples)
 	int len = 12 + (int) payload;
 
 	if (!r->out || srtp_protect(r->out, buf, &len) == srtp_err_status_ok) {
-		nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTP, len, (const gchar *) buf);
+		const gint sent = nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTP, len, (const gchar *) buf);
+#ifdef SFB_QT_MEDIA
+		if (r->packets == 0) {
+			dispatch_async(sfb_queue(), ^{
+				SIPE_LOG_INFO("media: first audio RTP send result %d (packet %d bytes)", sent, len);
+			});
+		}
+#else
+		(void) sent;
+#endif
 		r->packets++;
 		r->octets += (uint32_t) payload;
 	}
@@ -958,8 +1000,15 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 			}
 		}
 	}
-	if (r->rx_packets++ == 0)
+	if (r->rx_packets++ == 0) {
+#ifdef SFB_QT_MEDIA
+		dispatch_async(sfb_queue(), ^{
+			SIPE_LOG_INFO("media: first RTP packet received: pt %d, %d bytes payload", pt, samples);
+		});
+#else
 		media_log("first RTP packet received: pt %d, %d bytes payload", pt, samples);
+#endif
+	}
 	g_mutex_unlock(&r->lock);
 }
 
@@ -986,6 +1035,7 @@ static void rtp_free_on_nice(struct rtp *r)
 {
 	if (r->out) srtp_dealloc(r->out);
 	if (r->in) srtp_dealloc(r->in);
+	g_free(r->xpending);
 	g_object_unref(r->agent);
 	g_free(r->cname);
 	if (r->au) g_byte_array_unref(r->au);
@@ -1089,6 +1139,8 @@ static void data_pump(guint uid)
 	dispatch_async(sfb_queue(), ^{ data_pump(uid); });
 }
 
+static gboolean xdata_flush_locked(struct sipe_backend_media_stream *s);
+
 static void on_reliable_writable(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 				 SIPE_UNUSED_PARAMETER guint sid,
 				 SIPE_UNUSED_PARAMETER guint component, gpointer data)
@@ -1096,8 +1148,11 @@ static void on_reliable_writable(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 	guint uid = GPOINTER_TO_UINT(data);
 	dispatch_async(sfb_queue(), ^{
 		struct sipe_backend_media_stream *s = stream_by_uid(uid);
-		if (s && s->reliable)
-			sipe_core_media_stream_writable(s->stream, TRUE);
+		if (!s || !s->reliable || !s->rtp) return;
+		g_mutex_lock(&s->rtp->lock);
+		gboolean clear = xdata_flush_locked(s);
+		g_mutex_unlock(&s->rtp->lock);
+		if (clear) sipe_core_media_stream_writable(s->stream, TRUE);
 	});
 }
 
@@ -1166,7 +1221,7 @@ static void maybe_start_audio(struct sipe_backend_media_stream *s)
 	s->rtp->audio = a;
 	s->rtp->audio_rate = rate;
 	g_mutex_unlock(&s->rtp->lock);
-	SIPE_DEBUG_INFO("media: audio started, pt %d, %u Hz", s->rtp->pt, rate);
+	SIPE_LOG_INFO("media: audio started, pt %d, %u Hz", s->rtp->pt, rate);
 	call_event(m, SFB_CALL_ACTIVE, NULL);
 }
 
@@ -1721,6 +1776,20 @@ gssize sipe_backend_media_stream_read(struct sipe_media_stream *stream,
 	return (gssize) n;
 }
 
+/* Sends the x-data packet libnice refused last time. TRUE when nothing is
+ * left waiting. Called with r->lock held. */
+static gboolean xdata_flush_locked(struct sipe_backend_media_stream *s)
+{
+	struct rtp *r = s->rtp;
+	if (!r->xpending) return TRUE;
+	if (nice_agent_send(s->agent, s->sid, 1, (guint) r->xpending_len,
+			    (const gchar *) r->xpending) <= 0)
+		return FALSE;
+	g_clear_pointer(&r->xpending, g_free);
+	r->xpending_len = 0;
+	return TRUE;
+}
+
 /* Packs the bytes into x-data RTP packets (SRTP when keyed), one framed
  * message each. Returns bytes accepted; the core queues the rest until
  * libnice signals reliable-transport-writable. */
@@ -1738,6 +1807,11 @@ gssize sipe_backend_media_stream_write(struct sipe_media_stream *stream,
 		g_mutex_unlock(&r->lock);
 		return 0;   /* keys not there yet: core keeps it queued */
 	}
+	if (!xdata_flush_locked(s)) {
+		g_mutex_unlock(&r->lock);
+		sipe_core_media_stream_writable(stream, FALSE);
+		return 0;
+	}
 	while (off < len) {
 		gsize chunk = MIN(len - off, XDATA_MAX_PAYLOAD);
 		uint32_t ts = (uint32_t) (g_get_monotonic_time() * 9 / 100);   /* 90 kHz */
@@ -1754,11 +1828,22 @@ gssize sipe_backend_media_stream_write(struct sipe_media_stream *stream,
 			SIPE_DEBUG_ERROR_NOFORMAT("data: srtp_protect failed");
 			return -1;
 		}
-		gint sent = nice_agent_send(s->agent, s->sid, 1, (guint) n, (const gchar *) pkt);
-		if (sent <= 0) break;   /* would block: the rest stays with the core */
 		off += chunk;
 		r->packets++;
 		r->octets += (uint32_t) chunk;
+		gint sent = nice_agent_send(s->agent, s->sid, 1, (guint) n, (const gchar *) pkt);
+		if (sent <= 0) {
+			/* would block: this packet waits in xpending (its bytes count
+			 * as taken), the rest stays with the core, and the core stops
+			 * reading the file until libnice signals
+			 * reliable-transport-writable. Without this the core went on
+			 * queueing the whole file in memory. */
+			r->xpending = g_memdup2(pkt, (guint) n);
+			r->xpending_len = n;
+			g_mutex_unlock(&r->lock);
+			sipe_core_media_stream_writable(stream, FALSE);
+			return (gssize) off;
+		}
 	}
 	g_mutex_unlock(&r->lock);
 	return (gssize) off;

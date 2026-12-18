@@ -1,0 +1,191 @@
+// GPLv2+
+#pragma once
+#include "csipe.h"
+#include <QObject>
+#include <QMap>
+#include <QSet>
+#include <QTimer>
+#include <QUrl>
+#include <atomic>
+#include <QVariant>
+
+class Client final : public QObject {
+    Q_OBJECT
+    Q_PROPERTY(QString state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    Q_PROPERTY(QString account READ account NOTIFY stateChanged)
+    Q_PROPERTY(bool demo READ demo NOTIFY stateChanged)
+    Q_PROPERTY(QVariantList people READ people NOTIFY peopleChanged)
+    Q_PROPERTY(QVariantList callHistory READ callHistory NOTIFY peopleChanged)
+    Q_PROPERTY(QVariantMap current READ current NOTIFY peopleChanged)
+    Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
+    Q_PROPERTY(QString selected READ selected NOTIFY selectedChanged)
+    Q_PROPERTY(int presence READ presence NOTIFY peopleChanged)
+    Q_PROPERTY(QVariantMap data READ data NOTIFY peopleChanged)
+    Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
+    Q_PROPERTY(QStringList log READ log NOTIFY logChanged)
+public:
+    Client();
+    ~Client() override;
+    QString state() const { return mode; }
+    QString error() const { return problem; }
+    QString account() const { return user; }
+    bool demo() const { return offlineDemo; }
+    int presence() const { return ownStatus; }
+    QString selected() const { return active; }
+    QVariantList people() const;
+    QVariantList callHistory() const;
+    QVariantMap current() const;
+    QVariantList messages() const;
+    Q_INVOKABLE QVariantList messagesFor(const QString &id) const;
+    Q_INVOKABLE QVariantMap personFor(const QString &id) const;
+    Q_INVOKABLE void setCallChatReading(const QString &call, const QString &peer, bool reading);
+    int badgeCount() const;
+    enum class CallTone { Silent, Ringback, Incoming };
+    CallTone callTone() const;
+    Q_INVOKABLE void login(QString address, QString loginName, QString password, QString host, QString port);
+    Q_INVOKABLE void startDemo();
+    Q_INVOKABLE void logout(bool explicitExit=true);
+    Q_INVOKABLE void select(QString id);
+    Q_INVOKABLE bool send(QString id, QString text);
+    Q_INVOKABLE void setDraft(QString id, QString text);
+    Q_INVOKABLE QString draft(QString id) const;
+    Q_INVOKABLE void dismiss();
+    QVariantMap data() const;
+    QVariantMap settings() const;
+    QStringList log() const { return journal; }
+    Q_INVOKABLE void setting(QString key, QVariant value);
+    Q_INVOKABLE void status(int activity, QString note);
+    Q_INVOKABLE void contact(QString action, QString id, QString group);
+    Q_INVOKABLE void search(QString query);
+    Q_INVOKABLE void group(QString action, QString id, QString value);
+    Q_INVOKABLE void meeting(QString link, bool audio);
+    Q_INVOKABLE void media(QString action, QString key);
+    // Screen sharing: list the displays (with previews), then share the chosen one.
+    Q_INVOKABLE void listScreens();
+    Q_INVOKABLE void shareScreen(QString key, qint64 display);
+    Q_INVOKABLE void file(QString action, QString key, QUrl path);
+    Q_INVOKABLE void answer(QString token, bool yes);
+    Q_INVOKABLE QString presenceImage(QString color, QString mark, bool dark) const;
+    Q_INVOKABLE QString symbol(QString name,QString color) const;
+    Q_INVOKABLE void copy(QString text);
+    Q_INVOKABLE bool pasteImage(QString recipient = {});
+    Q_INVOKABLE void openFile(QString path);
+    Q_INVOKABLE QString dataSize(qint64 bytes) const;
+    Q_INVOKABLE void chooseWallpaper();
+    bool useWallpaper(const QString &image);
+    void activateNotification(QString target);
+    Q_INVOKABLE void reveal(QString path);
+    Q_INVOKABLE void refreshCalendar();
+    Q_INVOKABLE void meetingDetails(QString id);
+    Q_INVOKABLE void restoreLogin();
+    Q_INVOKABLE void typing(bool on, QString recipient = {});
+    Q_INVOKABLE void retry();
+    Q_INVOKABLE void clearCalls(QString id, qint64 start = 0);
+    Q_INVOKABLE void activeWindow(bool visible);
+public Q_SLOTS:
+    void power(bool sleeping);
+    void updateIdle(double seconds);
+Q_SIGNALS:
+    void settingsChanged();
+    void logChanged();
+    void notification(QString title, QString text, QString id);
+    void question(QString token, QString text, QString yes, QString no);
+    void questionClosed(QString token);
+    void showChat();
+    void openMeeting(QString id);
+    void raiseWindow();
+    void stateChanged();
+    void errorChanged();
+    void peopleChanged();
+    void selectedChanged();
+    void messagesChanged();
+    void draftChanged(QString id);
+private:
+    friend class UiTest;
+    void checkReminders(qint64 timestamp);
+    void attachment(QString id, bool incoming, QString name, QString path, qint64 size);
+    struct Person {
+        QString name, draft, photo, conferenceKey;
+        QVariantMap fields;
+        QSet<QString> members;
+        void *chat = nullptr;
+        bool multi = false, meeting = false, typing = false;
+        QSet<QString> groups;
+        int status = 0, unread = 0;
+        QVariantList items;
+        qint64 order = 0, lastActive = 0;
+    };
+    QMap<QString, Person> peers;
+    QMap<QString, QString> readingCallChats;
+    // Audio calls waiting for their new conversation to open: person, asked at.
+    QList<QPair<QString, qint64>> callChats;
+    // The conversation made for a call with a person: person -> room.
+    QMap<QString, QString> callRooms;
+    QString callRoomFor(const QString &id) const;
+    QString active, user, problem, mode = "login";
+    bool offlineDemo = false;
+    int ownStatus = 0;
+    qint64 sequence = 0;
+    sfb_client *client = nullptr;
+    QTimer pump, deadline, refresh;
+    QString ownNote, ownName, profile, loginName, hostName, servicePort, historyFile;
+    QByteArray credential;
+    QVariantList meetings, recentCalls, directory;
+    QVariantList screens;
+    QString screensState, screensError;
+    QMap<QString, QString> calendarTitles, conferenceTopics;
+    QMap<QString, QVariantMap> calls, transfers;
+    qint64 transferSerial = 0;
+    QMap<QString,void *> requests;
+    QStringList journal;
+    QString calendarError, ews, updated;
+    class QNetworkAccessManager *exchange=nullptr;
+    unsigned calendarGeneration=0;
+    QSet<QString> cameras, reminded;
+    qint64 nextRefresh=0;
+    qint64 searchToken = 0;
+    bool asleep=false;
+    qint64 idleCheck=0;
+    void checkIdle();
+    void watchPower();
+    void watchNetwork();
+    QTimer offlineGrace;
+    // The user's own status before the connection dropped, put back after reconnecting.
+    int resumeStatus = 0;
+    static int publishableStatus(int activity);
+    bool resumeIdle = false;
+    QString resumeNote;
+    bool focused = true, wasOnline = false, idleAway = false;
+    int attempts = 0;
+    std::atomic_uint epoch{0};
+    QTimer periodic, reconnect, persist;
+    void reset(bool keepLog = false);
+    void disconnectCore();
+    void connected();
+    // retryForever: a network failure after a good sign-in, so keep trying.
+    void lost(QString reason, bool retryForever = true);
+    void tick();
+    void loadHistory();
+    static QString finishedCallNotice(qint64 seconds);
+    static bool repairCallNotice(QVariantMap &message);
+    void saveHistory();
+    void saveSoon();
+    void recordLog(QString text);
+    void handleExtra(const sfb_event &);
+    void handleMedia(const sfb_event &);
+    void mediaAction(QString action, QString key);
+    void video(void *,int);
+    void closeMedia();
+    void requestCalendar(QString id={});
+    void setMeetings(QVariantList rows);
+    QString conferenceTitle(const QString &key) const;
+    QString requestedMeeting;
+    QVariantMap invitation;
+    void demoExtras();
+    void warn(const QString &reason);
+    void append(const QString &id, QString text, bool mine, QString time = {}, QString receipt = {}, QVariantMap fields = {});
+    QVariantMap info(const QString &id, const Person &p) const;
+    static void event(void *, const sfb_event *);
+    void handle(const sfb_event &);
+};

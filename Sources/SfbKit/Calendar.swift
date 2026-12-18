@@ -17,6 +17,7 @@ public struct Meeting: Identifiable, Hashable, Sendable {
     public let isMeeting: Bool
     /// Skype meeting: join URL (https://meet.…) or focus URI (conf:sip:…), if any.
     public var joinLink: String?
+    public let conferenceLink: String?
 
     public var isNow: Bool { start <= .now && .now < end }
 }
@@ -81,7 +82,7 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingConfLink" PropertyType="String"/>
                 </t:AdditionalProperties>
               </m:ItemShape>
-              <m:CalendarView MaxEntriesReturned="200" StartDate="\(iso.string(from: from))" EndDate="\(iso.string(from: to))"/>
+              <m:CalendarView MaxEntriesReturned="400" StartDate="\(iso.string(from: from))" EndDate="\(iso.string(from: to))"/>
               <m:ParentFolderIds><t:DistinguishedFolderId Id="calendar"/></m:ParentFolderIds>
             </m:FindItem>
           </soap:Body>
@@ -109,7 +110,11 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         var items = parser.items
         // No Skype properties (created without the Outlook add-in, or another client):
         // look for the meeting link in the invitation text.
-        let missing = items.filter { $0.joinLink == nil && !$0.cancelled }.map(\.id)
+        let today = Calendar.current.startOfDay(for: .now)
+        let missing = items.filter { $0.joinLink == nil && !$0.cancelled }.sorted {
+            if ($0.end >= today) != ($1.end >= today) { return $0.end >= today }
+            return $0.start < $1.start
+        }.map(\.id)
         if !missing.isEmpty, let links = try? await bodyLinks(Array(missing.prefix(50))) {
             for i in items.indices where items[i].joinLink == nil { items[i].joinLink = links[items[i].id] }
         }
@@ -265,7 +270,8 @@ private final class FindItemParser: NSObject, XMLParserDelegate {
                                      response: Meeting.Response(rawValue: i["MyResponseType"].map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "") ?? .unknown,
                                      isMeeting: i["IsMeeting"] == "true",
                                      joinLink: [i["OnlineMeetingExternalLink"], i["OnlineMeetingConfLink"]]
-                                        .compactMap { $0 }.first { !$0.isEmpty }))
+                                        .compactMap { $0 }.first { !$0.isEmpty },
+                                     conferenceLink: i["OnlineMeetingConfLink"]))
             }
             item = nil
         default: break

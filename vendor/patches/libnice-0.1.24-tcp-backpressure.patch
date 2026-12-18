@@ -1,0 +1,20 @@
+--- a/agent/agent.c	2026-12-18 13:18:46
++++ b/agent/agent.c	2026-12-18 13:18:46
+@@ -5896,6 +5896,17 @@
+           guint j;
+           guint n_bufs = 0;
+ 
++          /* BizLink: a reliable agent queued every message on the TCP socket
++           * without limit, so a large file went into memory at once and the
++           * sender could not tell how much had really left. Report "would
++           * block" while earlier data is still queued; the agent emits
++           * reliable-transport-writable once the socket queue drains. */
++          if (agent->reliable && !nice_socket_can_send (sock, addr)) {
++            if (component->tcp_writable_cancellable)
++              g_cancellable_reset (component->tcp_writable_cancellable);
++            break;
++          }
++
+           /* Count the number of buffers. */
+           if (message->n_buffers == -1) {
+             for (j = 0; message->buffers[j].buffer != NULL; j++)

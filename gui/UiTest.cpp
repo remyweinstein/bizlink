@@ -1,0 +1,1043 @@
+// Offline interaction checks. GPLv2+
+#include "Client.h"
+#include "VideoSurface.h"
+#include "ThreadModel.h"
+#include "GlyphImageProvider.h"
+#include "Calendar.h"
+#include "FilePolicy.h"
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickItem>
+#include <QQuickStyle>
+#include <QQuickWindow>
+#include <QTest>
+#include <QClipboard>
+#include <QApplication>
+#include <QMessageBox>
+#include <QMimeData>
+#include <QDesktopServices>
+#include <QSignalSpy>
+#include <QJsonDocument>
+#include <QSettings>
+#include <QTemporaryDir>
+#include <QStandardPaths>
+#include <QDir>
+#include <QFile>
+#include <QTcpServer>
+#include <QTcpSocket>
+
+class UrlReceiver : public QObject {
+    Q_OBJECT
+public:
+    QUrl last;
+    Q_SLOT void record(QUrl url) { last=url; }
+};
+
+class UiTest : public QObject {
+    Q_OBJECT
+    QTemporaryDir logs;
+private Q_SLOTS:
+    void initTestCase()
+    {
+        // Keep the user's sipe.log, history and wallpapers out of the tests.
+        QVERIFY(logs.isValid());
+        qputenv("BIZLINK_LOG_DIR",logs.path().toUtf8());
+        QStandardPaths::setTestModeEnabled(true);
+    }
+
+#ifdef SFB_QT_MAC
+    void nativeOnlineBadgeKeepsCompactCheckmark()
+    {
+        Client client;
+        const auto render = [&client](const QString &mark) {
+            const auto payload = client.presenceImage("#5cb838", mark, false).section(',', 1);
+            return QImage::fromData(QByteArray::fromBase64(payload.toLatin1()));
+        };
+        const auto badge = render("tick");
+        const auto background = render("");
+        QVERIFY(!badge.isNull());
+        QCOMPARE(badge.size(), background.size());
+        QRect checkmark;
+        for (int y = 0; y < badge.height(); ++y) {
+            for (int x = 0; x < badge.width(); ++x) {
+                if (badge.pixel(x, y) != background.pixel(x, y))
+                    checkmark |= QRect(x, y, 1, 1);
+            }
+        }
+        QVERIFY(checkmark.width() >= 20 && checkmark.width() <= 34);
+        QVERIFY(checkmark.height() >= 20 && checkmark.height() <= 34);
+    }
+#endif
+
+    void callHistoryNamesConferenceEndpoints()
+    {
+        Client client;
+        const QString user="owner@example.org";
+        const QString conference=user+";gruu;opaque=app:conf:audio-video:id:abc";
+        client.peers[user].name="Анна";
+        client.recentCalls={QVariantMap{{"uri",conference},{"start",123},{"kind","Исходящий"}},
+                            QVariantMap{{"uri",user},{"start",456},{"kind","Входящий"}}};
+        const auto rows=client.callHistory();
+        QCOMPARE(rows.size(),2);
+        const auto first=rows.at(0).toMap();
+        QCOMPARE(first.value("title").toString(),QString("Аудиоконференция"));
+        QVERIFY(first.value("audioConference").toBool());
+        QCOMPARE(first.value("uri").toString(),conference);
+        QCOMPARE(first.value("start").toInt(),123);
+        const auto second=rows.at(1).toMap();
+        QCOMPARE(second.value("title").toString(),QString("Анна"));
+        QVERIFY(!second.value("audioConference").toBool());
+
+        client.append(conference,"Исходящий звонок",false,{},"notice");
+        QCOMPARE(client.personFor(conference).value("title").toString(),QString("Аудиоконференция"));
+        const auto focus=("conf:sip:"+user+";gruu;opaque=app:conf:focus:id:ABC").toUtf8();
+        auto *room=reinterpret_cast<void *>(1);
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Собрание",nullptr,focus.constData(),nullptr,2,0,room});
+        client.handleExtra({SFB_EV_CHAT_TOPIC,"Совещание с командой",nullptr,nullptr,nullptr,0,0,room});
+        QCOMPARE(client.callHistory().first().toMap().value("title").toString(),QString("Совещание с командой"));
+        QCOMPARE(client.personFor(conference).value("title").toString(),QString("Совещание с командой"));
+        QCOMPARE(client.current().value("title").toString(),QString("Совещание с командой"));
+
+        QCOMPARE(Calendar::conferenceKey(conference),QString("owner@example.org/abc"));
+        QCOMPARE(Calendar::conferenceKey("https://meet.example.org/owner/ABC"),QString("owner/abc"));
+        client.setMeetings({QVariantMap{{"link","https://meet.example.org/owner/ABC"},{"title","Планёрка"}}});
+        QCOMPARE(client.calendarTitles.value("owner/abc"),QString("Планёрка"));
+        QCOMPARE(client.callHistory().first().toMap().value("title").toString(),QString("Планёрка"));
+        QCOMPARE(client.personFor(conference).value("title").toString(),QString("Планёрка"));
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        client.historyFile=temp.filePath("history.json");
+        client.saveHistory();
+        QFile saved(client.historyFile);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const auto titles=QJsonDocument::fromJson(saved.readAll()).toVariant().toMap().value("conferenceTitles").toMap();
+        QCOMPARE(titles.value("owner@example.org/abc").toString(),QString("Планёрка"));
+        client.setMeetings({});
+        QCOMPARE(client.personFor(conference).value("title").toString(),QString("Планёрка"));
+        client.clearCalls(conference);
+        QCOMPARE(client.recentCalls.size(),1);
+        QCOMPARE(client.recentCalls.at(0).toMap().value("uri").toString(),user);
+    }
+
+    void callInNewConversation()
+    {
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        // The call asks for a new conversation; its audio starts before the conversation opens.
+        Client client;
+        const QString person="anna@example.org";
+        client.peers[person].name="Анна";
+        client.append(person,"Старая переписка",false);
+        client.callChats.append({person,QDateTime::currentSecsSinceEpoch()});
+        const QByteArray audio="sip:owner@example.org;gruu;opaque=app:conf:audio-video:id:NEW1";
+        const QByteArray focus="sip:owner@example.org;gruu;opaque=app:conf:focus:id:NEW1";
+        auto *mcu=reinterpret_cast<void *>(1);
+        client.handleMedia({SFB_EV_CALL,audio.constData(),nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,mcu});
+        auto *chat=reinterpret_cast<void *>(7);
+        client.handleExtra({SFB_EV_CHAT_OPEN,"",nullptr,focus.constData(),nullptr,2,0,chat});
+        const QString room="chat:7";
+        QCOMPARE(client.selected(),room);
+        QCOMPARE(client.current().value("title").toString(),QString("Беседа · Анна"));
+        QCOMPARE(client.calls.value(QString::number(quintptr(mcu),16)).value("chat").toString(),room);
+        // The server refuses the conversation audio: no notice, no log entry for it.
+        client.handleMedia({SFB_EV_CALL,audio.constData(),nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,mcu});
+        QVERIFY(client.recentCalls.isEmpty());
+        QVERIFY(client.messagesFor(room).isEmpty());
+        // The direct call that replaces it belongs to the new conversation, not the old chat.
+        auto *direct=reinterpret_cast<void *>(2);
+        const QByteArray peer="sip:"+person.toUtf8();
+        client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,direct});
+        QCOMPARE(client.selected(),room);
+        QCOMPARE(client.messagesFor(room).last().toMap()["text"].toString(),QString("Исходящий звонок"));
+        QCOMPARE(client.messagesFor(person).size(),1);
+        client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_ACTIVE,0,direct});
+        client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,direct});
+        QVERIFY(client.messagesFor(room).last().toMap()["text"].toString().startsWith("Звонок завершён"));
+        QCOMPARE(client.recentCalls.size(),1);
+        QCOMPARE(client.recentCalls.at(0).toMap().value("uri").toString(),person);
+        // The next call is not tied to that conversation any more.
+        QVERIFY(client.callRooms.isEmpty());
+        // Only one new row in the chats: the conversation, no "Аудиоконференция" thread.
+        const QString audioThread=QString::fromUtf8(audio).mid(4).toLower();
+        QVERIFY(!client.peers.contains(audioThread) || client.peers[audioThread].items.isEmpty());
+        int rows=0;
+        for (const auto &p:client.peers) if (p.order) ++rows;
+        QCOMPARE(rows,2); // the old chat with Анна and the new conversation
+#endif
+    }
+
+    void callHistoryDuration()
+    {
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        Client client;
+        const char *peer="sip:test@example.org";
+        const QString id="test@example.org";
+        auto *call=reinterpret_cast<void *>(1);
+        QSignalSpy chatShown(&client,&Client::showChat);
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,call});
+        // a call opens the chat with the same person in the main window
+        QCOMPARE(client.selected(),id);
+        QCOMPARE(chatShown.count(),1);
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_CONNECTING,0,call});
+        QCOMPARE(chatShown.count(),1);
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
+        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Звонок не состоялся"));
+        const char *other="sip:other@example.org";
+        client.handleMedia({SFB_EV_CALL,other,nullptr,nullptr,nullptr,SFB_CALL_INCOMING,0,reinterpret_cast<void *>(2)});
+        QCOMPARE(client.selected(),QString("other@example.org"));
+        QCOMPARE(chatShown.count(),2);
+        client.handleMedia({SFB_EV_CALL,other,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,reinterpret_cast<void *>(2)});
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_INCOMING,0,call});
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
+        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Пропущенный звонок"));
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,call});
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ACTIVE,0,call});
+        client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
+        QVERIFY(client.messagesFor(id).last().toMap()["text"].toString().startsWith("Звонок завершён, 0:"));
+#endif
+        constexpr qint64 ended=29958050LL*60+40;
+        QVariantMap old={{"notice",true},{"date",ended*1000},{"text","Звонок завершён, 29958050:40"}};
+        auto valid=old;
+        valid["text"]="Звонок завершён, 0:10";
+        QVERIFY(Client::repairCallNotice(old));
+        QCOMPARE(old["text"].toString(),QString("Звонок завершён"));
+        QVERIFY(!Client::repairCallNotice(old));
+        QVERIFY(!Client::repairCallNotice(valid));
+    }
+
+    void callSoundFollowsCallPhase()
+    {
+        Client client;
+        using Tone=Client::CallTone;
+        client.mode="online";
+        QCOMPARE(client.callTone(),Tone::Silent);
+        client.calls["out"]={{"state",SFB_CALL_OUTGOING}};
+        QCOMPARE(client.callTone(),Tone::Ringback);
+        client.calls["in"]={{"state",SFB_CALL_INCOMING}};
+        QCOMPARE(client.callTone(),Tone::Incoming);
+        client.calls["in"]["state"]=SFB_CALL_CONNECTING;
+        QCOMPARE(client.callTone(),Tone::Ringback);
+        client.calls["out"]["ending"]=true;
+        QCOMPARE(client.callTone(),Tone::Silent);
+        client.calls["in"]["state"]=SFB_CALL_ACTIVE;
+        client.calls["screen"]={{"state",SFB_CALL_INCOMING},{"screen",true}};
+        QCOMPARE(client.callTone(),Tone::Silent);
+        client.calls["out"]={{"state",SFB_CALL_ERROR}};
+        QCOMPARE(client.callTone(),Tone::Silent);
+        client.calls["in"]["state"]=SFB_CALL_INCOMING;
+        client.mode="retry";
+        QCOMPARE(client.callTone(),Tone::Silent);
+    }
+
+    void reconnectKeepsTrying()
+    {
+        Client client;
+        client.mode="online"; client.wasOnline=true; client.user="me@example.org";
+        client.ownStatus=6; client.ownNote="Совещание";
+        client.lost("Read error");
+        QCOMPARE(client.mode,QString("retry"));
+        QCOMPARE(client.resumeStatus,6);
+        // A long outage: never back to the sign-in screen, at most a minute between tries.
+        for (int i=0;i<12;++i) client.lost("Сервер не отвечает");
+        QCOMPARE(client.mode,QString("retry"));
+        QCOMPARE(client.reconnect.interval(),60000);
+        // Signed in again: the server starts as available, the user's own status comes back.
+        client.mode="online";
+        sfb_event status{};
+        status.kind=SFB_EV_SELF_STATUS; status.a=""; status.n1=1;
+        client.handle(status);
+        QCOMPARE(client.ownStatus,6);
+        QCOMPARE(client.ownNote,QString("Совещание"));
+        QCOMPARE(client.resumeStatus,0);
+        // Dropped during a call: "on the phone" is not a status the user can
+        // publish (SIPE sends it as "Appear offline"), so they come back available.
+        client.mode="online"; client.attempts=0;
+        client.ownStatus=12; client.ownNote="";
+        client.lost("Read error");
+        QCOMPARE(client.resumeStatus,1);
+        QCOMPARE(Client::publishableStatus(13),1);
+        QCOMPARE(Client::publishableStatus(14),4);
+        QCOMPARE(Client::publishableStatus(11),11);
+        client.resumeStatus=0;
+        // A rejected password does not fix itself: give up after a few tries.
+        client.attempts=0;
+        for (int i=0;i<7 && client.mode!="login";++i) client.lost("Ошибка входа",false);
+        QCOMPARE(client.mode,QString("login"));
+        client.reconnect.stop();
+    }
+
+    void automaticFileReceipt()
+    {
+        constexpr qint64 limit=100*1024*1024;
+        QVERIFY(FilePolicy::acceptsAutomatically(true,1));
+        QVERIFY(FilePolicy::acceptsAutomatically(true,limit));
+        QVERIFY(!FilePolicy::acceptsAutomatically(true,limit+1));
+        QVERIFY(!FilePolicy::acceptsAutomatically(true,0));
+        QVERIFY(!FilePolicy::acceptsAutomatically(true,-1));
+        QVERIFY(!FilePolicy::acceptsAutomatically(false,1));
+    }
+
+    void notificationsAndFiles()
+    {
+        QTemporaryDir dir;
+        Client client;
+        client.mode="online";
+        client.historyFile=dir.filePath("history.json");
+        const QString id="test@example.org";
+        QSignalSpy alerts(&client,&Client::notification);
+        QSignalSpy opened(&client,&Client::openMeeting);
+        client.append(id,"Привет",false);
+        QCOMPARE(alerts.size(),1);
+        QCOMPARE(client.badgeCount(),1);
+        client.activateNotification(alerts.first().last().toString());
+        QCOMPARE(client.selected(),id);
+        client.activeWindow(true);
+        QCOMPARE(client.badgeCount(),0);
+        client.append(id,"В открытом чате",false);
+        QCOMPARE(alerts.size(),1);
+        client.activeWindow(false);
+        client.append(id,"В фоне",false);
+        QCOMPARE(alerts.size(),2);
+        auto path=dir.filePath("Фото 1.PNG");
+        QImage photo(48,48,QImage::Format_RGB32);
+        photo.fill(Qt::blue);
+        QVERIFY(photo.save(path));
+        for (bool incoming:{false,true}) {
+            client.attachment(id,incoming,"Фото 1.PNG",path,QFileInfo(path).size());
+            auto row=client.messages().last().toMap();
+            QCOMPARE(row["mine"].toBool(),!incoming);
+            QCOMPARE(row["file"].toString(),path);
+            QCOMPARE(row["image"].toUrl().toLocalFile(),path);
+            QVERIFY(!row["size"].toString().isEmpty());
+        }
+        QCOMPARE(alerts.size(),3);
+        QCOMPARE(client.badgeCount(),2);
+        client.transfers["test"]={{"incoming",true},{"state",SFB_FT_PROGRESS}};
+        QCOMPARE(client.badgeCount(),3);
+        client.transfers.clear();
+        client.setCallChatReading("window",id,true);
+        QCOMPARE(client.badgeCount(),0);
+        client.append(id,"В окне звонка",false);
+        QCOMPARE(client.badgeCount(),0);
+        QCOMPARE(alerts.size(),3);
+        client.setCallChatReading("window",id,false);
+        client.saveHistory();
+        QFile saved(client.historyFile);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        auto threads=QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["threads"].toMap();
+        QCOMPARE(threads[id].toMap()["items"].toList().at(client.messages().size()-2).toMap()["file"].toString(),path);
+        UrlReceiver receiver;
+        QDesktopServices::setUrlHandler("file",&receiver,"record");
+        client.openFile(path);
+        auto file=receiver.last;
+        client.reveal(path);
+        QDesktopServices::unsetUrlHandler("file");
+        QCOMPARE(file.toLocalFile(),path);
+        QCOMPARE(receiver.last.toLocalFile(),dir.path());
+        client.meetings={QVariantMap{{"id","1"},{"start",1300},{"title","План"}},
+                         QVariantMap{{"id","2"},{"start",1200},{"cancelled",true}}};
+        client.checkReminders(999);
+        QCOMPARE(alerts.size(),3);
+        client.checkReminders(1000);
+        client.checkReminders(1100);
+        QCOMPARE(alerts.size(),4);
+        client.activateNotification(alerts.last().last().toString());
+        QCOMPARE(opened.first().first().toString(),QString("1"));
+    }
+
+    void rejectPlaintext()
+    {
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost,0));
+        Client client;
+        client.login("test@example.org",{},"local-test-password","127.0.0.1",QString::number(server.serverPort()));
+        QVERIFY2(client.state()=="connecting",qPrintable(client.error()));
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),5000);
+        auto socket=server.nextPendingConnection();
+        QTRY_VERIFY_WITH_TIMEOUT(socket->bytesAvailable()>0,5000);
+        auto hello=socket->readAll();
+        QCOMPARE(hello.at(0),char(0x16));
+        QVERIFY(!hello.contains("REGISTER"));
+        QVERIFY(!hello.contains("local-test-password"));
+        socket->write("SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n");
+        socket->disconnectFromHost();
+        QTRY_COMPARE_WITH_TIMEOUT(client.state(),QString("login"),7000);
+        QVERIFY(!client.error().isEmpty());
+        QVERIFY(!client.error().contains("local-test-password"));
+#ifdef SFB_QT_MAC
+        // The Mac client always writes a redacted protocol log for bug reports.
+        QFile log(QDir(logs.path()).filePath("sipe.log"));
+        QVERIFY(log.open(QIODevice::ReadOnly));
+        const auto text=log.readAll();
+        QVERIFY(!text.isEmpty());
+        QVERIFY(!text.contains("local-test-password"));
+        QVERIFY(QFileInfo(log).permissions()==(QFile::ReadOwner|QFile::WriteOwner|QFile::ReadUser|QFile::WriteUser));
+#endif
+    }
+
+    void calendar()
+    {
+        QString error;
+        auto xml=Calendar::request(QDate(2026,1,7));
+        QVERIFY(xml.contains("CalendarView"));
+        QVERIFY(!xml.contains("%1"));
+        auto rows=Calendar::parse(R"xml(<m:FindItemResponse xmlns:m="urn:m" xmlns:t="urn:t">
+            <m:ResponseCode>NoError</m:ResponseCode><t:CalendarItem>
+            <t:ItemId Id="example"/><t:Subject>План &amp; бюджет</t:Subject>
+            <t:Start>2026-01-08T10:00:00Z</t:Start><t:End>2026-01-08T11:00:00Z</t:End>
+            <t:Organizer><t:Mailbox><t:Name>Анна</t:Name></t:Mailbox></t:Organizer>
+            <t:ExtendedProperty><t:Value>https://meet.example.org/test</t:Value></t:ExtendedProperty>
+            </t:CalendarItem></m:FindItemResponse>)xml",error);
+        QVERIFY(error.isEmpty());
+        QCOMPARE(rows.size(),1);
+        auto m=rows.first().toMap();
+        QCOMPARE(m["title"].toString(),QString("План & бюджет"));
+        QCOMPARE(m["organizer"].toString(),QString("Анна"));
+        QCOMPARE(m["link"].toString(),QString("https://meet.example.org/test"));
+        QCOMPARE(m["end"].toLongLong()-m["start"].toLongLong(),3600);
+        QVERIFY(Calendar::parse("<ResponseCode>ErrorAccessDenied</ResponseCode>",error).isEmpty());
+        QVERIFY(!error.isEmpty());
+        QVERIFY(Calendar::detailsRequest("A&B").contains("A&amp;B"));
+        auto details=Calendar::parseDetails(R"xml(<Response><ResponseCode>NoError</ResponseCode>
+            <CalendarItem><Body>План &amp; бюджет</Body><RequiredAttendees>
+            <Attendee><Mailbox><Name>Анна</Name></Mailbox></Attendee></RequiredAttendees>
+            <OptionalAttendees><Attendee><Mailbox><EmailAddress>m@example.org</EmailAddress>
+            </Mailbox></Attendee></OptionalAttendees></CalendarItem></Response>)xml");
+        QCOMPARE(details["description"].toString(),QString("План & бюджет"));
+        QCOMPARE(details["required"].toStringList(),QStringList{"Анна"});
+        QCOMPARE(details["optional"].toStringList(),QStringList{"m@example.org"});
+        QVERIFY(Calendar::parseDetails("<broken").contains("error"));
+        QVERIFY(Calendar::parse("<broken",error).isEmpty());
+        QVERIFY(!error.isEmpty());
+    }
+
+    void fileTransferProgress()
+    {
+        Client client;
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        const char *peer="sip:test@example.org";
+        auto *xfer=reinterpret_cast<void *>(0x10);
+        const QString key=QString::number(quintptr(xfer),16);
+        auto rows=[&]{ return client.data().value("files").toList(); };
+        auto row=[&]{ return rows().value(0).toMap(); };
+        client.handleMedia({SFB_EV_FT,peer,"report.pdf","/tmp/report.pdf",nullptr,SFB_FT_SENDING,100,xfer});
+        QCOMPARE(row()["state"].toInt(),int(SFB_FT_SENDING));
+        QCOMPARE(row()["uri"].toString(),QString("test@example.org"));
+        QVERIFY(row()["live"].toBool());
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_PROGRESS,40,xfer});
+        QCOMPARE(row()["state"].toInt(),int(SFB_FT_PROGRESS));
+        QCOMPARE(row()["done"].toLongLong(),40LL);
+        client.file("dismiss",key,{});
+        QCOMPARE(rows().size(),1);
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_DONE,100,xfer});
+        QCOMPARE(row()["state"].toInt(),int(SFB_FT_DONE));
+        QCOMPARE(row()["done"].toLongLong(),100LL);
+        QCOMPARE(client.messagesFor("test@example.org").last().toMap()["file"].toString(),QString("/tmp/report.pdf"));
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_GONE,100,xfer});
+        QCOMPARE(row()["state"].toInt(),int(SFB_FT_DONE));
+        QVERIFY(!row()["live"].toBool());
+        // The same pointer starts a new transfer next to the finished one.
+        client.handleMedia({SFB_EV_FT,peer,"second.zip",nullptr,nullptr,SFB_FT_SENDING,10,xfer});
+        QCOMPARE(rows().size(),2);
+        QCOMPARE(rows().at(1).toMap()["name"].toString(),QString("second.zip"));
+        client.file("dismiss",row()["key"].toString(),{});
+        QCOMPARE(rows().size(),1);
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_PROGRESS,5,xfer});
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_GONE,5,xfer});
+        QCOMPARE(row()["state"].toInt(),int(SFB_FT_FAILED));
+        QCOMPARE(row()["error"].toString(),QString("Соединение прервано"));
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_PROGRESS,6,xfer});
+        QCOMPARE(row()["done"].toLongLong(),5LL);
+        client.file("dismiss",row()["key"].toString(),{});
+        QVERIFY(rows().isEmpty());
+#endif
+        QCOMPARE(client.dataSize(512),QString::fromUtf8("512\u00a0Б"));
+        QCOMPARE(client.dataSize(1536).section(QChar(0x00a0),1),QString("КБ"));
+        QCOMPARE(client.dataSize(5LL*1024*1024*1024).section(QChar(0x00a0),1),QString("ГБ"));
+    }
+
+    void interaction()
+    {
+        QQuickStyle::setStyle("Basic");
+        QTemporaryDir preferences;
+        QVERIFY(preferences.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+        QCoreApplication::setOrganizationName("BizLinkUiTest");
+        Client client;
+        client.setting("look","light");
+        qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
+        qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyphs", new GlyphImageProvider);
+        engine.rootContext()->setContextProperty("biz", &client);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        QVERIFY(window);
+        std::function<QQuickItem*(QQuickItem*,QString)> findItem = [&](QQuickItem *node,QString name) -> QQuickItem* {
+            if (node->objectName()==name) return node;
+            for (auto child:node->childItems())
+                if (auto match=findItem(child,name)) return match;
+            return nullptr;
+        };
+        auto item = [&](QString name) { return findItem(window->contentItem(),name); };
+        auto capture = [window](const char *name) {
+            QTest::qWait(150);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS") + "/" + name + ".png"));
+        };
+        auto click = [window](QQuickItem *button) {
+            QVERIFY(button && button->isVisible());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        QTRY_VERIFY(item("login"));
+        window->resize(1348,848);
+        capture("login");
+        click(item("login"));
+        QVERIFY(!client.error().isEmpty());
+        client.dismiss();
+        window->resize(760,560);
+        click(item("advanced"));
+        QVERIFY(!item("advanced")->property("checked").toBool());
+        QTest::keyClick(window,Qt::Key_D,Qt::ControlModifier);
+        QTRY_VERIFY(item("compose"));
+        QCOMPARE(client.people().size(), 6);
+        QCOMPARE(client.messages().size(), 6);
+        window->resize(1348,848);
+        QTRY_VERIFY(item("preview4") && item("preview4")->isVisible());
+        capture("chats");
+        if (QGuiApplication::platformName()=="offscreen") {
+            auto drag=[window](QPoint start){
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
+                QTest::mouseMove(window,start+QPoint(35,12),30);
+                QTest::mouseMove(window,start+QPoint(42,18),30);
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,start+QPoint(42,18));
+            };
+            const auto origin=window->position();
+            // Without a native menu bar the menu takes the top of the window.
+            auto bar=window->property("menuBar").value<QQuickItem*>();
+            const int top=bar && bar->isVisible()?qRound(bar->height()):0;
+            drag(QPoint(750,top+18));
+            QVERIFY(window->position()!=origin);
+            window->setPosition(origin);
+            drag(QPoint(750,top+50));
+            QVERIFY(window->position()!=origin);
+            window->setPosition(origin);
+            auto statusButton=item("statusButton");
+            drag(statusButton->mapToScene(statusButton->boundingRect().center()).toPoint());
+            QCOMPARE(window->position(),origin);
+            drag(QPoint(30,360));
+            QCOMPARE(window->position(),origin);
+        }
+        click(item("statusButton"));
+        QTRY_VERIFY(item("onlineStatus") && item("onlineStatus")->isVisible());
+        auto online=item("onlineStatus");
+        QTest::mouseMove(window,online->mapToScene(online->boundingRect().center()).toPoint());
+        QTRY_VERIFY(online->property("highlighted").toBool());
+        capture("status-menu");
+        click(item("busyStatus"));
+        QCOMPARE(client.presence(),4);
+        click(item("statusButton"));
+        QTRY_VERIFY(item("onlineStatus") && item("onlineStatus")->isVisible());
+        click(item("onlineStatus"));
+        QCOMPARE(client.presence(),1);
+        click(item("preview4"));
+        auto viewer=window->findChild<QObject*>("viewer");
+        QVERIFY(viewer);
+        QTRY_VERIFY(viewer->property("visible").toBool());
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_VERIFY(!viewer->property("visible").toBool());
+        auto input = item("compose");
+        QVERIFY(input && item("messageText5"));
+        QCOMPARE(input->property("font").value<QFont>().letterSpacing(),-0.25);
+        QCOMPARE(item("messageText5")->property("font").value<QFont>().letterSpacing(),-0.25);
+        input->setProperty("text", "Черновик");
+        client.select("ira@example.org");
+        QCOMPARE(input->property("text").toString(), QString());
+        QCOMPARE(client.current()["unread"].toInt(), 0);
+        client.select("anna@example.org");
+        QCOMPARE(input->property("text").toString(), QString("Черновик"));
+        click(item("send"));
+        QTRY_COMPARE(client.messages().size(), 8);
+        QCOMPARE(client.messages().last().toMap()["text"].toString(), QString("Эхо · Черновик"));
+        QVERIFY(input->property("text").toString().isEmpty());
+        item("filter")->setProperty("text", "Ирина");
+        QTRY_COMPARE(item("people")->property("count").toInt(), 1);
+        window->resize(760,560);
+        capture("compact");
+        item("filter")->setProperty("text", "");
+        window->resize(1080,714);
+        click(item("themeButton"));
+        QTRY_VERIFY(window->property("dark").toBool());
+        capture("dark");
+        window->resize(1348,848);
+        QTest::qWait(100);
+        click(item("themeButton"));
+        QTRY_VERIFY(!window->property("dark").toBool());
+        click(item("tab1"));
+        QVERIFY(item("thread")->isVisible());
+        QTRY_COMPARE(item("people")->property("count").toInt(), 2);
+        capture("meetings");
+        auto bubble=item("bubble2");
+        QVERIFY(bubble);
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,
+                          bubble->mapToScene(bubble->boundingRect().center()).toPoint());
+        capture("context");
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTest::qWait(100);
+        click(item("personRow1"));
+        QTRY_VERIFY(item("meetingCard")->isVisible());
+        QVERIFY(!item("thread")->isVisible());
+        QCOMPARE(client.data()["invitation"].toMap()["required"].toStringList().size(),1);
+        capture("meeting-card");
+        click(item("tab2"));
+        QTRY_COMPARE(item("people")->property("count").toInt(), 2);
+        client.clearCalls("anna@example.org");
+        QTRY_COMPARE(item("people")->property("count").toInt(), 1);
+        click(item("tab3"));
+        QTRY_COMPARE(item("people")->property("count").toInt(), 7);
+        QVERIFY(item("contactCard")->isVisible());
+        capture("contacts");
+        if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
+            const auto frame=window->grabWindow();
+            const auto scale=qreal(frame.width())/window->width();
+            QVERIFY(frame.copy(QRectF(84*scale,24*scale,224*scale,500*scale).toRect())
+                .save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/presence.png"));
+        }
+        auto annaCategories=[&] {
+            QStringList categories;
+            auto model=engine.toScriptValue(item("people")->property("model"));
+            for (int i=0;i<model.property("length").toInt();++i) {
+                auto row=model.property(i);
+                if (row.property("uri").toString()=="anna@example.org")
+                    categories.append(row.property("category").toString());
+            }
+            return categories;
+        };
+        const QStringList pinned={"Избранное","Команда"};
+        const QStringList unpinned={"Команда","Другие контакты"};
+        auto &groups=client.peers["anna@example.org"].groups;
+        groups={"Команда","~","Other Contacts","Pinned Contacts","Избранное"};
+        Q_EMIT client.peopleChanged();
+        QTRY_COMPARE(annaCategories(),pinned);
+        groups={"Команда","Other Contacts"};
+        Q_EMIT client.peopleChanged();
+        QTRY_COMPARE(annaCategories(),unpinned);
+        groups.insert("Favorites");
+        Q_EMIT client.peopleChanged();
+        QTRY_COMPARE(annaCategories(),pinned);
+        client.contact("add","test@example.org","Работа");
+        QTRY_COMPARE(item("people")->property("count").toInt(), 8);
+        {
+            // Contacts are managed from the row's context menu.
+            auto menuAction=[&](const QString &uri,const QString &action) {
+                int row=-1;
+                auto model=engine.toScriptValue(item("people")->property("model"));
+                for (int i=0;i<model.property("length").toInt() && row<0;++i)
+                    if (model.property(i).property("uri").toString()==uri) row=i;
+                QVERIFY(row>=0);
+                auto person=item("personRow"+QString::number(row));
+                QVERIFY(person);
+                QTest::qWait(50);
+                QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,
+                                  person->mapToScene(QPointF(person->width()/2,person->height()/2)).toPoint());
+                const auto name=action+QString::number(row);
+                QTRY_VERIFY(item(name) && item(name)->isVisible());
+                QTest::qWait(150);
+                click(item(name));
+                QTest::qWait(150);
+            };
+            // into the favourites group the account already uses
+            menuAction("test@example.org","addFavorite");
+            QTRY_VERIFY(client.peers["test@example.org"].groups.contains("Favorites"));
+            QTRY_COMPARE(item("people")->property("count").toInt(), 9);
+            menuAction("test@example.org","removeFavorite");
+            QTRY_COMPARE(client.peers["test@example.org"].groups,QSet<QString>{"Работа"});
+            // A directory result is added to the other contacts, not straight to the favourites.
+            item("filter")->setProperty("text","Дмитрий");
+            QTRY_VERIFY(client.directory.size()==1);
+            menuAction("dmitry@example.org","addContact");
+            QTRY_COMPARE(client.peers["dmitry@example.org"].groups,QSet<QString>{"Other Contacts"});
+            item("filter")->setProperty("text","");
+            menuAction("dmitry@example.org","addFavorite");
+            QTRY_VERIFY(client.peers["dmitry@example.org"].groups.contains("Favorites"));
+            // Leaving the favourites never deletes the contact.
+            client.peers["dmitry@example.org"].groups={"Favorites"};
+            Q_EMIT client.peopleChanged();
+            menuAction("dmitry@example.org","removeFavorite");
+            QTRY_COMPARE(client.peers["dmitry@example.org"].groups,QSet<QString>{"Other Contacts"});
+            menuAction("dmitry@example.org","removeContact");
+            QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+            QTest::qWait(150);
+            click(item("promptOk"));
+            QTRY_VERIFY(client.peers["dmitry@example.org"].groups.isEmpty());
+            // The call log: one entry, then every call with the person.
+            client.recentCalls={QVariantMap{{"uri","anna@example.org"},{"start",300},{"kind","Исходящий"}},
+                                QVariantMap{{"uri","anna@example.org"},{"start",200},{"kind","Входящий"}},
+                                QVariantMap{{"uri","anna@example.org"},{"start",100},{"kind","Пропущенный"}},
+                                QVariantMap{{"uri","ira@example.org"},{"start",50},{"kind","Исходящий"}}};
+            Q_EMIT client.peopleChanged();
+            click(item("tab2"));
+            QTRY_COMPARE(item("people")->property("count").toInt(), 4);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
+                // A conference call is shown with the group picture.
+                client.recentCalls.append(QVariantMap{{"uri","owner@example.org;gruu;opaque=app:conf:audio-video:id:abc"},{"start",40},{"kind","Исходящий"}});
+                Q_EMIT client.peopleChanged();
+                capture("calls");
+                client.recentCalls.removeLast();
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(item("people")->property("count").toInt(), 4);
+            }
+            menuAction("anna@example.org","deleteCall");
+            QTRY_COMPARE(client.recentCalls.size(),3);
+            QCOMPARE(client.recentCalls.at(0).toMap().value("start").toLongLong(),200);
+            menuAction("anna@example.org","deleteCallsWith");
+            QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+            QTest::qWait(150);
+            click(item("promptOk"));
+            QTRY_COMPARE(client.recentCalls.size(),1);
+            QCOMPARE(client.recentCalls.at(0).toMap().value("uri").toString(),QString("ira@example.org"));
+            // A conversation is deleted from the chats list.
+            client.append("ira@example.org","Удалить меня",false);
+            click(item("tab0"));
+            QTRY_VERIFY(!client.peers["ira@example.org"].items.isEmpty());
+            menuAction("ira@example.org","deleteChat");
+            QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+            QTest::qWait(150);
+            click(item("promptOk"));
+            QTRY_VERIFY(client.peers["ira@example.org"].items.isEmpty());
+            click(item("tab3"));
+        }
+        client.updateIdle(601);
+        QCOMPARE(client.presence(),8);
+        client.updateIdle(0);
+        QCOMPARE(client.presence(),1);
+        client.status(6,"Совещание");
+        client.updateIdle(601);
+        client.updateIdle(0);
+        QCOMPARE(client.presence(),6);
+        QCOMPARE(client.data()["note"].toString(),QString("Совещание"));
+        client.group("new","anna@example.org",{});
+        QVERIFY(client.current()["multi"].toBool());
+        capture("group-chat");
+        client.group("invite",client.selected(),"ira@example.org");
+        QCOMPARE(client.current()["members"].toStringList().size(),3);
+        client.media("audio","anna@example.org");
+        QVERIFY(!client.data()["calls"].toList().isEmpty());
+        auto locateCallWindow=[]() -> QQuickWindow* {
+            for (auto *candidate:QGuiApplication::allWindows())
+                if (candidate->objectName()=="callWindow") return qobject_cast<QQuickWindow*>(candidate);
+            return nullptr;
+        };
+        QTRY_VERIFY(locateCallWindow() && locateCallWindow()->isVisible());
+        auto callWindow=locateCallWindow();
+        auto callItem=[&](QString name) { return findItem(callWindow->contentItem(),name); };
+        auto clickCall=[&](QString name) {
+            auto button=callItem(name);
+            QVERIFY(button && button->isVisible());
+            QTest::mouseClick(callWindow,Qt::LeftButton,Qt::NoModifier,
+                              button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        QTRY_VERIFY(callItem("callChat"));
+        QCOMPARE(callItem("callChat")->property("peerId").toString(),QString("anna@example.org"));
+        QVERIFY(!callItem("callChat")->isVisible());
+        QVERIFY(!callWindow->property("canRead").toBool());
+        clickCall("toggleCallChat");
+        QTRY_VERIFY(callItem("callChat")->isVisible());
+        callItem("compose")->setProperty("text","Черновик звонка");
+        clickCall("toggleCallChat");
+        QTRY_VERIFY(!callItem("callChat")->isVisible());
+        QVERIFY(!callWindow->property("canRead").toBool());
+        clickCall("toggleCallChat");
+        QTRY_VERIFY(callItem("callChat")->isVisible());
+        QCOMPARE(callItem("compose")->property("text").toString(),QString("Черновик звонка"));
+        callItem("compose")->setProperty("text",QString{});
+        client.calls["demo"]["state"]=2;
+        Q_EMIT client.peopleChanged();
+        QTRY_COMPARE(callItem("callStatus")->property("text").toString(),QString("Вызов…"));
+        QVERIFY(!callItem("muteCall")->isEnabled());
+        QVERIFY(!callItem("shareCall")->isEnabled());
+        if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-window.png"));
+        client.calls["demo"]["state"]=4;
+        client.calls["demo"]["started"]=QDateTime::currentSecsSinceEpoch()-65;
+        Q_EMIT client.peopleChanged();
+        QTRY_VERIFY(callItem("muteCall")->isEnabled());
+        clickCall("muteCall");
+        QTRY_VERIFY(client.calls["demo"]["muted"].toBool());
+        QTRY_VERIFY(callItem("callStatus")->property("text").toString().contains("микрофон выключен"));
+        // Sharing starts with a choice of display, each shown with a preview.
+        clickCall("shareCall");
+        QTRY_VERIFY(callItem("screenOption1") && callItem("screenOption1")->isVisible());
+        QVERIFY(callItem("screenOption0")->property("current").toBool());
+        QTest::qWait(150);
+        clickCall("screenOption1");
+        QTRY_VERIFY(callItem("screenOption1")->property("current").toBool());
+        if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/screen-picker.png"));
+        clickCall("screenPickerShare");
+        QTRY_VERIFY(client.calls.contains("demo-share"));
+        QCOMPARE(client.calls["demo-share"]["display"].toInt(),2);
+        clickCall("shareCall");
+        QTRY_VERIFY(!client.calls.contains("demo-share"));
+        client.activateNotification("oleg@example.org");
+        QCOMPARE(callItem("callChat")->property("peerId").toString(),QString("anna@example.org"));
+        const auto count=client.messagesFor("anna@example.org").size();
+        callItem("compose")->setProperty("text","Из окна звонка");
+        clickCall("send");
+        QTRY_COMPARE(client.messagesFor("anna@example.org").size(),count+2);
+        QCOMPARE(client.selected(),QString("oleg@example.org"));
+        callWindow->close();
+        QTRY_VERIFY(!callWindow->isVisible());
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        QVERIFY(client.calls.contains("demo"));
+        QTRY_VERIFY(item("showCallWindow") && item("showCallWindow")->isVisible());
+        click(item("showCallWindow"));
+        QTRY_VERIFY(callWindow->isVisible());
+        clickCall("endCall");
+        QVERIFY(client.data()["calls"].toList().isEmpty());
+        QTRY_VERIFY(!locateCallWindow());
+        window->requestActivate();
+        QTRY_VERIFY(window->isActive());
+        client.activateNotification("meeting:1");
+        QTRY_VERIFY(item("meetingCard")->isVisible());
+        client.activateNotification("anna@example.org");
+        QTRY_VERIFY(item("compose")->isVisible());
+        if (QGuiApplication::platformName()=="offscreen") {
+            auto mime=new QMimeData;
+            QImage photo(":/icon_128x128.png");
+            mime->setImageData(photo);
+            mime->setText("image fallback");
+            QApplication::clipboard()->setMimeData(mime);
+            input->forceActiveFocus();
+            auto count=client.messages().size();
+            QTimer::singleShot(100,&client,[]{
+                if (auto box=qobject_cast<QMessageBox*>(QApplication::activeModalWidget()))
+                    box->done(QMessageBox::Yes);
+            });
+            QTest::keyClick(window,Qt::Key_V,Qt::ControlModifier);
+            QTRY_COMPARE(client.messages().size(),count+1);
+            QVERIFY(input->property("text").toString().isEmpty());
+            QTRY_VERIFY(item("preview"+QString::number(count)) && item("preview"+QString::number(count))->isVisible());
+            QApplication::clipboard()->clear();
+            const auto picture=preferences.filePath("BizLink.png");
+            QVERIFY(QFile::copy(":/icon_128x128.png",picture));
+            client.attachment(client.selected(),true,"BizLink.png",picture,QFileInfo(picture).size());
+            const auto received=QString::number(count+1);
+            QTRY_VERIFY(item("preview"+received) && item("preview"+received)->isVisible());
+            capture("attachments");
+            UrlReceiver receiver;
+            QDesktopServices::setUrlHandler("file",&receiver,"record");
+            click(item("attachment"+received));
+            QDesktopServices::unsetUrlHandler("file");
+            QCOMPARE(receiver.last.toLocalFile(),picture);
+        }
+        const auto index=QString::number(client.messages().size());
+        const QString message="Встреча в пятницу\nв 15:00, верно?";
+        client.append(client.selected(),message,false);
+        QTRY_VERIFY(item("messageText"+index));
+        QTest::qWait(100);
+        auto body=item("messageText"+index);
+        auto center=body->mapToScene(body->boundingRect().center()).toPoint();
+        auto selectPart=[&]{
+            body->forceActiveFocus();
+            const QString fragment="в пятницу\nв 15:00";
+            const int start=message.indexOf(fragment);
+            const int end=start+fragment.size();
+            QVERIFY(QMetaObject::invokeMethod(body,"select",Q_ARG(int,start),Q_ARG(int,end)));
+            QCOMPARE(body->property("selectedText").toString(),fragment);
+        };
+        auto arrow=[&]{
+            QTest::mouseMove(window,center);
+            QTRY_VERIFY(item("reply"+index)->isVisible());
+            click(item("reply"+index));
+        };
+        arrow();
+        QTRY_COMPARE(item("quoteExcerpt")->property("text").toString(),QString("Встреча в пятницу в 15:00, верно?"));
+        click(item("cancelQuote"));
+        selectPart();
+        arrow();
+        QTRY_COMPARE(item("quoteExcerpt")->property("text").toString(),QString("в пятницу в 15:00"));
+        click(item("cancelQuote"));
+        selectPart();
+        // Closing the quote bar relayouts and scrolls the thread over the next frames.
+        // Aim at the message only once it stops moving.
+        QTRY_VERIFY(!item("quoteBar")->isVisible());
+        for (QPoint last;;) {
+            center=body->mapToScene(body->boundingRect().center()).toPoint();
+            if (center==last)
+                break;
+            last=center;
+            QTest::qWait(50);
+        }
+        QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,center);
+        QTest::qWait(100);
+        QTRY_VERIFY(item("quoteAction"+index) && item("quoteAction"+index)->isVisible());
+        click(item("quoteAction"+index));
+        QTRY_VERIFY(item("quoteExcerpt")->isVisible());
+        QCOMPARE(item("quoteAuthor")->property("text").toString(),QString("Цитата: Анна Волкова"));
+        QCOMPARE(item("quoteExcerpt")->property("text").toString(),QString("в пятницу в 15:00"));
+        QTRY_COMPARE(item("quoteBar")->height(),32.0);
+        capture("quote");
+        input->setProperty("text","Да");
+        click(item("send"));
+        QCOMPARE(client.messages().at(index.toInt()+1).toMap()["text"].toString(),
+                 QString("> Анна Волкова:\n> в пятницу\n> в 15:00\n\nДа"));
+        QVERIFY(!item("quoteExcerpt")->isVisible());
+        {
+            const QString key="ui";
+            const auto threadHeight=item("thread")->height();
+            client.transfers[key]={{"key",key},{"serial",1},{"live",true},{"uri",client.selected()},
+                {"name","Отчёт.pdf"},{"incoming",false},{"size",qint64(4000)},{"done",qint64(1000)},{"state",int(SFB_FT_PROGRESS)}};
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(item("transfer"+key) && item("transfer"+key)->isVisible());
+            auto row=item("transfer"+key);
+            auto fill=findItem(row,"transferFill"), track=findItem(row,"transferProgress");
+            QVERIFY(fill && track && fill->isVisible());
+            QTRY_COMPARE(qRound(fill->width()),qRound(track->width()/4));
+            QVERIFY(findItem(row,"transferSize")->property("text").toString().contains(" из "));
+            QVERIFY(findItem(row,"transferCancel")->isVisible());
+            // The transfer floats over the thread: the chat and its wallpaper keep their size.
+            QCOMPARE(item("thread")->height(),threadHeight);
+            // ...and scrolls up so the last message stays above the progress bar.
+            QTRY_VERIFY(item("thread")->property("atYEnd").toBool());
+            capture("transfer");
+            // progress updates the same row in place, the bar moves on from where it was
+            client.transfers[key]["done"]=qint64(2000);
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(qRound(fill->width()),qRound(track->width()/2));
+            QCOMPARE(item("transfer"+key),row);
+            client.transfers[key]["done"]=qint64(4000);
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!findItem(item("transfer"+key),"transferFill")->isVisible());
+            QCOMPARE(findItem(item("transfer"+key),"transferStatus")->property("text").toString(),QString("Собеседник получает файл…"));
+            client.transfers[key]["state"]=int(SFB_FT_DONE);
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(findItem(item("transfer"+key),"transferDismiss")->isVisible());
+            QVERIFY(!findItem(item("transfer"+key),"transferCancel")->isVisible());
+            QCOMPARE(findItem(item("transfer"+key),"transferStatus")->property("text").toString(),QString("Отправлен"));
+            click(findItem(item("transfer"+key),"transferDismiss"));
+            QTRY_VERIFY(!item("transfer"+key));
+        }
+        // The backend stores JPEG bytes under a .img extension.
+        const auto avatarPath=preferences.filePath("avatar.img");
+        QImage avatar(96,96,QImage::Format_RGB32);
+        avatar.fill(QColor("#c52358"));
+        QVERIFY(avatar.save(avatarPath,"JPEG"));
+        auto pathBytes=avatarPath.toUtf8();
+        sfb_event photo{};
+        photo.kind=SFB_EV_PHOTO;
+        photo.a="sip:Alex@Example.org";
+        photo.b=pathBytes.constData();
+        client.handle(photo);
+        auto own=item("ownAvatar");
+        QVERIFY(own);
+        auto rendered=[&]{
+            const auto frame=window->grabWindow();
+            auto pt=own->mapToScene(own->boundingRect().center())*(qreal(frame.width())/window->width());
+            return frame.pixelColor(pt.toPoint()).name();
+        };
+        QTRY_COMPARE_WITH_TIMEOUT(rendered(),QImage(avatarPath).pixelColor(48,48).name(),2500);
+        avatar.fill(QColor("#2264ac"));
+        QVERIFY(avatar.save(avatarPath,"JPEG"));
+        client.handle(photo);
+        QTRY_COMPARE_WITH_TIMEOUT(rendered(),QImage(avatarPath).pixelColor(48,48).name(),2500);
+        auto badge=own->findChild<QObject*>("presenceBadge");
+        QVERIFY(badge);
+        for (int status=1; status<18; ++status) {
+            // as the server reports it (status() maps to what can be published)
+            client.ownStatus=status; client.ownNote="";
+            Q_EMIT client.peopleChanged();
+            const QString expected=(status==1 || status==2)?"tick":
+                (status==3 || status==7 || status==8 || status==9)?"clock":
+                (status==6 || status==16)?"minus":"";
+            QCOMPARE(badge->property("mark").toString(),expected);
+#ifdef SFB_QT_MAC
+            QTRY_VERIFY_WITH_TIMEOUT(badge->property("nativeReady").toBool(),1000);
+#endif
+        }
+        {
+            // Sending keeps the existing bubbles: the thread updates in place.
+            click(item("tab0"));
+            QTRY_VERIFY(item("thread") && item("thread")->isVisible());
+            const auto first=client.messages().size();
+            client.append(client.selected(),"Ссылка: https://example.org/docs?a=1&b=2 (подробнее).",false);
+            const auto linked=QString::number(first);
+            QTRY_VERIFY(item("messageText"+linked));
+            auto body=item("messageText"+linked);
+            QCOMPARE(body->property("textFormat").toInt(),int(Qt::RichText));
+            QCOMPARE(body->property("plain").toString(),QString("Ссылка: https://example.org/docs?a=1&b=2 (подробнее)."));
+            client.append(client.selected(),"Ещё одно",true);
+            QTRY_VERIFY(item("messageText"+QString::number(first+1)));
+            QCOMPARE(item("messageText"+linked),body);
+            QTest::qWait(150);
+            const int offset=body->property("plain").toString().indexOf("example");
+            QRectF place;
+            QVERIFY(QMetaObject::invokeMethod(body,"positionToRectangle",Q_RETURN_ARG(QRectF,place),Q_ARG(int,offset)));
+            UrlReceiver receiver;
+            QDesktopServices::setUrlHandler("https",&receiver,"record");
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,body->mapToScene(place.center()+QPointF(2,0)).toPoint());
+            QDesktopServices::unsetUrlHandler("https");
+            QCOMPARE(receiver.last,QUrl("https://example.org/docs?a=1&b=2"));
+            // My name no longer opens a menu; the look is chosen in View.
+            click(item("ownName"));
+            QTest::qWait(100);
+            QVERIFY(!item("statusMenu") || !item("statusMenu")->isVisible());
+            auto wallpaper=item("wallpaper");
+            QVERIFY(wallpaper && !wallpaper->isVisible());
+            // Settings: colour theme cards, font size, own picture and look.
+            click(item("settingsButton"));
+            QTRY_VERIFY(item("settingsDialog") || item("themeCard_forest"));
+            QTRY_VERIFY(item("themeCard_forest") && item("themeCard_forest")->isVisible());
+            capture("settings");
+            click(item("themeCard_forest"));
+            QTRY_COMPARE(client.settings().value("chatTheme").toString(),QString("forest"));
+            QTRY_VERIFY(wallpaper->isVisible());
+            QCOMPARE(window->property("mine").value<QColor>(),QColor("#2f8a55"));
+            QCOMPARE(window->property("theirs").value<QColor>(),QColor("#ffffff"));
+            auto slider=item("fontSize");
+            QVERIFY(slider);
+            QCOMPARE(qRound(slider->property("value").toDouble()),13);
+            client.setting("messageFont",16);
+            QTRY_COMPARE(qRound(slider->property("value").toDouble()),16);
+            QTRY_COMPARE(body->property("font").value<QFont>().pixelSize(),16);
+            click(item("look_dark"));
+            QTRY_VERIFY(window->property("dark").toBool());
+            QVERIFY(item("look_dark")->property("checked").toBool());
+            QCOMPARE(window->property("mine").value<QColor>(),QColor("#2a774a"));
+            client.setting("look","light");
+            QTRY_VERIFY(item("look_light")->property("checked").toBool());
+            QVERIFY(!item("look_dark")->property("checked").toBool());
+            QImage source(64,48,QImage::Format_RGB32);
+            source.fill(QColor("#2a7a4b"));
+            const auto picture=preferences.filePath("wall.png");
+            QVERIFY(source.save(picture));
+            QVERIFY(client.useWallpaper(picture));
+            QCOMPARE(client.settings().value("wallpaper").toString(),QString("custom"));
+            QTRY_COMPARE(item("wallpaperName")->property("text").toString(),QString("wall.png"));
+            QVERIFY(QFileInfo::exists(client.settings().value("wallpaperFile").toString()));
+            QTRY_VERIFY(item("removeWallpaper")->isVisible());
+            click(item("removeWallpaper"));
+            QTRY_COMPARE(client.settings().value("wallpaper").toString(),QString());
+            click(item("themeCard_none"));
+            QTRY_VERIFY(!wallpaper->isVisible());
+            QCOMPARE(window->property("mine").value<QColor>(),QColor("#398aff"));
+            click(item("closeSettings"));
+            client.setting("messageFont",13);
+            capture("themed-chat-reset");
+        }
+        QVERIFY(!item("logoutButton"));
+        auto logout=window->findChild<QObject*>("logoutAction");
+        QVERIFY(logout);
+        QVERIFY(logout->property("enabled").toBool());
+        QVERIFY(QMetaObject::invokeMethod(logout,"trigger"));
+        QTRY_VERIFY(item("login"));
+        QVERIFY(!logout->property("enabled").toBool());
+        QVERIFY(client.people().isEmpty());
+        QVERIFY(client.messages().isEmpty());
+    }
+};
+QTEST_MAIN(UiTest)
+#include "UiTest.moc"

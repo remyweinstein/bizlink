@@ -1,0 +1,23 @@
+#pragma once
+#include "csipe.h"
+extern "C" {
+double apple_idle();
+void apple_watch(void *, void (*)(void *, bool));
+char *apple_presence(uint32_t, const char *, bool);
+char *apple_symbol(const char *, uint32_t);
+void apple_alerts();
+void apple_notify(const char *, const char *, const char *);
+void apple_window(void *);
+void apple_session(sfb_client *);
+void apple_mic(const char *);
+void apple_video(void *, int);
+void apple_displays();
+void apple_share_display(uint32_t);
+void apple_embed_video(void *, void *, double, double, double, double);
+void apple_badge(int);
+void apple_call_sound(const char *, int);
+void apple_details(const char *);
+void apple_calendar(const char *, const char *, const char *);
+char *apple_events();
+char *apple_password(const char *, const char *);
+}

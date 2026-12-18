@@ -1,4 +1,4 @@
-/* Screen sharing for SfbMac, video based (VbSS).
+/* Screen sharing for BizLink on macOS, video based (VbSS).
  *
  * Skype for Business 2016 offers desktop sharing as two media lines in one
  * call: m=applicationsharing (RDP over ICE-TCP, the legacy path) and

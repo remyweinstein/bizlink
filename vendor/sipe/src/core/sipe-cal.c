@@ -1078,7 +1078,7 @@ void sipe_core_update_calendar(struct sipe_core_public *sipe_public)
 	 * Can't rely that user turned the functionality on in account settings.
 	 */
 	sipe_ews_update_calendar(SIPE_CORE_PRIVATE);
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(SFB_PORTABLE)
 	/* @TODO: UNIX integration missing */
 	sipe_domino_update_calendar(SIPE_CORE_PRIVATE);
 #endif

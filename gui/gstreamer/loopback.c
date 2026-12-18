@@ -1,0 +1,66 @@
+// Device-free loopback through the production capture and playback paths.
+#define SFB_TEST_DEVICES
+#include "devices.c"
+
+static gint audioFrames,playedFrames,videoFrames;
+static sfb_video_cb receiveVideo;
+static void *sinkCtx;
+
+void sfb_video_set_sink(sfb_client *client,sfb_video_cb cb,void *ctx)
+{
+    receiveVideo=cb;
+    sinkCtx=ctx;
+}
+
+void sfb_video_send(sfb_client *client,void *call,const uint8_t *avcc,size_t len,uint32_t timestamp)
+{
+    receiveVideo(sinkCtx,call,SFB_VIDEO_FRAME,avcc,len,0,0);
+}
+
+static void decoded(void *ctx,const uint8_t *pixels,int width,int height,int stride)
+{
+    g_assert_nonnull(pixels);
+    g_assert_cmpint(width,>,0);
+    g_assert_cmpint(height,>,0);
+    g_assert_cmpint(stride,>=,width*4);
+    ++videoFrames;
+}
+
+static void captured(void *ctx,const int16_t *pcm,size_t n)
+{
+    g_assert_cmpuint(n,==,320);
+    g_atomic_int_inc(&audioFrames);
+}
+
+static void played(GstElement *sink,GstBuffer *buf,GstPad *pad,gpointer ctx)
+{
+    if (gst_buffer_get_size(buf)>0) g_atomic_int_inc(&playedFrames);
+}
+
+int main(void)
+{
+    int id=0;
+    gst_session((sfb_client*)&id);
+    const char *err=NULL;
+    struct sfb_audio *audio=sfb_audio_start(16000,captured,NULL,&err);
+    g_assert_nonnull(audio);
+    GstElement *output=gst_bin_get_by_name(GST_BIN(audio->playback),"audioOutput");
+    g_signal_connect(output,"handoff",G_CALLBACK(played),NULL);
+    gst_object_unref(output);
+    int16_t silence[320]={0};
+    sfb_audio_play(audio,silence,320);
+    g_assert_true(gst_video_control(&id,1));
+    g_assert_true(gst_video_control(&id,2));
+    for (int i=0;i<200 && (g_atomic_int_get(&audioFrames)<3 ||
+                          g_atomic_int_get(&playedFrames)<1 || videoFrames<3);++i) {
+        gst_take_video_frame(&id,decoded,NULL);
+        g_usleep(50000);
+    }
+    gst_video_control(&id,0);
+    gst_session(NULL);
+    sfb_audio_stop(audio);
+    g_assert_cmpint(g_atomic_int_get(&audioFrames),>=,3);
+    g_assert_cmpint(g_atomic_int_get(&playedFrames),>=,1);
+    g_assert_cmpint(videoFrames,>=,3);
+    return 0;
+}

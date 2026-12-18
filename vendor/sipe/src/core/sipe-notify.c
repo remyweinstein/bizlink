@@ -792,7 +792,7 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 				xn_node = sipe_xml_child(xn_category, "note/body");
 				if (xn_node) {
 					char *tmp;
-					sbuddy->note = g_markup_escape_text((tmp = sipe_xml_data(xn_node)), -1);
+					sbuddy->note = (tmp = sipe_xml_data(xn_node)) ? g_markup_escape_text(tmp, -1) : NULL;
 					g_free(tmp);
 					sbuddy->is_oof_note = sipe_strequal(sipe_xml_attribute(xn_node, "type"), "OOF");
 					sbuddy->note_since = publish_time;

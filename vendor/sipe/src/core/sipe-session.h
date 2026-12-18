@@ -75,6 +75,9 @@ struct sip_session {
 	 * Media call related fields
 	 */
 	gboolean is_call;
+	/* SfbMac: a call in a new conversation: the person called, invited
+	 * only once the A/V MCU has answered (see sfb_conf_call_result) */
+	gchar *sfb_call_with;
 
 	/*
 	 * Group Chat related fields

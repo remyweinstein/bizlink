@@ -1,0 +1,107 @@
+#ifdef SFB_QT_MAC
+#include "apple/Bridge.h"
+#endif
+#include <QSystemTrayIcon>
+#ifdef Q_OS_LINUX
+#include "DesktopAlerts.h"
+#endif
+#include <QQuickWindow>
+#include "Client.h"
+#include "CallSounds.h"
+#include "VideoSurface.h"
+#include "ThreadModel.h"
+#include "GlyphImageProvider.h"
+#include <QApplication>
+#include <QFileInfo>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickStyle>
+
+int main(int argc, char **argv)
+{
+    QApplication app(argc, argv);
+#ifdef Q_OS_WIN
+    // Portable builds ship these modules beside the executable, outside MSYS2.
+    const auto base = app.applicationDirPath();
+    if (QFileInfo::exists(base + "/lib/ossl-modules/legacy.dll"))
+        qputenv("OPENSSL_MODULES", (base + "/lib/ossl-modules").toLocal8Bit());
+    if (QFileInfo::exists(base + "/lib/gio/modules/libgioopenssl.dll"))
+        qputenv("GIO_EXTRA_MODULES", (base + "/lib/gio/modules").toUtf8());
+    if (QFileInfo::exists(base + "/lib/gstreamer-1.0/libgstcoreelements.dll")) {
+        qputenv("GST_PLUGIN_SYSTEM_PATH_1_0", (base + "/lib/gstreamer-1.0").toUtf8());
+        qputenv("GST_PLUGIN_SCANNER_1_0", (base + "/libexec/gstreamer-1.0/gst-plugin-scanner.exe").toUtf8());
+    }
+#endif
+#ifdef Q_OS_MACOS
+    const auto modules = app.applicationDirPath() + "/../Resources/gio";
+    if (QFileInfo::exists(modules + "/libgioopenssl.so")) {
+        qputenv("GIO_EXTRA_MODULES", modules.toUtf8());
+        qputenv("GIO_USE_TLS", "openssl");
+        if (!qEnvironmentVariableIsSet("SSL_CERT_FILE"))
+            qputenv("SSL_CERT_FILE", "/etc/ssl/cert.pem");
+    }
+#endif
+    app.setOrganizationName("BizLink");
+#if defined(Q_OS_WIN)
+    app.setWindowIcon(QIcon(QStringLiteral(":/BizLink.ico")));
+#elif !defined(Q_OS_MACOS)
+    QIcon icon;
+    for (int size : {16,32,128,256,512})
+        icon.addFile(QStringLiteral(":/icon_%1x%1.png").arg(size),QSize(size,size));
+    app.setWindowIcon(icon);
+#endif
+    app.setApplicationName("BizLink");
+    app.setApplicationDisplayName("BizLink");
+    QQuickStyle::setStyle("Basic");
+    CallSounds callSounds;
+    Client client;
+    const auto syncCallSounds=[&]{ callSounds.setTone(client.callTone()); };
+    QObject::connect(&client,&Client::peopleChanged,&app,syncCallSounds);
+    QObject::connect(&client,&Client::stateChanged,&app,syncCallSounds);
+    qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
+    qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+    QQmlApplicationEngine engine;
+    engine.addImageProvider("glyphs", new GlyphImageProvider);
+    engine.rootContext()->setContextProperty("biz", &client);
+    if (app.arguments().contains("--demo")) client.startDemo();
+    engine.load(QUrl("qrc:/Main.qml"));
+    if (engine.rootObjects().isEmpty()) return 1;
+    auto window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+#ifdef SFB_QT_MAC
+    apple_window(reinterpret_cast<void*>(window->winId()));
+#endif
+    QObject::connect(&client,&Client::raiseWindow,window,[window]{
+        if (window->visibility()==QWindow::Minimized) window->showNormal();
+        window->show(); window->raise(); window->requestActivate();
+    });
+#ifdef SFB_QT_MAC
+    QObject::connect(&client,&Client::peopleChanged,window,[&]{ apple_badge(client.badgeCount()); });
+    QObject::connect(&client,&Client::stateChanged,window,[&]{
+        apple_badge(client.badgeCount());
+        if (!client.demo() && client.state()=="online") apple_alerts();
+    });
+    QObject::connect(&client,&Client::notification,window,[](QString title,QString body,QString target){
+        apple_notify(title.toUtf8(),body.left(512).toUtf8(),target.toUtf8());
+    });
+#else
+#ifdef Q_OS_LINUX
+    DesktopAlerts desktop(client);
+#endif
+    QSystemTrayIcon tray(app.windowIcon());
+    QString last;
+    if (QSystemTrayIcon::isSystemTrayAvailable()) tray.show();
+    QObject::connect(&client,&Client::stateChanged,&tray,[&]{ last.clear(); });
+    QObject::connect(&client,&Client::notification,&tray,[&](QString title,QString body,QString target){
+#ifdef Q_OS_LINUX
+        if (desktop.available()) { desktop.send(title,body.left(512),target); return; }
+#endif
+        last=target;
+        tray.showMessage(title,body.left(512),QSystemTrayIcon::Information);
+    });
+    QObject::connect(&tray,&QSystemTrayIcon::messageClicked,window,[&]{
+        if (!last.isEmpty()) client.activateNotification(last);
+    });
+#endif
+    if (!client.demo()) client.restoreLogin();
+    return app.exec();
+}

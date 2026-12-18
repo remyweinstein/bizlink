@@ -1,4 +1,4 @@
-name: build
+name: BizLink release
 
 on:
   push:
@@ -11,19 +11,26 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    # newest image and Xcode: older Swift compilers reject code the current one accepts
+  macos:
     runs-on: macos-26
+    env:
+      # Optional: a code signing certificate (.p12, base64) and its password.
+      # Without them the app is signed ad-hoc and the keychain asks for the
+      # saved password again after every update.
+      HAS_SIGNING: ${{ secrets.BIZLINK_SIGN_P12 != '' }}
     steps:
       - uses: actions/checkout@v5
 
-      - name: Xcode
-        run: |
-          sudo xcode-select -s "$(ls -d /Applications/Xcode_*.app | grep -vi beta | sort -V | tail -1)"
-          xcodebuild -version
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          cache: true
 
       - name: Tools
-        run: brew list pkgconf >/dev/null 2>&1 || brew install pkgconf
+        run: |
+          for tool in cmake ninja pkgconf; do
+            brew list "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
 
       # Libraries built from source for macOS 14 (scripts/build-deps.sh).
       # Rebuilt only when the script, the source list or the patches change.
@@ -49,29 +56,127 @@ jobs:
       - name: Check version tag
         if: startsWith(github.ref, 'refs/tags/v')
         run: |
-          v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' Sources/SfbMac/Info.plist)
+          v=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' gui/apple/Info.plist)
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME, Info.plist $v"; exit 1; }
+
+      - name: Signing certificate
+        if: env.HAS_SIGNING == 'true' && github.event_name != 'pull_request'
+        env:
+          SIGN_P12: ${{ secrets.BIZLINK_SIGN_P12 }}
+          SIGN_PASSWORD: ${{ secrets.BIZLINK_SIGN_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          secret=$(/usr/bin/openssl rand -hex 16)
+          security create-keychain -p "$secret" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$secret" "$keychain"
+          printf '%s' "$SIGN_P12" | base64 --decode > "$RUNNER_TEMP/signing.p12"
+          security import "$RUNNER_TEMP/signing.p12" -k "$keychain" -P "$SIGN_PASSWORD" -T /usr/bin/codesign
+          # A self-signed certificate must be trusted for code signing.
+          /usr/bin/openssl pkcs12 -in "$RUNNER_TEMP/signing.p12" -clcerts -nokeys \
+            -passin env:SIGN_PASSWORD -out "$RUNNER_TEMP/signing.pem"
+          sudo security add-trusted-cert -d -r trustRoot -p codeSign \
+            -k /Library/Keychains/System.keychain "$RUNNER_TEMP/signing.pem" || true
+          rm -f "$RUNNER_TEMP/signing.p12" "$RUNNER_TEMP/signing.pem"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$secret" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          id=$(security find-identity -v -p codesigning "$keychain" | awk 'NR==1 && $2 ~ /^[0-9A-F]+$/ {print $2}')
+          [ -n "$id" ] || { echo "No signing identity in BIZLINK_SIGN_P12"; exit 1; }
+          echo "BIZLINK_SIGN_ID=$id" >> "$GITHUB_ENV"
 
       - name: Build app
         run: scripts/make-release.sh
 
-      - name: Verify
-        run: |
-          cd dist
-          codesign --verify --deep --strict BizLink.app
-          ! otool -L BizLink.app/Contents/MacOS/BizLink BizLink.app/Contents/Frameworks/*.dylib | grep -E '/opt/homebrew|/Users/'
-
       - uses: actions/upload-artifact@v4
         with:
-          name: BizLink
-          path: |
-            dist/BizLink-*.zip
-            dist/README-testers.txt
+          name: BizLink-macos-arm64
+          path: dist/BizLink-*-macos-arm64.zip
+          if-no-files-found: error
 
+  # Windows and Ubuntu packages: built for tags and on request
+  # (pushes are checked by portable.yml).
+  windows:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: CLANG64
+          update: true
+          install: >-
+            mingw-w64-clang-x86_64-clang
+            mingw-w64-clang-x86_64-llvm
+            mingw-w64-clang-x86_64-libblocksruntime-swift
+            mingw-w64-clang-x86_64-libsrtp
+            mingw-w64-clang-x86_64-libnice
+            mingw-w64-clang-x86_64-gst-plugins-base
+            mingw-w64-clang-x86_64-gst-plugins-good
+            mingw-w64-clang-x86_64-gst-plugins-bad
+            mingw-w64-clang-x86_64-gst-plugins-ugly
+            mingw-w64-clang-x86_64-gst-libav
+            mingw-w64-clang-x86_64-glib-networking
+            mingw-w64-clang-x86_64-cmake
+            mingw-w64-clang-x86_64-ninja
+            mingw-w64-clang-x86_64-pkgconf
+            mingw-w64-clang-x86_64-glib2
+            mingw-w64-clang-x86_64-libxml2
+            mingw-w64-clang-x86_64-openssl
+            mingw-w64-clang-x86_64-python
+            mingw-w64-clang-x86_64-qt6-base
+            mingw-w64-clang-x86_64-qt6-svg
+            mingw-w64-clang-x86_64-qt6-declarative
+      - shell: msys2 {0}
+        run: |
+          cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DBIZLINK_GUI=ON -DBIZLINK_GSTREAMER=ON -DCMAKE_C_COMPILER=clang
+          cmake --build .build/release --target BizLink
+          version=$(python -c 'import plistlib; print(plistlib.load(open("gui/apple/Info.plist","rb"))["CFBundleShortVersionString"])')
+          python scripts/bundle-windows.py .build/release "$(cygpath -m /clang64)" "$version"
+          # the packaged app starts on its own, outside MSYS2
+          export PATH=/usr/bin:/c/Windows/system32:/c/Windows
+          QT_QPA_PLATFORM=offscreen timeout 15 dist/BizLink/BizLink.exe --demo || [ $? = 124 ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BizLink-windows-x64
+          path: dist/BizLink-*-windows-x64.zip
+          if-no-files-found: error
+
+  ubuntu:
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build pkg-config clang dpkg-dev libglib2.0-dev libssl-dev libxml2-dev \
+            libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev \
+            libsecret-1-dev qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev
+      - name: Build package
+        run: CC=clang scripts/make-deb.sh
+      - name: Install and start
+        run: |
+          sudo apt-get install -y ./dist/bizlink_*.deb
+          QT_QPA_PLATFORM=offscreen timeout 15 bizlink --demo || [ $? = 124 ]
+      - uses: actions/upload-artifact@v4
+        with:
+          name: BizLink-ubuntu-amd64
+          path: dist/bizlink_*.deb
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [macos, windows, ubuntu]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
       - name: Release
-        if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" dist/BizLink-*.zip dist/README-testers.txt \
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
             --title "BizLink ${GITHUB_REF_NAME#v}" --generate-notes

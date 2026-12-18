@@ -154,7 +154,11 @@ static void callback_error(void *user_data, const char *msg, ...)
 	g_free(errmsg);
 }
 
+#if LIBXML_VERSION >= 21200
 static void callback_serror(void *user_data, const xmlError *error)
+#else
+static void callback_serror(void *user_data, xmlError *error)
+#endif
 {
 	struct _parser_data *pd = user_data;
 

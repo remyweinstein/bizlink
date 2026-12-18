@@ -14,7 +14,18 @@
 
 #include <errno.h>
 #include <fcntl.h>
+#include <glib/gstdio.h>
+#ifndef SFB_QT_MEDIA
 #include <sys/ioctl.h>
+#define channel_read read
+#define channel_write write
+#define channel_close close
+#endif
+#ifdef _WIN32
+#define SFB_FILE_FLAGS (_O_BINARY | _O_NOINHERIT)
+#else
+#define SFB_FILE_FLAGS O_CLOEXEC
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -71,7 +82,7 @@ static void io_close(struct sipe_backend_file_transfer *x)
 		dispatch_release(x->src);
 		x->src = NULL;
 	} else if (x->pipe_fd >= 0) {
-		close(x->pipe_fd);
+		channel_close(x->pipe_fd);
 	}
 	x->pipe_fd = -1;
 	if (x->file_fd >= 0) close(x->file_fd);
@@ -85,7 +96,7 @@ static void ft_stop(struct sipe_backend_file_transfer *x, sfb_ft_state state, co
 	x->finished = TRUE;
 	io_close(x);
 	if (x->incoming && x->path && x->done < x->size)
-		unlink(x->path);                  /* no half files */
+		g_unlink(x->path);                  /* no half files */
 	g_free(x->error);
 	x->error = g_strdup(why);
 	ft_emit(x, state, why, (gint64) x->done);
@@ -145,7 +156,7 @@ void sipe_backend_ft_outgoing(struct sipe_core_public *sipe_public,
 
 	x->path = g_strdup(file_name);
 	x->name = g_path_get_basename(file_name);
-	x->file_fd = open(file_name, O_RDONLY | O_CLOEXEC);
+	x->file_fd = g_open(file_name, O_RDONLY | SFB_FILE_FLAGS, 0);
 	if (x->file_fd < 0 || fstat(x->file_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
 		ft_stop(x, SFB_FT_FAILED, "Не удалось открыть файл");
 		return;   /* the core transfer is not attached to anything yet */
@@ -168,7 +179,7 @@ static void on_pipe_readable(struct sipe_backend_file_transfer *x)
 	struct sipe_file_transfer *ft = x->ft;
 
 	for (;;) {
-		ssize_t n = read(x->pipe_fd, buf, sizeof buf);
+		ssize_t n = channel_read(x->pipe_fd, buf, sizeof buf);
 		if (n > 0) {
 			ssize_t off = 0;
 			while (off < n) {
@@ -234,7 +245,7 @@ static void on_pipe_writable(struct sipe_backend_file_transfer *x)
 			x->pending_len = (gsize) n;
 			x->pending_pos = 0;
 		}
-		ssize_t w = write(x->pipe_fd, x->pending + x->pending_pos,
+		ssize_t w = channel_write(x->pipe_fd, x->pending + x->pending_pos,
 				  x->pending_len - x->pending_pos);
 		if (w < 0) {
 			if (errno == EINTR) continue;
@@ -258,11 +269,13 @@ void sipe_backend_ft_start(struct sipe_file_transfer *ft, struct sipe_backend_fd
 	(void) ip; (void) port;
 
 	if (!x || !fd || fd->fd < 0) return;
-	if (x->finished) { close(fd->fd); return; }
+	if (x->finished) { channel_close(fd->fd); return; }
 
 	x->pipe_fd = fd->fd;   /* ours to close */
 	x->t_start = g_get_monotonic_time();
+#ifndef SFB_QT_MEDIA
 	fcntl(x->pipe_fd, F_SETFL, fcntl(x->pipe_fd, F_GETFL) | O_NONBLOCK);
+#endif
 	x->started = TRUE;
 
 	if (x->incoming && x->file_fd < 0) {
@@ -279,7 +292,7 @@ void sipe_backend_ft_start(struct sipe_file_transfer *ft, struct sipe_backend_fd
 		if (!xfer_alive(c, x) || x->finished) return;
 		if (x->incoming) on_pipe_readable(x); else on_pipe_writable(x);
 	});
-	dispatch_source_set_cancel_handler(x->src, ^{ close(pfd); });
+	dispatch_source_set_cancel_handler(x->src, ^{ channel_close(pfd); });
 	dispatch_resume(x->src);
 	ft_emit(x, SFB_FT_PROGRESS, NULL, 0);
 }
@@ -416,8 +429,12 @@ static guint next_watch_id = 1;
 
 static int bytes_available(int fd)
 {
-	int n = 0;
-	return ioctl(fd, FIONREAD, &n) == 0 ? n : -1;
+#ifdef SFB_QT_MEDIA
+    return channel_available(fd);
+#else
+    int n = 0;
+    return ioctl(fd, FIONREAD, &n) == 0 ? n : -1;
+#endif
 }
 
 guint sipe_backend_fd_watch(int fd, GIOFunc func, gpointer data)
@@ -480,7 +497,7 @@ void sfb_ft_send(sfb_client *c, const char *uri, const char *path)
 	gchar *u = g_strdup(uri), *p = g_strdup(path);
 	dispatch_async(sfb_queue(), ^{
 		if (c->valid && c->connected) {
-			if (access(p, R_OK) != 0)
+			if (g_access(p, R_OK) != 0)
 				sfb_emit(c, SFB_EV_NOTIFY_ERROR, "Файл недоступен", p, NULL, NULL, 0, 0, NULL);
 			else if (!sipe_core_ft_create_outgoing(c->public, u, p))
 				sfb_emit(c, SFB_EV_NOTIFY_ERROR, "Не удалось начать передачу файла", p,
@@ -501,8 +518,13 @@ void sfb_ft_accept(sfb_client *c, void *xfer, const char *save_path)
 			g_free(path);
 			return;
 		}
-		x->path = path;
-		x->file_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        x->file_fd = g_open(path, O_WRONLY | O_CREAT | O_EXCL | SFB_FILE_FLAGS, 0600);
+#else
+        x->file_fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+#endif
+        if (x->file_fd >= 0) x->path = path;
+        else g_free(path);
 		struct sipe_file_transfer *ft = x->ft;
 		if (x->file_fd < 0) {
 			ft_stop(x, SFB_FT_FAILED, "Не удалось создать файл");

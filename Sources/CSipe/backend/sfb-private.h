@@ -4,7 +4,11 @@
 
 #include "config.h"
 
+#ifndef SFB_PORTABLE
 #include <dispatch/dispatch.h>
+#elif defined(SFB_QT_MEDIA)
+#include "media-queue.h"
+#endif
 #include <glib.h>
 #include <time.h>
 
@@ -66,19 +70,27 @@ struct sfb_client {
 	GList *dns_queries;      /* struct sipe_dns_query* */
 	GList *calls;            /* struct sipe_media_call* (live calls) */
 	GList *xfers;            /* struct sipe_backend_file_transfer* */
+#if !defined(SFB_PORTABLE) || defined(SFB_QT_MEDIA)
 	sfb_video_cb video_cb;   /* set once before connecting */
 	void *video_ctx;
+#endif
 	int64_t next_search_token;
 };
 
 /* serial queue that runs the SIPE core and all backend callbacks */
+#ifndef SFB_PORTABLE
 dispatch_queue_t sfb_queue(void);
+#endif
 
 static inline sfb_client *sfb_client_of(struct sipe_core_public *sipe_public)
 {
 	return sipe_public && sipe_public->backend_private ?
 		sipe_public->backend_private->client : NULL;
 }
+
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+void sfb_emit_cached_self_photo(sfb_client *c, const gchar *uri);
+#endif
 
 void sfb_emit(sfb_client *c, sfb_event_kind kind,
 	      const char *a, const char *b, const char *c_, const char *d,

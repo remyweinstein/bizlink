@@ -1,7 +1,8 @@
 /*
  * csipe.h — public C API of the macOS SIPE backend, consumed from Swift.
  *
- * Threading: every sfb_* function may be called from any thread; work is
+ * Portable CLI: call only from the default GLib context thread, outside callbacks.
+ * macOS app: every sfb_* function may be called from any thread; work is
  * serialised onto one private dispatch queue that also runs the SIPE core.
  * Events are delivered on that queue: hop to the main actor before UI work.
  *
@@ -11,6 +12,7 @@
 #define CSIPE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -58,6 +60,9 @@ typedef enum {
 	SFB_EV_PHOTO,            /* a = uri, b = image file (~/Library/Caches/BizLink/photos/<sha1(uri)>.img) */
 	SFB_EV_CALL_VIDEO,       /* ptr = call, n1 = 1 video negotiated / 0 video gone */
 	SFB_EV_EWS,              /* a = Exchange Web Services URL, b = mailbox (primary SMTP) */
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	SFB_EV_IM_ACCEPTED,      /* a = peer, b = SIP method, n1 = response code */
+#endif
 } sfb_event_kind;
 
 typedef enum {
@@ -140,6 +145,14 @@ void sfb_chat_leave(sfb_client *c, void *chat);
  * (conf:sip:…;gruu;opaque=app:conf:focus:id:…). The meeting opens as a chat
  * (SFB_EV_CHAT_OPEN n1 = 2); with `audio` its audio call starts too. */
 void sfb_conf_join(sfb_client *c, const char *link, bool audio);
+/* An audio call with `uri` in a new conversation (a conference created for it,
+ * never an old one): the person is invited to it with audio, so it rings.
+ * Servers without conferences get a direct call instead. */
+void sfb_call_in_new_chat(sfb_client *c, const char *uri);
+/** Send REGISTER Expires: 0 now; the connection stays open (free it after). */
+void sfb_client_deregister(sfb_client *c);
+
+#if !defined(SFB_PORTABLE) || defined(SFB_QT_MEDIA)
 /* Join (or rejoin) the audio of a meeting chat. */
 void sfb_conf_audio(sfb_client *c, void *chat);
 
@@ -150,8 +163,6 @@ void sfb_call_accept(sfb_client *c, void *call);
 /* Adds our camera to an ongoing call without video: re-INVITE with an m=video
  * line. The answer brings SFB_EV_CALL_VIDEO like a video call does. */
 void sfb_call_add_video(sfb_client *c, void *call);
-/** Send REGISTER Expires: 0 now; the connection stays open (free it after). */
-void sfb_client_deregister(sfb_client *c);
 void sfb_call_hangup(sfb_client *c, void *call);
 void sfb_call_mute(sfb_client *c, void *call, bool muted);
 
@@ -182,6 +193,8 @@ void sfb_ft_send(sfb_client *c, const char *uri, const char *path);
 void sfb_ft_accept(sfb_client *c, void *xfer, const char *save_path);
 void sfb_ft_decline(sfb_client *c, void *xfer);
 void sfb_ft_cancel(sfb_client *c, void *xfer);
+
+#endif /* !SFB_PORTABLE */
 
 #ifdef __cplusplus
 }

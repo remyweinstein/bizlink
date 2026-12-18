@@ -1,0 +1,421 @@
+// GStreamer devices for the SIPE media streams. GPLv2+
+#include "devices.h"
+#include "sfb-audio.h"
+#include <gst/app/gstappsink.h>
+#include <gst/app/gstappsrc.h>
+#include <gst/video/video.h>
+#include <string.h>
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+#include "sipe-common.h"
+#include "sipe-backend.h"
+#endif
+#ifdef HAVE_PORTAL
+#include <libportal/portal.h>
+#include <unistd.h>
+#endif
+
+#ifdef SFB_TEST_DEVICES
+#define AUDIO_IN "audiotestsrc is-live=true"
+#define AUDIO_OUT "fakesink signal-handoffs=true"
+#define VIDEO_IN "videotestsrc is-live=true"
+#else
+#ifdef _WIN32
+#define AUDIO_IN "wasapi2src"
+#define AUDIO_OUT "wasapisink"
+#else
+#define AUDIO_IN "autoaudiosrc"
+#define AUDIO_OUT "autoaudiosink"
+#endif
+#define VIDEO_IN "autovideosrc"
+#endif
+#define VIDEO_OUT "video/x-raw,format=BGRA ! appsink name=decoded drop=true max-buffers=1 async=false"
+
+static void report_audio_error(const char *message)
+{
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    SIPE_LOG_ERROR("GStreamer: %s", message);
+#else
+    g_warning("GStreamer: %s", message);
+#endif
+}
+
+static GstElement *pipeline(const char *desc)
+{
+    GError *error=NULL;
+    GstElement *p=gst_parse_launch(desc,&error);
+    if (error) {
+        report_audio_error(error->message);
+        g_error_free(error);
+        if (p) gst_object_unref(p);
+        return NULL;
+    }
+    return p;
+}
+
+static void stop(GstElement *p)
+{
+    if (!p) return;
+    gst_element_set_state(p,GST_STATE_NULL);
+    gst_object_unref(p);
+}
+
+static gboolean start(GstElement *p,GCallback cb,gpointer ctx)
+{
+    if (!p) return FALSE;
+    if (cb) {
+        GstElement *sink=gst_bin_get_by_name(GST_BIN(p),"capture");
+        g_signal_connect(sink,"new-sample",cb,ctx);
+        gst_object_unref(sink);
+    }
+    return gst_element_set_state(p,GST_STATE_PLAYING)!=GST_STATE_CHANGE_FAILURE;
+}
+
+struct sfb_audio {
+    GstElement *capture,*playback,*play;
+    guint capture_watch,playback_watch;
+    sfb_audio_capture_cb send;
+    void *ctx;
+    gint muted;
+    gsize length,filled;
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    gboolean logged_capture;
+#endif
+    int16_t pcm[SFB_AUDIO_MAX_FRAME];
+};
+
+static GstFlowReturn audio_sample(GstAppSink *sink,struct sfb_audio *a)
+{
+    GstSample *sample=gst_app_sink_pull_sample(sink);
+    if (!sample) return GST_FLOW_EOS;
+    GstBuffer *buf=gst_sample_get_buffer(sample);
+    GstMapInfo m;
+    if (gst_buffer_map(buf,&m,GST_MAP_READ)) {
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+        if (!a->logged_capture && m.size > 0) {
+            a->logged_capture=TRUE;
+            gst_element_post_message(a->capture,
+                gst_message_new_application(GST_OBJECT(a->capture),
+                    gst_structure_new_empty("bizlink-microphone-sample")));
+        }
+#endif
+        for (gsize i=0;i<m.size;) {
+            gsize n=MIN(a->length-a->filled,m.size-i);
+            memcpy((guint8*)a->pcm+a->filled,m.data+i,n);
+            a->filled+=n; i+=n;
+            if (a->filled==a->length) {
+                if (g_atomic_int_get(&a->muted)) memset(a->pcm,0,a->length);
+                a->send(a->ctx,a->pcm,a->length/2);
+                a->filled=0;
+            }
+        }
+        gst_buffer_unmap(buf,&m);
+    }
+    gst_sample_unref(sample);
+    return GST_FLOW_OK;
+}
+
+static gboolean audio_message(GstBus *bus,GstMessage *message,gpointer direction)
+{
+    (void) bus;
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    const GstStructure *event=gst_message_get_structure(message);
+    if (GST_MESSAGE_TYPE(message)==GST_MESSAGE_APPLICATION &&
+        event && gst_structure_has_name(event,"bizlink-microphone-sample"))
+        SIPE_LOG_INFO_NOFORMAT("GStreamer: first microphone samples captured");
+#endif
+    if (GST_MESSAGE_TYPE(message)==GST_MESSAGE_ERROR) {
+        GError *error=NULL;
+        gchar *debug=NULL;
+        gst_message_parse_error(message,&error,&debug);
+        gchar *detail=g_strdup_printf("%s (%s): %s%s%.512s",(const char *)direction,
+                                      GST_OBJECT_NAME(GST_MESSAGE_SRC(message)),
+                                      error ? error->message : "unknown error",
+                                      debug ? " — " : "", debug ? debug : "");
+        report_audio_error(detail);
+        g_free(detail);
+        g_free(debug);
+        g_clear_error(&error);
+    }
+    return G_SOURCE_CONTINUE;
+}
+
+static guint watch_audio(GstElement *pipe,const char *direction)
+{
+    if (!pipe) return 0;
+    GstBus *bus=gst_element_get_bus(pipe);
+    guint watch=gst_bus_add_watch(bus,audio_message,(gpointer)direction);
+    gst_object_unref(bus);
+    return watch;
+}
+
+struct sfb_audio *sfb_audio_start(unsigned rate,sfb_audio_capture_cb cb,void *ctx,const char **err)
+{
+    struct sfb_audio *a=g_new0(struct sfb_audio,1);
+    a->send=cb; a->ctx=ctx; a->length=rate/50*2;
+    char *capture=g_strdup_printf(AUDIO_IN " ! audioconvert ! audioresample ! "
+        "audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=%u ! "
+        "appsink name=capture emit-signals=true sync=false",rate);
+    char *playback=g_strdup_printf("appsrc name=play is-live=true format=time do-timestamp=true max-buffers=10 "
+        "leaky-type=downstream caps=audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=%u ! "
+        "audioconvert ! audioresample ! " AUDIO_OUT " name=audioOutput sync=false async=false",rate);
+    a->capture=pipeline(capture);
+    a->playback=pipeline(playback);
+    g_free(capture);
+    g_free(playback);
+    if (a->playback) a->play=gst_bin_get_by_name(GST_BIN(a->playback),"play");
+    a->capture_watch=watch_audio(a->capture,"microphone");
+    a->playback_watch=watch_audio(a->playback,"speakers");
+    if (a->length>sizeof(a->pcm) || !start(a->playback,NULL,NULL) ||
+        !start(a->capture,G_CALLBACK(audio_sample),a)) {
+        *err="GStreamer: не удалось открыть звуковое устройство";
+        sfb_audio_stop(a);
+        return NULL;
+    }
+    return a;
+}
+void sfb_audio_stop(struct sfb_audio *a)
+{
+    if (!a) return;
+    if (a->capture_watch) g_source_remove(a->capture_watch);
+    if (a->playback_watch) g_source_remove(a->playback_watch);
+    stop(a->capture);
+    stop(a->playback);
+    if (a->play) gst_object_unref(a->play);
+    g_free(a);
+}
+unsigned sfb_audio_underruns(const struct sfb_audio *a) { return 0; }
+void sfb_audio_set_muted(struct sfb_audio *a,bool muted) { if (a) g_atomic_int_set(&a->muted,muted); }
+void sfb_audio_play(struct sfb_audio *a,const int16_t *pcm,size_t n)
+{
+    if (!a) return;
+    GstBuffer *buf=gst_buffer_new_allocate(NULL,n*2,NULL);
+    gst_buffer_fill(buf,0,pcm,n*2);
+    gst_app_src_push_buffer(GST_APP_SRC(a->play),buf);
+}
+
+struct video {
+    void *call;
+#ifdef HAVE_PORTAL
+    XdpSession *session;
+    GCancellable *request;
+    int remote;
+#endif
+    GstElement *sender,*receiver,*play;
+};
+static GMutex lock;
+static GHashTable *streams;
+static sfb_client *current;
+
+static GstFlowReturn video_sample(GstAppSink *sink,struct video *v)
+{
+    GstSample *sample=gst_app_sink_pull_sample(sink);
+    if (!sample) return GST_FLOW_EOS;
+    GstBuffer *buf=gst_sample_get_buffer(sample);
+    GstMapInfo m;
+    if (gst_buffer_map(buf,&m,GST_MAP_READ)) {
+        sfb_video_send(current,v->call,m.data,m.size,(guint32)(g_get_monotonic_time()*9/100));
+        gst_buffer_unmap(buf,&m);
+    }
+    gst_sample_unref(sample);
+    return GST_FLOW_OK;
+}
+
+static void receive(void *ctx,void *call,sfb_video_kind kind,const uint8_t *data,size_t len,unsigned w,unsigned h)
+{
+    if (kind!=SFB_VIDEO_FRAME) return;
+    g_mutex_lock(&lock);
+    struct video *v=streams?g_hash_table_lookup(streams,call):NULL;
+    GstElement *play=v && v->play?gst_object_ref(v->play):NULL;
+    g_mutex_unlock(&lock);
+    if (!play) return;
+    // Convert length-prefixed AVCC to Annex B without changing NAL payloads.
+    GstBuffer *buf=gst_buffer_new_allocate(NULL,len,NULL);
+    size_t i=0;
+    while (len-i>=4) {
+        guint32 n; memcpy(&n,data+i,sizeof n); n=GUINT32_FROM_BE(n);
+        if (!n || n>len-i-4) break;
+        gst_buffer_fill(buf,i,"\0\0\0\1",4);
+        gst_buffer_fill(buf,i+4,data+i+4,n);
+        i+=4+n;
+    }
+    if (i==len) gst_app_src_push_buffer(GST_APP_SRC(play),buf);
+    else gst_buffer_unref(buf);
+    gst_object_unref(play);
+}
+
+static void destroy(gpointer value)
+{
+    struct video *v=value;
+    stop(v->sender); stop(v->receiver);
+#ifdef HAVE_PORTAL
+    if (v->request) {
+        g_cancellable_cancel(v->request);
+        g_object_unref(v->request);
+    }
+    if (v->session) {
+        g_signal_handlers_disconnect_by_data(v->session,v);
+        xdp_session_close(v->session);
+        g_object_unref(v->session);
+    }
+    if (v->remote>=0) close(v->remote);
+#endif
+    if (v->play) gst_object_unref(v->play);
+    g_free(v);
+}
+
+void gst_session(sfb_client *client)
+{
+    if (client) gst_init(NULL,NULL);
+    g_mutex_lock(&lock);
+    GHashTable *old=streams;
+    streams=client?g_hash_table_new_full(NULL,NULL,NULL,destroy):NULL;
+    g_mutex_unlock(&lock);
+    if (old) g_hash_table_unref(old);
+    current=client;
+    if (client) sfb_video_set_sink(client,receive,NULL);
+}
+
+static bool send_video(struct video *v,const char *source,bool screen)
+{
+    char *desc=g_strdup_printf("%s ! videoconvert ! videoscale ! videorate ! video/x-raw,format=I420,width=%d,height=%d,framerate=15/1 ! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate=900 ! h264parse config-interval=-1 ! video/x-h264,profile=constrained-baseline,stream-format=avc,alignment=au ! appsink name=capture emit-signals=true sync=false",source,screen?1280:640,screen?720:360);
+    v->sender=pipeline(desc);
+    g_free(desc);
+    if (start(v->sender,G_CALLBACK(video_sample),v)) return true;
+    stop(v->sender); v->sender=NULL;
+    return false;
+}
+
+#ifdef HAVE_PORTAL
+// Portal completion runs on the same main context as call teardown.
+// Hold the cancellation token independently, never retain a freed call.
+struct selection { struct video *video; GCancellable *token; };
+static void release_selection(struct selection *s)
+{
+    g_object_unref(s->token);
+    g_free(s);
+}
+
+static void portal_closed(XdpSession *session,struct video *v)
+{
+    if (current) sfb_call_hangup(current,v->call);
+}
+
+static void portal_started(GObject *obj,GAsyncResult *result,gpointer ctx)
+{
+    struct selection *s=ctx;
+    gboolean ok=xdp_session_start_finish(XDP_SESSION(obj),result,NULL);
+    if (!g_cancellable_is_cancelled(s->token)) {
+        struct video *v=s->video;
+        GVariant *list=ok?xdp_session_get_streams(v->session):NULL;
+        gboolean running=FALSE;
+        if (list && g_variant_n_children(list)==1) {
+            guint node;
+            g_variant_get_child(list,0,"(u*)",&node,NULL);
+            v->remote=xdp_session_open_pipewire_remote(v->session);
+            if (v->remote>=0) {
+                char *source=g_strdup_printf("pipewiresrc fd=%d path=%u do-timestamp=true",v->remote,node);
+                running=send_video(v,source,true);
+                g_free(source);
+            }
+        }
+        if (!running) sfb_call_hangup(current,v->call);
+    }
+    release_selection(s);
+}
+
+static void portal_created(GObject *obj,GAsyncResult *result,gpointer ctx)
+{
+    struct selection *s=ctx;
+    XdpSession *session=xdp_portal_create_screencast_session_finish(XDP_PORTAL(obj),result,NULL);
+    if (g_cancellable_is_cancelled(s->token)) {
+        if (session) { xdp_session_close(session); g_object_unref(session); }
+    } else if (session) {
+        s->video->session=session;
+        g_signal_connect(session,"closed",G_CALLBACK(portal_closed),s->video);
+        xdp_session_start(session,NULL,s->token,portal_started,s);
+        return;
+    } else sfb_call_hangup(current,s->video->call);
+    release_selection(s);
+}
+
+static bool start_portal(struct video *v)
+{
+    if (v->request) return true;
+    XdpPortal *portal=xdp_portal_new();
+    if (!portal) return false;
+    v->request=g_cancellable_new();
+    struct selection *s=g_new0(struct selection,1);
+    s->video=v; s->token=g_object_ref(v->request);
+    xdp_portal_create_screencast_session(portal,XDP_OUTPUT_MONITOR|XDP_OUTPUT_WINDOW,
+        XDP_SCREENCAST_FLAG_NONE,XDP_CURSOR_MODE_EMBEDDED,XDP_PERSIST_MODE_NONE,
+        NULL,s->token,portal_created,s);
+    g_object_unref(portal);
+    return true;
+}
+#endif
+
+void gst_take_video_frame(void *call,gst_frame_callback callback,void *context)
+{
+    if (!streams) return;
+    struct video *v=g_hash_table_lookup(streams,call);
+    if (!v || !v->receiver) return;
+    GstElement *sink=gst_bin_get_by_name(GST_BIN(v->receiver),"decoded");
+    if (!sink) return;
+    GstSample *sample=gst_app_sink_try_pull_sample(GST_APP_SINK(sink),0);
+    gst_object_unref(sink);
+    if (!sample) return;
+    GstVideoInfo info;
+    GstVideoFrame frame;
+    if (gst_video_info_from_caps(&info,gst_sample_get_caps(sample)) &&
+        gst_video_frame_map(&frame,&info,gst_sample_get_buffer(sample),GST_MAP_READ)) {
+        callback(context,GST_VIDEO_FRAME_PLANE_DATA(&frame,0),
+                 GST_VIDEO_FRAME_WIDTH(&frame),GST_VIDEO_FRAME_HEIGHT(&frame),
+                 GST_VIDEO_FRAME_PLANE_STRIDE(&frame,0));
+        gst_video_frame_unmap(&frame);
+    }
+    gst_sample_unref(sample);
+}
+
+bool gst_video_control(void *call,int action)
+{
+    if (!streams) return false;
+    g_mutex_lock(&lock);
+    struct video *v=g_hash_table_lookup(streams,call);
+    if (!action) {
+        g_hash_table_steal(streams,call);
+        g_mutex_unlock(&lock);
+        if (v) destroy(v);
+        return true;
+    }
+    if (!v) {
+        v=g_new0(struct video,1); v->call=call;
+#ifdef HAVE_PORTAL
+        v->remote=-1;
+#endif
+        g_hash_table_insert(streams,call,v);
+    }
+    g_mutex_unlock(&lock);
+    if (action==4) { stop(v->sender); v->sender=NULL; return true; }
+    if (action!=3 && !v->receiver) {
+        v->receiver=pipeline("appsrc name=play is-live=true format=time do-timestamp=true max-buffers=8 leaky-type=downstream caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse ! avdec_h264 ! videoconvert ! " VIDEO_OUT " sync=false");
+        if (!start(v->receiver,NULL,NULL)) { stop(v->receiver); v->receiver=NULL; return false; }
+        g_mutex_lock(&lock);
+        v->play=gst_bin_get_by_name(GST_BIN(v->receiver),"play");
+        g_mutex_unlock(&lock);
+    }
+    if (action==1 || v->sender) return true;
+#ifdef _WIN32
+    const char *desktop="d3d11screencapturesrc ! d3d11download";
+#else
+    if (action==3 && g_getenv("WAYLAND_DISPLAY")) {
+#ifdef HAVE_PORTAL
+        return start_portal(v);
+#else
+        return false;
+#endif
+    }
+    if (action==3 && !g_getenv("DISPLAY")) return false;
+    const char *desktop="ximagesrc use-damage=false";
+#endif
+    return send_video(v,action==3?desktop:VIDEO_IN,action==3);
+}

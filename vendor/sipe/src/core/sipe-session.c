@@ -202,12 +202,16 @@ sipe_session_remove(struct sipe_core_private *sipe_private,
 	while (sipe_session_dequeue_message(session));
 
 	sipe_utils_slist_free_full(session->pending_invite_queue, g_free);
+	g_free(session->sfb_call_with);
 
 	g_hash_table_destroy(session->unconfirmed_messages);
 	if (session->conf_unconfirmed_messages)
 		g_hash_table_destroy(session->conf_unconfirmed_messages);
 
-	if (session->chat_session) {
+	/* A rejoin can attach another SIP session to the same chat.
+	 * Only the last session may release it. */
+	if (session->chat_session &&
+	    !sipe_session_find_chat(sipe_private, session->chat_session)) {
 		sipe_chat_remove_session(session->chat_session);
 	}
 

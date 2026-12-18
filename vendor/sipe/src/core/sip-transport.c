@@ -121,6 +121,7 @@ struct sip_transport {
 
 	guint keepalive_timeout;
 	time_t last_message;
+	time_t last_received;        /* SfbMac patch: for the transaction watchdog */
 
 	gboolean processing_input;   /* whether full header received */
 	gboolean auth_incomplete;    /* whether authentication not completed */
@@ -654,6 +655,18 @@ static void transaction_watchdog_cb(struct sipe_core_private *sipe_private,
 				    gpointer data)
 {
 	struct transaction *trans = data;
+	struct sip_transport *transport = sipe_private->transport;
+	/* SfbMac patch: an unanswered request only means a dead connection when
+	 * nothing else arrived either. A peer that ignores an in-dialog request
+	 * (a typing notice into a dialog it no longer knows, say) is not the
+	 * server going away: dropping the connection there hung up the calls
+	 * running over it. */
+	if (transport && transport->last_received &&
+	    time(NULL) - transport->last_received < SFB_UNANSWERED_SECONDS) {
+		SIPE_DEBUG_INFO("transaction_watchdog_cb: no answer to %s in %d s, but the server is talking: keeping the connection",
+				trans->key, SFB_UNANSWERED_SECONDS);
+		return;
+	}
 	SIPE_DEBUG_ERROR("transaction_watchdog_cb: no answer to %s in %d s, connection is dead",
 			 trans->key, SFB_UNANSWERED_SECONDS);
 	sipe_backend_connection_error(SIPE_CORE_PUBLIC,
@@ -1714,6 +1727,8 @@ static void sip_transport_input(struct sipe_transport_connection *conn)
 	struct sip_transport *transport = sipe_private->transport;
 	gchar *cur = conn->buffer;
 
+	transport->last_received = time(NULL);
+
 	/* according to the RFC remove CRLF at the beginning */
 	while (*cur == '\r' || *cur == '\n') {
 		cur++;
@@ -1851,9 +1866,20 @@ static void sip_transport_connected(struct sipe_transport_connection *conn)
 	else
 		transport->uri_address = g_strdup(transport->ip_address);
 	transport->sdp_marker = sipe_utils_ip_sdp_address_marker(transport->ip_address);
+	/* Keep the CLI registration separate from the desktop on this host. */
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+	gchar *qt_host = g_strconcat(g_get_host_name(), "/bizlink-qt", NULL);
+	transport->epid = sipe_get_epid(self_sip_uri, qt_host, transport->ip_address);
+	g_free(qt_host);
+#elif defined(SFB_PORTABLE)
+	gchar *cli_host = g_strconcat(g_get_host_name(), "/bizlink-cli", NULL);
+	transport->epid = sipe_get_epid(self_sip_uri, cli_host, transport->ip_address);
+	g_free(cli_host);
+#else
 	transport->epid       = sipe_get_epid(self_sip_uri,
 					      g_get_host_name(),
 					      transport->ip_address);
+#endif
 	g_free(self_sip_uri);
 
 	do_register(sipe_private, FALSE);

@@ -1,0 +1,143 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+
+Item {
+    id:bar
+    objectName:"callBar"
+    required property var call
+    signal infoRequested()
+    signal menuRequested()
+    signal shareRequested()
+    signal chatToggleRequested()
+    property bool chatToggleAvailable:false
+    property bool chatExpanded:false
+    readonly property var outgoingShare:biz.data.calls.find(c=>c.screen && !c.incoming && c.uri===call.uri) || null
+    readonly property var peer:biz.people.find(p=>p.uri===call.uri) || {uri:call.uri,title:call.uri}
+    readonly property bool incoming:call.state===1
+    readonly property bool active:call.state===4
+    readonly property bool compact:width<560
+    readonly property bool narrow:width<440
+    readonly property string title:peer.title || call.uri || ""
+    implicitHeight:40
+
+    function duration(now) {
+        const sec=Math.max(0,Math.floor(now/1000)-call.started)
+        return Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0")
+    }
+    RowLayout {
+        anchors.fill:parent
+        anchors.leftMargin:bar.compact?12:30
+        anchors.rightMargin:bar.compact?12:24
+        spacing:bar.narrow?4:8
+        Avatar { person:bar.peer; Layout.preferredHeight:40; Layout.preferredWidth:40; Layout.rightMargin:2 }
+        ColumnLayout {
+            Layout.fillWidth:true; Layout.minimumWidth:0; spacing:2
+            TapHandler { onTapped:bar.infoRequested() }
+            TapHandler { acceptedButtons:Qt.RightButton; onTapped:bar.menuRequested() }
+            Caption { Layout.fillWidth:true; text:bar.title; font.bold:true }
+            RowLayout {
+                Layout.fillWidth:true; spacing:6
+                Glyph { name:bar.call.screen?"screen":"handset"; tint:bar.active?"#34b759":win.blue; Layout.preferredWidth:10; Layout.preferredHeight:10 }
+                Caption {
+                    id:status
+                    objectName:"callStatus"
+                    Layout.fillWidth:true; font.pixelSize:10; color:win.sub
+                    property double now:Date.now()
+                    Timer { interval:1000; repeat:true; running:bar.active && bar.visible; triggeredOnStart:true; onTriggered:status.now=Date.now() }
+                    text:(bar.call.screen?"Демонстрация экрана · ":"")+
+                         (bar.active ? (bar.call.started?bar.duration(now):"Разговор")+(bar.call.muted?" · микрофон выключен":"")
+                          : ["","Входящий звонок…","Вызов…","Соединение…","","Завершён","Ошибка"][bar.call.state] || "")
+                }
+            }
+        }
+        ControlButton {
+            visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
+            glyph:"team"; tip:"Групповой чат"; size:24; preferred:44
+            onClicked:biz.group("new",bar.call.uri,"")
+        }
+        ControlButton {
+            objectName:"shareCall"
+            visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
+            enabled:bar.active
+            glyph:"screen"; preferred:36; highlighted:!!bar.outgoingShare
+            tip:bar.outgoingShare?"Остановить показ экрана":"Показать экран"
+            onClicked: { if (bar.outgoingShare) biz.media("hangup",bar.outgoingShare.key); else bar.shareRequested() }
+        }
+        ControlButton {
+            visible:bar.active && !bar.call.screen
+            glyph:bar.call.camera?"cameraOn":"cameraOff"; highlighted:!!bar.call.camera
+            tip:bar.call.camera?"Выключить камеру":"Включить камеру"
+            onClicked:biz.media("camera",bar.call.key)
+        }
+        ControlButton {
+            objectName:"muteCall"
+            visible:!bar.incoming && !bar.call.screen; enabled:bar.active
+            glyph:bar.call.muted?"muted":"mic"; highlighted:!!bar.call.muted
+            tip:bar.call.muted?"Включить микрофон":"Выключить микрофон"
+            onClicked:biz.media("mute",bar.call.key)
+        }
+        ControlButton {
+            objectName:"toggleCallChat"
+            visible:bar.chatToggleAvailable
+            glyph:"chat"
+            checkable:true
+            checked:bar.chatExpanded
+            highlighted:checked
+            tip:bar.chatExpanded?"Свернуть чат":"Развернуть чат"
+            onClicked:bar.chatToggleRequested()
+        }
+        ControlButton {
+            objectName:"endCall"
+            glyph:"hangup"; tip:bar.incoming?"Отклонить":"Завершить"
+            text:bar.compact?"":tip; accent:"#df1c12"
+            onClicked:biz.media("hangup",bar.call.key)
+        }
+        ControlButton {
+            visible:bar.incoming && !bar.call.screen
+            glyph:"video"; tip:"С видео"; text:bar.compact?"":tip; accent:"#25a744"
+            onClicked:biz.media("acceptVideo",bar.call.key)
+        }
+        ControlButton {
+            visible:bar.incoming
+            glyph:"handset"; tip:bar.call.screen?"Принять":"Ответить"; text:bar.compact?"":tip; accent:"#25a744"
+            onClicked:biz.media("accept",bar.call.key)
+        }
+    }
+
+    component ControlButton:AbstractButton {
+        id:button
+        property string glyph
+        property string tip
+        property int preferred:30
+        property int size:16
+        property bool highlighted:false
+        property color accent:highlighted?win.blue:"transparent"
+        readonly property bool colored:accent.a>0
+        readonly property color foreground:colored?"white":win.ink
+        implicitWidth:text?Math.max(110,contents.implicitWidth+18):bar.narrow?28:preferred
+        implicitHeight:28
+        opacity:enabled?1:0.32
+        hoverEnabled:true
+        Accessible.name:tip
+        ToolTip.text:tip; ToolTip.visible:hovered; ToolTip.delay:450
+        background:Rectangle {
+            id:surface
+            radius:6
+            readonly property color base:button.colored?button.accent:(win.dark?"#444446":"white")
+            gradient:Gradient {
+                GradientStop { position:0; color:button.down?Qt.darker(surface.base,1.15):Qt.tint(surface.base,"#30ffffff") }
+                GradientStop { position:1; color:button.down?Qt.darker(surface.base,1.15):button.hovered?Qt.darker(surface.base,1.06):surface.base }
+            }
+            border.color:button.visualFocus?win.blue:button.colored?"transparent":"#23000000"
+            Rectangle { anchors.fill:parent; anchors.topMargin:1; anchors.bottomMargin:-1; z:-1; radius:6; color:"#18000000" }
+        }
+        contentItem:Item {
+            Row {
+                id:contents; anchors.centerIn:parent; spacing:8
+                Glyph { anchors.verticalCenter:parent.verticalCenter; name:button.glyph; tint:button.foreground; width:button.size }
+                Caption { visible:!!button.text; text:button.text; color:button.foreground; font.weight:Font.Medium }
+            }
+        }
+    }
+}
