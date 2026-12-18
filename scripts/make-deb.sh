@@ -36,8 +36,10 @@ EOF
 
 # Libraries the binary links to, plus modules Qt and GStreamer load at runtime.
 mkdir -p "$STAGE/debian"
-printf 'Source: bizlink\n\nPackage: bizlink\n' > "$STAGE/debian/control"
-SHLIBS=$(cd "$STAGE" && dpkg-shlibdeps -O "$PKG/usr/bin/bizlink" | sed 's/^shlibs:Depends=//')
+printf 'Source: bizlink\n\nPackage: bizlink\nArchitecture: any\n' > "$STAGE/debian/control"
+SHLIBS=$(cd "$STAGE" && dpkg-shlibdeps -O "$PKG/usr/bin/bizlink")
+SHLIBS=${SHLIBS#shlibs:Depends=}
+[ -n "$SHLIBS" ] || { echo "dpkg-shlibdeps found no dependencies" >&2; exit 1; }
 RUNTIME="glib-networking, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, \
 qml6-module-qtquick-shapes, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, \
 qt6-svg-plugins | libqt6svg6, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, \
