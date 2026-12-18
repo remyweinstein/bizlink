@@ -67,21 +67,21 @@ void sipe_user_present_message_undelivered(struct sipe_core_private *sipe_privat
 					   const gchar *who,
 					   const gchar *message)
 {
-	/* SfbMac: one short Russian line; the undelivered text itself is not
+	/* SfbMac: one short line (translated by the GUI); the undelivered text itself is not
 	 * repeated (it is still in the chat, right above). */
 	const char *label;
 	gchar *text;
 	(void)message;
 	if (sip_error == 606 && sip_warning == 309) { /* Message contents not allowed by policy */
-		label = "Сообщение не доставлено: оно содержит ссылку или другое содержимое, запрещённое администратором";
+		label = "The message was not delivered: it contains a link or other content blocked by the administrator";
 	} else if (sip_error == 500 || sip_error == 503 || sip_error == 504 || sip_error == 603) {
-		label = "Сообщение для %s не доставлено: служба недоступна";
+		label = "The message for %s was not delivered: the service is unavailable";
 	} else if (sip_error == 486) { /* Busy Here */
-		label = "Сообщение для %s не доставлено: собеседник просил не беспокоить";
+		label = "The message for %s was not delivered: the person asked not to be disturbed";
 	} else if (sip_error == 415) { /* Unsupported media type */
-		label = "Сообщение для %s не доставлено: его программа не поддерживает такие сообщения";
+		label = "The message for %s was not delivered: their program does not support such messages";
 	} else {
-		label = "Сообщение для %s не доставлено: собеседник не в сети";
+		label = "The message for %s was not delivered: the person is offline";
 	}
 	text = strstr(label, "%s") ? g_strdup_printf(label, who ? who : "") : g_strdup(label);
 	sipe_user_present_error(sipe_private, session, text);

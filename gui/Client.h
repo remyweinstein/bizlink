@@ -48,6 +48,8 @@ public:
     Q_INVOKABLE void logout(bool explicitExit=true);
     Q_INVOKABLE void select(QString id);
     Q_INVOKABLE bool send(QString id, QString text);
+    // An undelivered message of mine, sent once more.
+    Q_INVOKABLE void resend(QString id, qint64 date);
     Q_INVOKABLE void setDraft(QString id, QString text);
     Q_INVOKABLE QString draft(QString id) const;
     Q_INVOKABLE void dismiss();
@@ -83,6 +85,12 @@ public:
     Q_INVOKABLE void retry();
     Q_INVOKABLE void clearCalls(QString id, qint64 start = 0);
     Q_INVOKABLE void activeWindow(bool visible);
+    // A notice or file line from the history, in the interface language.
+    Q_INVOKABLE QString shown(const QString &text) const { return storedText(text); }
+    static QString storedText(const QString &text);
+    static QString nativeText(const QString &text);
+    // "Not delivered: the person is offline", as the core says it or older history kept it.
+    static bool undeliveredOffline(const QString &text);
 public Q_SLOTS:
     void power(bool sleeping);
     void updateIdle(double seconds);

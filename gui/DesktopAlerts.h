@@ -1,6 +1,7 @@
 // GPLv2+. GNOME may provide notifications without a system tray.
 #pragma once
 #include "Client.h"
+#include <QCoreApplication>
 #include <QDBusInterface>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
@@ -23,7 +24,7 @@ public:
     bool available() const { return service.isValid(); }
     void send(QString title,QString body,QString target) {
         auto call=service.asyncCall("Notify",QString("BizLink"),uint(0),QString("mail-unread"),
-            title,body.toHtmlEscaped(),QStringList{"default","Открыть"},QVariantMap{},int(-1));
+            title,body.toHtmlEscaped(),QStringList{"default",QCoreApplication::translate("Client","Open")},QVariantMap{},int(-1));
         auto watcher=new QDBusPendingCallWatcher(call,this);
         connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,target,account=client.account()]{
             QDBusPendingReply<uint> reply=*watcher;

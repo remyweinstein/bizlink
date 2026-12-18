@@ -288,8 +288,8 @@ ft_incoming_init(struct sipe_file_transfer *ft,
 		/* BizLink patch: no listening sockets in this backend */
 		if (!ft_private->listendata)
 			sipe_ft_raise_error_and_cancel(ft_private,
-				"Отправитель использует старый протокол передачи файлов, "
-				"который не работает через NAT. Попросите отправить ещё раз.");
+				"The sender uses an old file transfer protocol "
+				"that does not work through NAT. Ask them to send it again.");
 	} else {
 		send_ft_accept(ft_private, TRUE, FALSE, FALSE);
 	}

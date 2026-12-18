@@ -72,9 +72,9 @@ void sfb_appshare_incoming(struct sipe_core_private *sipe_private, struct sipmsg
 		gchar *from = sipmsg_parse_from_address(msg);
 		SIPE_DEBUG_INFO("appshare: %s offers RDP only, declined", from);
 		sip_transport_response(sipe_private, msg, 488, "Not Acceptable Here", NULL);
-		gchar *text = g_strdup_printf("%s показывает экран по старому протоколу (RDP), "
-					      "BizLink принимает только демонстрацию видеопотоком", from);
-		sipe_backend_notify_error(SIPE_CORE_PUBLIC, "Демонстрация экрана", text);
+		gchar *text = g_strdup_printf("%s shares the screen with the old protocol (RDP), "
+					      "BizLink accepts only video screen sharing", from);
+		sipe_backend_notify_error(SIPE_CORE_PUBLIC, "Screen sharing", text);
 		g_free(text);
 		g_free(from);
 		sdpmsg_free(sdp);
@@ -107,8 +107,8 @@ void sfb_share_start(sfb_client *c, const char *uri)
 					   SIPE_ICE_RFC_5245, TRUE, 0) ||
 		    !sipe_media_stream_add(call, "video", SIPE_MEDIA_VIDEO,
 					   SIPE_ICE_RFC_5245, TRUE, VIDEO_SSRC_COUNT)) {
-			sipe_backend_notify_error(c->public, "Демонстрация экрана",
-						  "Не удалось подготовить медиапотоки");
+			sipe_backend_notify_error(c->public, "Screen sharing",
+						  "Could not prepare the media streams");
 			sipe_backend_media_hangup(call->backend_private, TRUE);
 			return;
 		}

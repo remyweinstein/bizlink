@@ -49,6 +49,17 @@ import UserNotifications
 @MainActor private var calendar: EWSCalendar?
 @MainActor private var generation = 0
 
+// Texts of the native windows, in the interface language: English source → translation.
+@MainActor var uiStrings: [String: String] = [:]
+@MainActor func L(_ source: String) -> String { uiStrings[source] ?? source }
+
+@_cdecl("apple_strings") @MainActor
+public func apple_strings(_ json: UnsafePointer<CChar>) {
+    guard let data = String(cString: json).data(using: .utf8),
+          let table = try? JSONSerialization.jsonObject(with: data) as? [String: String] else { return }
+    uiStrings = table
+}
+
 @_cdecl("apple_session") @MainActor
 public func session(_ client: OpaquePointer?) {
     generation += 1
@@ -103,7 +114,7 @@ public func video(_ call: UnsafeMutableRawPointer, _ action: Int32) {
         Camera.ensureAccess { [weak s] ok in
             guard let s, streams[id] === s else { return }
             if ok { if !s.video.cameraRunning { s.video.startCamera() } }
-            else { changes.append(["error":"Нет доступа к камере"]) }
+            else { changes.append(["error":"No access to the camera"]) }
         }
     }
 }
@@ -143,7 +154,7 @@ public func mic(_ action: UnsafePointer<CChar>) {
     AVCaptureDevice.requestAccess(for: .audio) { ok in
         Task { @MainActor in
             guard epoch == generation else { return }
-            changes.append(ok ? ["mic":token] : ["error":"Нет доступа к микрофону"])
+            changes.append(ok ? ["mic":token] : ["error":"No access to the microphone"])
         }
     }
 }
@@ -197,7 +208,8 @@ public func listDisplays() {
             for (index, display) in content.displays.enumerated() {
                 var row: [String: Any] = [
                     "id": Int(display.displayID),
-                    "name": names[display.displayID] ?? "Экран \(index + 1)",
+                    "name": names[display.displayID] ?? "",
+                    "number": index + 1,
                     "width": display.width, "height": display.height,
                     "main": display.displayID == main,
                 ]
@@ -206,7 +218,7 @@ public func listDisplays() {
             }
             rows.sort { ($0["main"] as? Bool == true ? 0 : 1) < ($1["main"] as? Bool == true ? 0 : 1) }
         } catch {
-            problem = "Нет доступа к записи экрана. Разрешите BizLink в Системных настройках → Конфиденциальность и безопасность → Запись экрана и системного звука."
+            problem = "No access to screen recording. Allow BizLink in System Settings → Privacy & Security → Screen & System Audio Recording."
         }
         guard request == displayRequest else { return }
         var change: [String: Any] = ["displays": rows]
@@ -397,7 +409,7 @@ public func installAlerts() {
     center.requestAuthorization(options: [.alert, .sound, .badge]) { allowed, error in
         if !allowed {
             DispatchQueue.main.async {
-                changes.append(["error":"Разрешите уведомления для BizLink в настройках macOS."])
+                changes.append(["error":"Allow notifications for BizLink in the macOS settings."])
             }
         }
     }

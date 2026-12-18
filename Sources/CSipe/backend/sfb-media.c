@@ -1311,7 +1311,7 @@ static void on_component_state(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 				}
 			}
 		}
-		gchar *msg = g_strdup("Не удалось установить медиасоединение (ICE)");
+		gchar *msg = g_strdup("Could not set up the media connection (ICE)");
 		call_event(m, SFB_CALL_ERROR, msg);
 		if (call->error_cb) call->error_cb(call, msg);
 		g_free(msg);
@@ -1646,8 +1646,8 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 		SIPE_DEBUG_INFO_NOFORMAT("appshare: peer declined the VbSS video line, ending");
 		sfb_client *c = m->client;
 		struct sipe_media_call *call = m->call;
-		const char *why = m->initiator ? "собеседник не принимает показ экрана видеопотоком (только RDP)"
-					       : "собеседник показывает экран только по RDP";
+		const char *why = m->initiator ? "The other person does not accept video screen sharing (RDP only)"
+					       : "The other person shares the screen only over RDP";
 		dispatch_async(sfb_queue(), ^{
 			/* a whole-call teardown frees the call first: then nothing to say */
 			if (!media_alive(c, call) || !call->backend_private) return;
@@ -2445,7 +2445,7 @@ void sfb_call_add_video(sfb_client *c, void *call)
 		m->initiator = TRUE;
 		SIPE_DEBUG_INFO("media: adding video to the call with %s", m->with ? m->with : "?");
 		if (!sipe_media_stream_add(mc, "video", SIPE_MEDIA_VIDEO, SIPE_ICE_RFC_5245, TRUE, 100))
-			sipe_backend_notify_error(c->public, "Видео", "Не удалось включить видео в звонке");
+			sipe_backend_notify_error(c->public, "Video", "Could not turn on video in the call");
 		/* the re-INVITE goes out once the new stream has gathered candidates */
 	});
 }

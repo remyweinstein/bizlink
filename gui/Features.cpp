@@ -148,13 +148,14 @@ void Client::connected()
     attempts=0;
     reconnect.stop();
     periodic.start();
-    recordLog("Вход выполнен · "+user);
+    recordLog(tr("Signed in · %1").arg(user));
     Q_EMIT settingsChanged();
     Q_EMIT peopleChanged();
 }
 
 void Client::lost(QString reason,bool retryForever)
 {
+    reason=nativeText(reason);
     if (!wasOnline || (!retryForever && attempts>=6)) {
         recordLog(reason);
         reset(true);
@@ -205,10 +206,10 @@ QVariantList Client::callHistory() const
 
 void Client::chooseWallpaper()
 {
-    const auto image=QFileDialog::getOpenFileName(nullptr,"Обои чата",
+    const auto image=QFileDialog::getOpenFileName(nullptr,tr("Chat wallpaper"),
         QStandardPaths::writableLocation(QStandardPaths::PicturesLocation),
-        "Изображения (*.png *.jpg *.jpeg *.heic *.webp *.bmp)");
-    if (!image.isEmpty() && !useWallpaper(image)) warn("Не удалось открыть изображение для обоев.");
+        tr("Images")+" (*.png *.jpg *.jpeg *.heic *.webp *.bmp)");
+    if (!image.isEmpty() && !useWallpaper(image)) warn(tr("Could not open the wallpaper picture."));
 }
 
 // Keeps a copy of the picture, so the wallpaper survives the original being moved.
@@ -238,12 +239,12 @@ bool Client::useWallpaper(const QString &image)
 
 QString Client::dataSize(qint64 bytes) const
 {
-    static const char *units[]={"Б","КБ","МБ","ГБ","ТБ"};
+    static const char *units[]={QT_TR_NOOP("B"),QT_TR_NOOP("KB"),QT_TR_NOOP("MB"),QT_TR_NOOP("GB"),QT_TR_NOOP("TB")};
     double value=qMax<qint64>(0,bytes);
     int unit=0;
     while (value>=1024 && unit<4) { value/=1024; ++unit; }
     const int decimals=unit>0 && value<10?1:0;
-    return QLocale().toString(value,'f',decimals)+QString::fromUtf8("\u00a0")+QString::fromUtf8(units[unit]);
+    return QLocale().toString(value,'f',decimals)+QString::fromUtf8("\u00a0")+tr(units[unit]);
 }
 
 QVariantMap Client::data() const
@@ -352,7 +353,7 @@ void Client::contact(QString action,QString id,QString groupName)
     }
     if (mode!="online") return;
     static const QRegularExpression valid("^[^@\\s<>;]+@[^@\\s<>;]+$");
-    if (!valid.match(id).hasMatch()) { warn("Введите адрес вида user@company.ru"); return; }
+    if (!valid.match(id).hasMatch()) { warn(tr("Enter an address like user@company.com")); return; }
     auto &p=peers[id];
     if (action=="add") {
         if (groupName.trimmed().isEmpty()) groupName="Other Contacts";
@@ -378,10 +379,10 @@ void Client::search(QString query)
     query=query.trimmed();
     if (query.size()>=2 && mode=="online") {
         if (client) searchToken=sfb_search_text(client,query.toUtf8());
-        else if (QString("Дмитрий Левин dmitry@example.org").contains(query,Qt::CaseInsensitive))
+        else if ((tr("Dmitry Levin")+" dmitry@example.org").contains(query,Qt::CaseInsensitive))
         {
             auto &p=peers["dmitry@example.org"];
-            p.name="Дмитрий Левин";
+            p.name=tr("Dmitry Levin");
             directory.append(info("dmitry@example.org",p));
         }
     }
@@ -397,13 +398,13 @@ void Client::group(QString action, QString id,QString value)
         else {
             auto key="chat:"+id;
             auto &room=peers[key];
-            room.multi=true; room.name="Беседа · "+p.name;
+            room.multi=true; room.name=tr("Conversation · %1").arg(p.name);
             room.members={user,id}; room.order=++sequence;
             select(key); Q_EMIT showChat();
         }
     } else if (action=="invite" && p.multi && (p.chat || offlineDemo)) {
         value=normalized(value);
-        if (!value.contains(QRegularExpression("^[^@\\s<>;]+@[^@\\s<>;]+$"))) { warn("Проверьте адрес участника."); return; }
+        if (!value.contains(QRegularExpression("^[^@\\s<>;]+@[^@\\s<>;]+$"))) { warn(tr("Check the participant's address.")); return; }
         if (client) sfb_chat_invite(client,p.chat,value.toUtf8());
         else p.members.insert(value);
     } else if (action=="leave" && p.multi) {
@@ -495,7 +496,7 @@ void Client::handleExtra(const sfb_event &e)
             const auto asked=callChats.takeFirst();
             if (QDateTime::currentSecsSinceEpoch()-asked.second>60) continue;
             const auto person=peers.value(asked.first).name;
-            p.name="Беседа · "+(person.isEmpty()?asked.first:person);
+            p.name=tr("Conversation · %1").arg(person.isEmpty()?asked.first:person);
             p.meeting=false;
             callRooms[asked.first]=room;
             // its audio may have started before the conversation opened
@@ -506,7 +507,7 @@ void Client::handleExtra(const sfb_event &e)
                 }
             break;
         }
-        if (p.name.isEmpty()) p.name=p.meeting?"Собрание":"Групповой чат";
+        if (p.name.isEmpty()) p.name=p.meeting?tr("Meeting"):tr("Group chat");
         if (fresh) { p.order=++sequence; select(room); Q_EMIT showChat(); }
         break;
     }
@@ -538,7 +539,7 @@ void Client::handleExtra(const sfb_event &e)
         QString domain=profile.section('@',-1);
         if (url.isValid() && url.userInfo().isEmpty() && url.scheme()=="https" && (url.host()==domain || url.host().endsWith("."+domain))) {
             ews=a; refreshCalendar();
-        } else calendarError="Адрес Exchange не совпадает с доменом учётной записи.";
+        } else calendarError=tr("The Exchange address does not match the account domain.");
         break;
     }
     case SFB_EV_CALL: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
@@ -572,30 +573,75 @@ void Client::saveHistory()
     }
     for (const auto &call:recentCalls) storeTitle(call.toMap().value("uri").toString());
     QSaveFile file(historyFile);
-    if (!file.open(QIODevice::WriteOnly)) { warn("Не удалось открыть историю."); return; }
+    if (!file.open(QIODevice::WriteOnly)) { warn(tr("Could not open the history.")); return; }
     file.setPermissions(QFile::ReadOwner|QFile::WriteOwner);
     file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",threads},{"calls",recentCalls},{"conferenceTitles",titles}}).toJson(QJsonDocument::Compact));
-    if (!file.commit()) warn("Не удалось сохранить историю.");
+    if (!file.commit()) warn(tr("Could not save the history."));
+}
+
+// Notices are kept in the history in English and translated when shown.
+// Builds before 0.7 kept them in Russian: those are recognised too.
+namespace {
+struct StoredText { const char *source; const char *legacy; };
+const StoredText storedTexts[]={
+    {QT_TR_NOOP("Call ended"),"\u0417\u0432\u043e\u043d\u043e\u043a \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d"},
+    {QT_TR_NOOP("Incoming call"),"\u0412\u0445\u043e\u0434\u044f\u0449\u0438\u0439 \u0437\u0432\u043e\u043d\u043e\u043a"},
+    {QT_TR_NOOP("Outgoing call"),"\u0418\u0441\u0445\u043e\u0434\u044f\u0449\u0438\u0439 \u0437\u0432\u043e\u043d\u043e\u043a"},
+    {QT_TR_NOOP("Missed call"),"\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043d\u044b\u0439 \u0437\u0432\u043e\u043d\u043e\u043a"},
+    {QT_TR_NOOP("The call did not take place"),"\u0417\u0432\u043e\u043d\u043e\u043a \u043d\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043b\u0441\u044f"},
+};
+// Followed by a duration or a file name.
+const StoredText storedPrefixes[]={
+    {QT_TR_NOOP("Call ended, %1"),"\u0417\u0432\u043e\u043d\u043e\u043a \u0437\u0430\u0432\u0435\u0440\u0448\u0451\u043d, "},
+    {QT_TR_NOOP("File received · %1"),"\u0424\u0430\u0439\u043b \u043f\u043e\u043b\u0443\u0447\u0435\u043d \u00b7 "},
+    {QT_TR_NOOP("File sent · %1"),"\u0424\u0430\u0439\u043b \u043e\u0442\u043f\u0440\u0430\u0432\u043b\u0435\u043d \u00b7 "},
+};
+QString duration(qint64 seconds)
+{
+    return QStringLiteral("%1:%2").arg(seconds/60).arg(seconds%60,2,10,QChar('0'));
+}
+}
+
+QString Client::storedText(const QString &text)
+{
+    for (const auto &known:storedTexts)
+        if (text==QString::fromUtf8(known.source) || text==QString::fromUtf8(known.legacy)) return tr(known.source);
+    for (const auto &known:storedPrefixes) {
+        const auto english=QString::fromUtf8(known.source).chopped(2);
+        for (const auto &prefix:{english,QString::fromUtf8(known.legacy)})
+            if (text.startsWith(prefix)) return tr(known.source).arg(text.mid(prefix.size()));
+    }
+    return nativeText(text);
+}
+
+bool Client::undeliveredOffline(const QString &text)
+{
+    static const QRegularExpression english(QStringLiteral("^The message for .* was not delivered: the person is offline$"));
+    // As builds before 0.7 kept it.
+    static const QRegularExpression legacy(QStringLiteral("^\u0421\u043e\u043e\u0431\u0449\u0435\u043d\u0438\u0435 \u0434\u043b\u044f .* \u043d\u0435 \u0434\u043e\u0441\u0442\u0430\u0432\u043b\u0435\u043d\u043e: \u0441\u043e\u0431\u0435\u0441\u0435\u0434\u043d\u0438\u043a \u043d\u0435 \u0432 \u0441\u0435\u0442\u0438$"));
+    return english.match(text).hasMatch() || legacy.match(text).hasMatch();
 }
 
 QString Client::finishedCallNotice(qint64 seconds)
 {
-    return QStringLiteral("Звонок завершён, %1:%2")
-        .arg(seconds/60).arg(seconds%60,2,10,QChar('0'));
+    return "Call ended, "+duration(seconds);
 }
 
 bool Client::repairCallNotice(QVariantMap &message)
 {
     const auto text=message.value("text").toString();
-    if (!message.value("notice").toBool() || !text.startsWith("Звонок завершён, "))
-        return false;
+    if (!message.value("notice").toBool()) return false;
+    QString rest;
+    for (const auto &prefix:{QStringLiteral("Call ended, "),QString::fromUtf8(storedPrefixes[0].legacy)})
+        if (text.startsWith(prefix)) rest=text.mid(prefix.size());
+    if (rest.isEmpty()) return false;
     const qint64 ended=message.value("date").toLongLong()/1000;
     if (ended<86400) return false;
     // Older builds stored the Unix timestamp as duration for unconnected calls.
     // The notice timestamp is captured just after the calculation.
-    if (text!=finishedCallNotice(ended) && text!=finishedCallNotice(ended-1))
+    if (rest!=duration(ended) && rest!=duration(ended-1))
         return false;
-    message["text"]=QStringLiteral("Звонок завершён");
+    message["text"]=QStringLiteral("Call ended");
     return true;
 }
 
@@ -607,7 +653,7 @@ void Client::loadHistory()
     QFile file(historyFile);
     if (!file.open(QIODevice::ReadOnly)) return;
     auto data=QJsonDocument::fromJson(file.readAll());
-    if (!data.isObject()) { historyFile.clear(); warn("Файл истории повреждён. Перезапись отключена."); return; }
+    if (!data.isObject()) { historyFile.clear(); warn(tr("The history file is damaged. Overwriting it is off.")); return; }
     auto root=data.toVariant().toMap();
     recentCalls=root.value("calls").toList();
     const auto titles=root.value("conferenceTitles").toMap();
@@ -622,8 +668,25 @@ void Client::loadHistory()
         p.items=row["items"].toList();
         p.order=row["order"].toLongLong();
         sequence=qMax(sequence,p.order);
-        for (auto &entry:p.items) {
+        for (int i=0;i<p.items.size();++i) {
+            auto &entry=p.items[i];
             auto msg=entry.toMap();
+            if (msg.value("receipt")=="error" && undeliveredOffline(msg.value("text").toString())) {
+                // Older builds put a line in the chat: now the message itself is marked.
+                for (int j=i-1;j>=0;--j) {
+                    auto mine=p.items.at(j).toMap();
+                    if (!mine.value("mine").toBool() || mine.value("notice").toBool()) continue;
+                    if (mine.value("receipt")!="ok") {
+                        mine["receipt"]="failed";
+                        mine["failure"]=msg.value("text");
+                        p.items[j]=mine;
+                    }
+                    break;
+                }
+                p.items.removeAt(i--);
+                repaired=true;
+                continue;
+            }
             if (repairCallNotice(msg)) {
                 entry=msg;
                 repaired=true;

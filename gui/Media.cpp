@@ -35,20 +35,105 @@
 
 static qint64 now() { return QDateTime::currentSecsSinceEpoch(); }
 
+// Messages of the core (C) and of the native (Swift) side come in English:
+// shown in the interface language. Line by line, and each part of "a · b".
+QString Client::nativeText(const QString &text)
+{
+    static const char *const known[]={
+        // Swift
+        QT_TR_NOOP("No access to the camera"),
+        QT_TR_NOOP("No screen to share"),
+        QT_TR_NOOP("No access to the microphone"),
+        QT_TR_NOOP("No access to screen recording. Allow BizLink in System Settings → Privacy & Security → Screen & System Audio Recording."),
+        QT_TR_NOOP("Allow notifications for BizLink in the macOS settings."),
+        QT_TR_NOOP("Exchange did not accept the login or password"),
+        QT_TR_NOOP("Could not read the Exchange answer"),
+        QT_TR_NOOP("Exchange answered with error %1"),
+        // network
+        QT_TR_NOOP("The server certificate failed verification (%1). Install the organization's root certificate in Keychain and mark it as trusted."),
+        QT_TR_NOOP("TLS error (%1)"),
+        QT_TR_NOOP("The server was not found in DNS (%1)"),
+        QT_TR_NOOP("The server refused the connection"),
+        QT_TR_NOOP("The server does not answer"),
+        QT_TR_NOOP("No network connection"),
+        QT_TR_NOOP("Wrong login or password"),
+        // files
+        QT_TR_NOOP("Could not open the file"),
+        QT_TR_NOOP("Could not write the file to disk"),
+        QT_TR_NOOP("Could not read the file"),
+        QT_TR_NOOP("The transfer channel is closed"),
+        QT_TR_NOOP("No file is chosen to save to"),
+        QT_TR_NOOP("The transfer was interrupted"),
+        QT_TR_NOOP("The other person cancelled the transfer"),
+        QT_TR_NOOP("The connection was lost"),
+        QT_TR_NOOP("The offer was withdrawn"),
+        QT_TR_NOOP("The file is unavailable"),
+        QT_TR_NOOP("Could not start the file transfer"),
+        QT_TR_NOOP("Could not create the file"),
+        QT_TR_NOOP("Declined"),
+        QT_TR_NOOP("Cancelled"),
+        QT_TR_NOOP("The sender uses an old file transfer protocol that does not work through NAT. Ask them to send it again."),
+        // calls and screen sharing
+        QT_TR_NOOP("Screen sharing"),
+        QT_TR_NOOP("%1 shares the screen with the old protocol (RDP), BizLink accepts only video screen sharing"),
+        QT_TR_NOOP("Could not prepare the media streams"),
+        QT_TR_NOOP("Could not set up the media connection (ICE)"),
+        QT_TR_NOOP("The other person does not accept video screen sharing (RDP only)"),
+        QT_TR_NOOP("The other person shares the screen only over RDP"),
+        QT_TR_NOOP("Video"),
+        QT_TR_NOOP("Could not turn on video in the call"),
+        QT_TR_NOOP("GStreamer: could not open the sound device"),
+        QT_TR_NOOP("Meeting audio is unavailable"),
+        QT_TR_NOOP("The server does not allow computer audio in meetings you organize: AllowIPAudio is off in your Conferencing Policy. Ask the Skype administrators to turn it on. You can join the meeting by phone."),
+        QT_TR_NOOP("The server does not allow computer audio in this meeting: AllowIPAudio is off in its organizer's Conferencing Policy. You can join the meeting by phone."),
+        QT_TR_NOOP("(error 3110)"),
+        // messages
+        QT_TR_NOOP("The message was not delivered: it contains a link or other content blocked by the administrator"),
+        QT_TR_NOOP("The message for %1 was not delivered: the service is unavailable"),
+        QT_TR_NOOP("The message for %1 was not delivered: the person asked not to be disturbed"),
+        QT_TR_NOOP("The message for %1 was not delivered: their program does not support such messages"),
+        QT_TR_NOOP("The message for %1 was not delivered: the person is offline"),
+    };
+    static const auto patterns=[]{
+        QList<QPair<QRegularExpression,const char *>> list;
+        for (const char *source:known) {
+            auto pattern=QRegularExpression::escape(QString::fromUtf8(source));
+            pattern.replace(QStringLiteral("\\%1"),QStringLiteral("(.*)"));
+            list.append({QRegularExpression("^"+pattern+"$"),source});
+        }
+        return list;
+    }();
+    const auto one=[](const QString &part)->QString {
+        for (const auto &[pattern,source]:patterns)
+            if (const auto match=pattern.match(part); match.hasMatch())
+                return match.lastCapturedIndex()?tr(source).arg(match.captured(1)):tr(source);
+        return {};
+    };
+    QStringList lines=text.split('\n');
+    for (auto &line:lines) {
+        if (const auto whole=one(line); !whole.isEmpty()) { line=whole; continue; }
+        auto parts=line.split(QStringLiteral(" · "));
+        for (auto &part:parts)
+            if (const auto shown=one(part); !shown.isEmpty()) part=shown;
+        line=parts.join(QStringLiteral(" · "));
+    }
+    return lines.join('\n');
+}
+
 void Client::demoExtras()
 {
     updated=QTime::currentTime().toString("HH:mm");
-    ownName="Алексей Орлов";
-    peers["anna@example.org"].fields={{"job_title","Аналитик"},{"note","На работе"},{"company","Пример"},{"department","Отдел аналитики"},{"city","Владивосток"},{"country","RU"}};
+    ownName=tr("Alexey Orlov");
+    peers["anna@example.org"].fields={{"job_title",tr("Analyst")},{"note",tr("At work")},{"company",tr("Example")},{"department",tr("Analytics")},{"city",tr("Vladivostok")},{"country","RU"}};
     peers["oleg@example.org"].lastActive=now()-7200;
-    peers["anna@example.org"].groups.insert("Избранное");
+    peers["anna@example.org"].groups.insert("Favorites");
     for (int i=0;i<2;++i) {
         auto t=QDate::currentDate().startOfDay().toSecsSinceEpoch()+(i?22*3600:0);
-        meetings.append(QVariantMap{{"id",QString::number(i)},{"title",i?"Обсуждение презентации":"Планирование недели"},
-            {"organizer","Анна Волкова"},{"start",t},{"end",t+(i?3600:86400)},{"allDay",!i},{"location",""},{"link",i?"":"https://meet.example.org/demo"}});
-        recentCalls.append(QVariantMap{{"uri",i?"ira@example.org":"anna@example.org"},{"start",now()-3600*(i+1)},{"kind",i?"Пропущенный":"Исходящий"}});
+        meetings.append(QVariantMap{{"id",QString::number(i)},{"title",i?tr("Presentation review"):tr("Week planning")},
+            {"organizer",tr("Anna Volkova")},{"start",t},{"end",t+(i?3600:86400)},{"allDay",!i},{"location",""},{"link",i?"":"https://meet.example.org/demo"}});
+        recentCalls.append(QVariantMap{{"uri",i?"ira@example.org":"anna@example.org"},{"start",now()-3600*(i+1)},{"kind",i?"missed":"outgoing"}});
     }
-    recordLog("Деморежим · соединение с сервером отключено");
+    recordLog(tr("Demo mode · no connection to the server"));
 }
 
 QString Client::callRoomFor(const QString &id) const
@@ -90,7 +175,14 @@ void Client::setMeetings(QVariantList rows)
         const auto meeting=entry.toMap();
         if (meeting.value("end").toLongLong()>=today) meetings.append(entry);
         const auto title=Calendar::conferenceTitle(meeting.value("title").toString());
-        if (title.isEmpty()) continue;
+        if (title.isEmpty()) {
+            if (!meetings.isEmpty() && meetings.last().toMap().value("id")==meeting.value("id")) {
+                auto shown=meeting;
+                shown["title"]=tr("No subject");
+                meetings.last()=shown;
+            }
+            continue;
+        }
         for (auto field:{"conferenceLink","link"}) {
             const auto key=Calendar::conferenceKey(meeting.value(field).toString());
             if (key.isEmpty()) continue;
@@ -125,7 +217,7 @@ void Client::closeMedia()
     if (client) gst_session(nullptr);
 #endif
     for (const auto &key:transfers.keys())
-        if (transfers.value(key).value("live").toBool()) retireTransfer(transfers,key,"Отключено от сервера");
+        if (transfers.value(key).value("live").toBool()) retireTransfer(transfers,key,tr("Disconnected from the server"));
     calls.clear(); requests.clear(); cameras.clear();
     delete exchange; exchange=nullptr;
     ++calendarGeneration;
@@ -136,9 +228,9 @@ void Client::closeMedia()
 void Client::refreshCalendar()
 {
     if (!client || mode!="online") return;
-    if (ews.isEmpty()) calendarError="Сервер не предоставил адрес Exchange.";
+    if (ews.isEmpty()) calendarError=tr("The server did not give an Exchange address.");
     else {
-        calendarError="Обновление…";
+        calendarError=tr("Updating…");
         nextRefresh=now()+300;
         requestCalendar();
     }
@@ -154,11 +246,11 @@ void Client::meetingDetails(QString id)
             if (row.toMap()["id"]!=id) continue;
             requestedMeeting=id;
             if (offlineDemo) {
-                invitation={{"required",QStringList{"Ирина Белова"}},{"description",id=="0"?"Обсудим задачи команды.":""}};
+                invitation={{"required",QStringList{tr("Irina Belova")}},{"description",id=="0"?tr("Let's go over the team's tasks."):""}};
             } else if (!ews.isEmpty()) {
                 invitation["loading"]=true;
                 requestCalendar(id);
-            } else invitation["error"]="Календарь недоступен";
+            } else invitation["error"]=tr("The calendar is unavailable");
             break;
         }
     }
@@ -263,7 +355,7 @@ void Client::checkReminders(qint64 timestamp)
         if (start<=timestamp || start>timestamp+300 || m.value("cancelled").toBool() || reminded.contains(key)) continue;
         reminded.insert(key);
         const auto time=QDateTime::fromSecsSinceEpoch(start).toString("HH:mm");
-        Q_EMIT notification("Встреча в "+time,m.value("title").toString(),"meeting:"+id);
+        Q_EMIT notification(tr("Meeting at %1").arg(time),m.value("title").toString(),"meeting:"+id);
     }
 }
 
@@ -293,15 +385,20 @@ void Client::tick()
             continue;
         }
         if (m.contains("meetings")) { setMeetings(m["meetings"].toList()); updated=QTime::currentTime().toString("HH:mm"); calendarError.clear(); }
-        if (m.contains("calendarError")) calendarError=m["calendarError"].toString();
+        if (m.contains("calendarError")) calendarError=nativeText(m["calendarError"].toString());
         if ((m.contains("meetings") || m.contains("calendarError")) && !requestedMeeting.isEmpty())
             meetingDetails(requestedMeeting);
         if (m.contains("displays")) {
             screens=m["displays"].toList();
-            screensError=m.value("displaysError").toString();
+            for (auto &row:screens) {
+                auto screen=row.toMap();
+                if (screen.value("name").toString().isEmpty()) screen["name"]=tr("Screen %1").arg(screen.value("number").toInt());
+                row=screen;
+            }
+            screensError=nativeText(m.value("displaysError").toString());
             screensState="ready";
         }
-        if (m.contains("error")) warn(m["error"].toString());
+        if (m.contains("error")) warn(nativeText(m["error"].toString()));
     }
     Q_EMIT peopleChanged();
 #endif
@@ -311,7 +408,7 @@ void Client::meeting(QString link,bool audio)
 {
     link=link.trimmed();
     if (!link.startsWith("https://",Qt::CaseInsensitive) && !link.startsWith("conf:",Qt::CaseInsensitive)) {
-        warn("Укажите ссылку HTTPS или conf."); return;
+        warn(tr("Enter an HTTPS or conf link.")); return;
     }
     if (offlineDemo) { group("new","anna@example.org",{}); return; }
     media(audio?"joinAudio":"join",link);
@@ -340,7 +437,7 @@ void Client::media(QString action,QString key)
             calls.remove(key);
         } else if (action=="hangup") {
             if (calls.contains("demo")) {
-                recentCalls.prepend(QVariantMap{{"uri",calls["demo"]["uri"]},{"start",now()},{"kind","Исходящий"}});
+                recentCalls.prepend(QVariantMap{{"uri",calls["demo"]["uri"]},{"start",now()},{"kind","outgoing"}});
                 calls.clear();
             }
         }
@@ -365,7 +462,7 @@ void Client::listScreens()
     if (offlineDemo) {
         // Two pretend displays, so the picker can be tried and tested without a server.
         screens.clear();
-        const QList<QStringList> demo={{"1","Встроенный дисплей","1512","982","#2f6fd6"},{"2","DELL U2723QE","2560","1440","#2e9d4f"}};
+        const QList<QStringList> demo={{"1",tr("Built-in display"),"1512","982","#2f6fd6"},{"2","DELL U2723QE","2560","1440","#2e9d4f"}};
         for (const auto &d:demo) {
             QImage picture(240,240*d[3].toInt()/d[2].toInt(),QImage::Format_RGB32);
             picture.fill(QColor(d[4]));
@@ -408,7 +505,7 @@ void Client::video(void *call,int action)
     apple_video(call,action);
 #elif defined(SFB_QT_MEDIA)
     if (!gst_video_control(call,action)) {
-        warn("Ошибка GStreamer. Проверьте устройства, кодеки и разрешения.");
+        warn(tr("GStreamer error. Check the devices, codecs and permissions."));
         if (action==3) sfb_call_hangup(client,call);
     }
 #endif
@@ -455,7 +552,7 @@ void Client::mediaAction(QString action,QString key)
         Q_EMIT peopleChanged();
     }
 #else
-    warn("Медиа недоступны в этой сборке.");
+    warn(tr("Media are not available in this build."));
 #endif
 }
 
@@ -466,7 +563,7 @@ void Client::handleMedia(const sfb_event &e)
     auto id=QString::fromUtf8(e.a).toLower();
     if (id.startsWith("sip:")) id.remove(0,4);
     if (e.kind==SFB_EV_FT) {
-        if (e.n1==SFB_FT_GONE) { retireTransfer(transfers,key,"Соединение прервано"); return; }
+        if (e.n1==SFB_FT_GONE) { retireTransfer(transfers,key,tr("The connection was lost")); return; }
         if (e.n1!=SFB_FT_OFFER && e.n1!=SFB_FT_SENDING && !transfers.contains(key)) return;
         auto &f=transfers[key];
         if (e.n1==SFB_FT_OFFER || e.n1==SFB_FT_SENDING) {
@@ -479,7 +576,7 @@ void Client::handleMedia(const sfb_event &e)
             if (e.n1==1) {
                 if (FilePolicy::acceptsAutomatically(!peers.value(id).groups.isEmpty(),e.n2)) {
                     auto name=QFileInfo(f["name"].toString()).fileName().left(120);
-                    name.replace(QRegularExpression(R"rx([^- ._()а-яА-ЯёЁa-zA-Z0-9])rx"),"_");
+                    name.replace(QRegularExpression(R"rx([^- ._()\x{0430}-\x{044f}\x{0410}-\x{042f}\x{0451}\x{0401}a-zA-Z0-9])rx"),"_");
                     auto dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
                     if (!dir.isEmpty() && QDir(dir).mkpath("BizLink")) {
                         auto dest=dir+"/BizLink/"+QUuid::createUuid().toString(QUuid::Id128).left(12)+"-"+name;
@@ -488,7 +585,7 @@ void Client::handleMedia(const sfb_event &e)
                     }
                 }
                 if (f["state"].toInt()==SFB_FT_OFFER)
-                    Q_EMIT notification("Входящий файл",id+" · "+f["name"].toString(),id);
+                    Q_EMIT notification(tr("Incoming file"),id+" · "+f["name"].toString(),id);
             }
         } else if (e.n1==SFB_FT_PROGRESS) {
             f["done"]=qint64(e.n2);
@@ -509,7 +606,7 @@ void Client::handleMedia(const sfb_event &e)
                     }
             });
         } else if (e.n1==SFB_FT_FAILED || e.n1==SFB_FT_CANCELLED) {
-            f["error"]=QString::fromUtf8(e.d);
+            f["error"]=nativeText(QString::fromUtf8(e.d));
             if (e.n1==SFB_FT_FAILED && f["uri"].toString()!=active) warn(f["name"].toString()+": "+QString::fromUtf8(e.d));
         }
         return;
@@ -525,7 +622,7 @@ void Client::handleMedia(const sfb_event &e)
     auto &c=calls[key];
     if (c.isEmpty()) {
         c={{"key",key},{"uri",id},{"screen",e.n2==1},{"start",now()},{"incoming",e.n1==1},
-           {"kind",e.n1==1?"Пропущенный":"Исходящий"},{"camera",e.n1==2 && !e.n2 && cameras.remove(id)}};
+           {"kind",e.n1==1?"missed":"outgoing"},{"camera",e.n1==2 && !e.n2 && cameras.remove(id)}};
         // A call we made in its own new conversation: its notices and chat live there.
         const auto room=e.n1==2 && !e.n2 ? callRoomFor(id) : QString();
         if (!room.isEmpty()) {
@@ -540,17 +637,17 @@ void Client::handleMedia(const sfb_event &e)
         if (!e.n2 && !id.isEmpty() && (e.n1==1 || e.n1==2) && !awaited) {
             // the conversation's audio may still be refused: say so only for a direct call
             if (room.isEmpty() || !conferenceAudio)
-                append(thread,e.n1==1?"Входящий звонок":"Исходящий звонок",false,{},"notice");
+                append(thread,e.n1==1?"Incoming call":"Outgoing call",false,{},"notice");
             // the call gets its own window; the main window opens the chat with the same person
             select(thread);
             Q_EMIT showChat();
         }
-        if (e.n1==1) Q_EMIT notification(e.n2?"Демонстрация экрана":"Входящий звонок",id,id);
+        if (e.n1==1) Q_EMIT notification(e.n2?tr("Screen sharing"):tr("Incoming call"),id,id);
     }
     c["state"]=int(e.n1);
     if (e.n1==4) {
         if (!c.contains("started")) c["started"]=now();
-        if (c["incoming"].toBool()) c["kind"]="Входящий";
+        if (c["incoming"].toBool()) c["kind"]="incoming";
         if (c["screen"].toBool()) video(e.ptr,c["incoming"].toBool()?1:3);
         if (c["camera"].toBool()) video(e.ptr,2);
     }
@@ -569,9 +666,9 @@ void Client::handleMedia(const sfb_event &e)
         if (!c["screen"].toBool()) {
             const auto started=c.value("started").toLongLong();
             const auto ended=now();
-            QString note=c["incoming"].toBool()?"Пропущенный звонок":"Звонок не состоялся";
+            QString note=c["incoming"].toBool()?"Missed call":"The call did not take place";
             if (started>0) {
-                note="Звонок завершён";
+                note="Call ended";
                 if (ended>=started)
                     note=finishedCallNotice(ended-started);
             }
@@ -595,19 +692,19 @@ void Client::file(QString action,QString key,QUrl path)
         return;
     }
     if (mode!="online" || key.isEmpty()) return;
-    if (offlineDemo) { warn("Деморежим · файлы не отправляются."); return; }
+    if (offlineDemo) { warn(tr("Demo mode · files are not sent.")); return; }
 #if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
     auto generation=epoch.load();
     if (action=="send") {
-        const auto name=path.isEmpty()?QFileDialog::getOpenFileName(nullptr,"Отправить файл"):path.toLocalFile();
+        const auto name=path.isEmpty()?QFileDialog::getOpenFileName(nullptr,tr("Send a file")):path.toLocalFile();
         if (QFileInfo(name).isFile() && generation==epoch.load() && mode=="online" && client)
             sfb_ft_send(client,("sip:"+key).toUtf8(),name.toUtf8());
     } else if (transfers.value(key).value("live").toBool()) {
         auto ptr=reinterpret_cast<void*>(key.toULongLong(nullptr,16));
         if (action=="accept") {
             auto name=QFileInfo(transfers.value(key)["name"].toString()).fileName();
-            auto dest=QFileDialog::getSaveFileName(nullptr,"Сохранить файл",QDir::home().filePath(name));
-            if (QFileInfo::exists(dest)) { warn("Файл уже существует. Выберите другое имя."); return; }
+            auto dest=QFileDialog::getSaveFileName(nullptr,tr("Save the file"),QDir::home().filePath(name));
+            if (QFileInfo::exists(dest)) { warn(tr("The file already exists. Choose another name.")); return; }
             if (!dest.isEmpty() && generation==epoch.load() && transfers.contains(key)) sfb_ft_accept(client,ptr,dest.toUtf8());
         } else if (action=="decline") sfb_ft_decline(client,ptr);
         else sfb_ft_cancel(client,ptr);
@@ -625,17 +722,17 @@ void Client::attachment(QString id, bool incoming, QString name, QString path, q
         static const QList<QByteArray> formats{"jpeg","png","gif","webp","bmp","heif","avif","tiff"};
         if (formats.contains(reader.format())) fields["image"]=QUrl::fromLocalFile(path).toString();
     }
-    append(id,(incoming?"Файл получен · ":"Файл отправлен · ")+name,!incoming,{},{},fields);
+    append(id,(incoming?"File received · ":"File sent · ")+name,!incoming,{},{},fields);
     if (incoming && !offlineDemo) {
         const auto sender=peers.value(id).name;
-        Q_EMIT notification(sender.isEmpty()?id:sender,"Файл получен · "+name,id);
+        Q_EMIT notification(sender.isEmpty()?id:sender,tr("File received · %1").arg(name),id);
     }
 }
 
 void Client::openFile(QString path)
 {
     const QFileInfo file(path);
-    if (!file.isFile()) { warn("Файл не найден."); return; }
+    if (!file.isFile()) { warn(tr("The file was not found.")); return; }
     // Never launch programs, scripts or shortcuts from an incoming transfer.
     static const QStringList documents={"pdf","txt","csv","doc","docx","xls","xlsx","ppt","pptx",
         "odt","ods","odp","rtf","png","jpg","jpeg","bmp","gif","webp","tif","tiff","heic","avif",
@@ -645,15 +742,15 @@ void Client::openFile(QString path)
         return;
     }
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(file.absoluteFilePath())))
-        warn("Не удалось открыть файл.");
+        warn(tr("Could not open the file."));
 }
 
 void Client::reveal(QString path)
 {
     const QFileInfo file(path);
-    if (!file.isFile()) { warn("Файл не найден."); return; }
+    if (!file.isFile()) { warn(tr("The file was not found.")); return; }
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(file.absolutePath())))
-        warn("Не удалось открыть папку.");
+        warn(tr("Could not open the folder."));
 }
 
 bool Client::pasteImage(QString recipient)
@@ -671,16 +768,16 @@ bool Client::pasteImage(QString recipient)
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
         image.save(&buffer,"PNG");
-        append(recipient,"Файл отправлен · Снимок.png",true,{},"ok",
+        append(recipient,"File sent · "+tr("Picture")+".png",true,{},"ok",
                {{"image","data:image/png;base64,"+QString::fromLatin1(png.toBase64())},
-                {"fileName","Снимок.png"},{"size",QLocale().formattedDataSize(png.size())}});
+                {"fileName",tr("Picture")+".png"},{"size",QLocale().formattedDataSize(png.size())}});
         return true;
     }
 #if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
     const auto dir=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/Sent";
     QTemporaryFile png(dir+"/BizLink-XXXXXX.png");
     if (!QDir().mkpath(dir) || !png.open() || !image.save(&png,"PNG") || !png.flush()) {
-        warn("Не удалось сохранить изображение из буфера обмена.");
+        warn(tr("Could not save the picture from the clipboard."));
         return true;
     }
     png.close();

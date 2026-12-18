@@ -27,6 +27,7 @@ Type=Application
 Name=BizLink
 Comment=Skype for Business Server client
 Comment[ru]=Клиент Skype for Business Server
+Comment[zh_CN]=Skype for Business Server 客户端
 Exec=bizlink
 Icon=bizlink
 Terminal=false

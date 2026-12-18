@@ -3,22 +3,22 @@
 .pragma library
 
 var list = [
-    {id:"forest", title:"Лес", emoji:"🌿", pattern:"leaf",
+    {id:"forest", title:QT_TR_NOOP("Forest"), emoji:"🌿", pattern:"leaf",
      light:{from:"#d3ead0", to:"#a6d3b6", mine:"#2f8a55", theirs:"#ffffff"},
      dark:{from:"#13241a", to:"#1d382b", mine:"#2a774a", theirs:"#26302a"}},
-    {id:"ocean", title:"Океан", emoji:"🐚", pattern:"wave",
+    {id:"ocean", title:QT_TR_NOOP("Ocean"), emoji:"🐚", pattern:"wave",
      light:{from:"#cde6f8", to:"#a3bdf1", mine:"#2d6bd2", theirs:"#ffffff"},
      dark:{from:"#0f1e33", to:"#1a2b54", mine:"#2a60c2", theirs:"#232b3a"}},
-    {id:"sunset", title:"Закат", emoji:"🌇", pattern:"sun",
+    {id:"sunset", title:QT_TR_NOOP("Sunset"), emoji:"🌇", pattern:"sun",
      light:{from:"#ffdcbf", to:"#f4abbe", mine:"#cf512d", theirs:"#ffffff"},
      dark:{from:"#2d1a16", to:"#38192a", mine:"#b0452a", theirs:"#352529"}},
-    {id:"lavender", title:"Лаванда", emoji:"🪻", pattern:"flower",
+    {id:"lavender", title:QT_TR_NOOP("Lavender"), emoji:"🪻", pattern:"flower",
      light:{from:"#e6d8fb", to:"#c6d2f6", mine:"#774dd3", theirs:"#ffffff"},
      dark:{from:"#1f1733", to:"#1a1f3c", mine:"#6643bd", theirs:"#2a2637"}},
-    {id:"citrus", title:"Цитрус", emoji:"🍋", pattern:"ring",
+    {id:"citrus", title:QT_TR_NOOP("Citrus"), emoji:"🍋", pattern:"ring",
      light:{from:"#f5f1c4", to:"#cbe9c5", mine:"#b9700b", theirs:"#ffffff"},
      dark:{from:"#29281a", to:"#1c2b1d", mine:"#9c600a", theirs:"#2d2c22"}},
-    {id:"night", title:"Ночь", emoji:"🔭", pattern:"star",
+    {id:"night", title:QT_TR_NOOP("Night"), emoji:"🔭", pattern:"star",
      light:{from:"#ccd2e8", to:"#adb4d8", mine:"#3f4b96", theirs:"#ffffff"},
      dark:{from:"#0c0f1f", to:"#1a1433", mine:"#4a4fb0", theirs:"#22223a"}}
 ]

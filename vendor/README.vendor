@@ -62,9 +62,9 @@ sipe_backend_ft_deallocate() so the backend never keeps a freed transfer.
   not only CSeq "1 INVITE" (SfB for Mac sends e.g. "247701 INVITE").
 - src/core/sipe-conf.c sipe_conf_add(): 8-character conference-id (Lync style) instead of genconfid()'s 32 hex digits, which the A/V MCU rejected with 3110.
 - sipe-conf.c: addConference body copies Lync Meet Now ([MS-CONFPRO] 4.1): no subject/expiry, pstn-access, autopromote, locked=false, entity-views incl. applicationsharing and data-conf (trying to get past A/V MCU 3110).
-- sipe-media.c: 3110 on joining the A/V MCU → plain Russian explanation (organizer's AllowIPAudio=False), own vs someone else's meeting.
+- sipe-media.c: 3110 on joining the A/V MCU → plain explanation (English, translated by the GUI) (organizer's AllowIPAudio=False), own vs someone else's meeting.
 - sip-transport.c: watchdog — a non-INVITE request unanswered for 40 s raises a NETWORK connection error (half-dead TCP after a network change), so the client reconnects.
-- sipe-user.c: undelivered-message notice is one short Russian line, without repeating the message text.
+- sipe-user.c: undelivered-message notice is one short line (English, translated by the GUI), without repeating the message text.
 - deps: libnice patched (vendor/patches/libnice-0.1.24-padded-stun.patch): in OC2007R2 mode accept RFC 5389 padded STUN attributes and switch the component to padded STUN once the peer uses them (UCWA-based clients such as SkyWork-Business).
 - sipe-media.c / sipe-ft-lync.c: outgoing file-transfer offer says TCP/RTP/SAVP under RequireEncryption and carries a=connection:new (UCWA-based clients answered 488 to AVP+crypto).
 - sfb-media.c: sfb_call_add_video — camera on in an audio call adds m=video by re-INVITE (we become the offerer).

@@ -45,15 +45,15 @@ Item {
                     Layout.fillWidth:true; font.pixelSize:10; color:win.sub
                     property double now:Date.now()
                     Timer { interval:1000; repeat:true; running:bar.active && bar.visible; triggeredOnStart:true; onTriggered:status.now=Date.now() }
-                    text:(bar.call.screen?"Демонстрация экрана · ":"")+
-                         (bar.active ? (bar.call.started?bar.duration(now):"Разговор")+(bar.call.muted?" · микрофон выключен":"")
-                          : ["","Входящий звонок…","Вызов…","Соединение…","","Завершён","Ошибка"][bar.call.state] || "")
+                    text:(bar.call.screen?qsTr("Screen sharing")+" · ":"")+
+                         (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.muted?" · "+qsTr("microphone off"):"")
+                          : ["",qsTr("Incoming call…"),qsTr("Calling…"),qsTr("Connecting…"),"",qsTr("Ended"),qsTr("Error")][bar.call.state] || "")
                 }
             }
         }
         ControlButton {
             visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
-            glyph:"team"; tip:"Групповой чат"; size:24; preferred:44
+            glyph:"team"; tip:qsTr("Group chat"); size:24; preferred:44
             onClicked:biz.group("new",bar.call.uri,"")
         }
         ControlButton {
@@ -61,20 +61,20 @@ Item {
             visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
             enabled:bar.active
             glyph:"screen"; preferred:36; highlighted:!!bar.outgoingShare
-            tip:bar.outgoingShare?"Остановить показ экрана":"Показать экран"
+            tip:bar.outgoingShare?qsTr("Stop sharing the screen"):qsTr("Share the screen")
             onClicked: { if (bar.outgoingShare) biz.media("hangup",bar.outgoingShare.key); else bar.shareRequested() }
         }
         ControlButton {
             visible:bar.active && !bar.call.screen
             glyph:bar.call.camera?"cameraOn":"cameraOff"; highlighted:!!bar.call.camera
-            tip:bar.call.camera?"Выключить камеру":"Включить камеру"
+            tip:bar.call.camera?qsTr("Turn the camera off"):qsTr("Turn the camera on")
             onClicked:biz.media("camera",bar.call.key)
         }
         ControlButton {
             objectName:"muteCall"
             visible:!bar.incoming && !bar.call.screen; enabled:bar.active
             glyph:bar.call.muted?"muted":"mic"; highlighted:!!bar.call.muted
-            tip:bar.call.muted?"Включить микрофон":"Выключить микрофон"
+            tip:bar.call.muted?qsTr("Unmute the microphone"):qsTr("Mute the microphone")
             onClicked:biz.media("mute",bar.call.key)
         }
         ControlButton {
@@ -84,23 +84,23 @@ Item {
             checkable:true
             checked:bar.chatExpanded
             highlighted:checked
-            tip:bar.chatExpanded?"Свернуть чат":"Развернуть чат"
+            tip:bar.chatExpanded?qsTr("Collapse the chat"):qsTr("Expand the chat")
             onClicked:bar.chatToggleRequested()
         }
         ControlButton {
             objectName:"endCall"
-            glyph:"hangup"; tip:bar.incoming?"Отклонить":"Завершить"
+            glyph:"hangup"; tip:bar.incoming?qsTr("Decline"):qsTr("End")
             text:bar.compact?"":tip; accent:"#df1c12"
             onClicked:biz.media("hangup",bar.call.key)
         }
         ControlButton {
             visible:bar.incoming && !bar.call.screen
-            glyph:"video"; tip:"С видео"; text:bar.compact?"":tip; accent:"#25a744"
+            glyph:"video"; tip:qsTr("With video"); text:bar.compact?"":tip; accent:"#25a744"
             onClicked:biz.media("acceptVideo",bar.call.key)
         }
         ControlButton {
             visible:bar.incoming
-            glyph:"handset"; tip:bar.call.screen?"Принять":"Ответить"; text:bar.compact?"":tip; accent:"#25a744"
+            glyph:"handset"; tip:bar.call.screen?qsTr("Accept"):qsTr("Answer"); text:bar.compact?"":tip; accent:"#25a744"
             onClicked:biz.media("accept",bar.call.key)
         }
     }

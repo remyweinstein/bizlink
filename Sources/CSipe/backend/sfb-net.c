@@ -84,15 +84,15 @@ static gchar *nw_error_text(nw_error_t error, const char *fallback)
 	switch (nw_error_get_error_domain(error)) {
 	case nw_error_domain_tls:
 		if (code == -9808 || code == -9813 || code == -9807 || code == -9814 || code == -9812)
-			return g_strdup_printf("Сертификат сервера не прошёл проверку (%d). "
-					       "Установите корневой сертификат организации в Связку ключей "
-					       "и отметьте его как доверенный.", code);
-		return g_strdup_printf("Ошибка TLS (%d)", code);
+			return g_strdup_printf("The server certificate failed verification (%d). "
+					       "Install the organization's root certificate in Keychain "
+					       "and mark it as trusted.", code);
+		return g_strdup_printf("TLS error (%d)", code);
 	case nw_error_domain_dns:
-		return g_strdup_printf("Сервер не найден в DNS (%d)", code);
+		return g_strdup_printf("The server was not found in DNS (%d)", code);
 	case nw_error_domain_posix:
-		if (code == ECONNREFUSED) return g_strdup("Сервер отклонил соединение");
-		if (code == ETIMEDOUT) return g_strdup("Сервер не отвечает");
+		if (code == ECONNREFUSED) return g_strdup("The server refused the connection");
+		if (code == ETIMEDOUT) return g_strdup("The server does not answer");
 		return g_strdup_printf("%s: %s", fallback, g_strerror(code));
 	default:
 		return g_strdup_printf("%s (%d)", fallback, code);
@@ -248,12 +248,12 @@ struct sipe_transport_connection *sipe_backend_transport_connect(struct sipe_cor
 		if (viable) return;
 		transport_after(t, SFB_NOT_VIABLE_SEC, ^{
 			if (t->is_valid && !t->viable && t->viability == change)
-				transport_fail(t, "Нет подключения к сети");
+				transport_fail(t, "No network connection");
 		});
 	});
 	transport_after(t, SFB_CONNECT_TIMEOUT_SEC, ^{
 		if (t->is_valid && !t->ready)
-			transport_fail(t, "Сервер не отвечает");
+			transport_fail(t, "The server does not answer");
 	});
 	nw_connection_start(t->conn);
 	return &t->public;

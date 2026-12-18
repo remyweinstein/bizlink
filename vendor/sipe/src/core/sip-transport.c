@@ -671,7 +671,7 @@ static void transaction_watchdog_cb(struct sipe_core_private *sipe_private,
 			 trans->key, SFB_UNANSWERED_SECONDS);
 	sipe_backend_connection_error(SIPE_CORE_PUBLIC,
 				      SIPE_CONNECTION_ERROR_NETWORK,
-				      "Сервер не отвечает");
+				      "The server does not answer");
 }
 
 static void transaction_timeout_cb(struct sipe_core_private *sipe_private,

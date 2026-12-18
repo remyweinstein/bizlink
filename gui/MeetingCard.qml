@@ -11,8 +11,8 @@ ColumnLayout {
     function timeLabel() {
         if (!event.start) return ""
         let d=new Date(event.start*1000)
-        let day=Qt.locale("ru_RU").toString(d,"dddd, d MMMM")
-        if (event.allDay) return day+", весь день"
+        let day=Qt.locale().toString(d,qsTr("dddd, d MMMM"))
+        if (event.allDay) return qsTr("%1, all day").arg(day)
         return (d.toDateString()===new Date().toDateString()?"":day+", ")+Qt.formatTime(d,"hh:mm")+" – "+Qt.formatTime(new Date(event.end*1000),"hh:mm")
     }
     Rectangle {
@@ -22,14 +22,14 @@ ColumnLayout {
             id:header; x:24; y:win.titleInset+27; width:parent.width-48; spacing:6
             Caption { text:meeting.timeLabel(); font.bold:true }
             Caption { text:meeting.event.title||""; width:parent.width; font.pixelSize:26; font.strikeout:!!meeting.event.cancelled; wrapMode:Text.Wrap; maximumLineCount:3 }
-            Caption { text:"Встреча отменена"; color:"#e64444"; visible:!!meeting.event.cancelled }
+            Caption { text:qsTr("The meeting is cancelled"); color:"#e64444"; visible:!!meeting.event.cancelled }
             Caption { text:meeting.event.location||""; color:win.sub; width:parent.width; visible:!!text }
-            Caption { text:"Организатор: "+(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:win.sub; width:parent.width }
+            Caption { text:qsTr("Organizer: %1").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:win.sub; width:parent.width }
             Row {
                 visible:!!meeting.event.link && !meeting.event.cancelled
                 topPadding:6; spacing:10
-                ActionButton { primary:true; text:"Присоединиться"; onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
-                ActionButton { text:"Без звука"; visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
+                ActionButton { primary:true; text:qsTr("Join"); onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
+                ActionButton { text:qsTr("Without audio"); visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
             }
         }
     }
@@ -44,20 +44,20 @@ ColumnLayout {
             TextEdit {
                 font.letterSpacing: win.font.letterSpacing
                 visible:!meeting.details.loading; width:parent.width; font.pixelSize:13
-                text:meeting.details.error||meeting.details.description||"Описания нет"
+                text:meeting.details.error||meeting.details.description||qsTr("No description")
                 readOnly:true; textFormat:TextEdit.PlainText; selectByMouse:true; wrapMode:TextEdit.Wrap
                 color:meeting.details.error?win.sub:win.ink
             }
             Column {
                 width:parent.width; spacing:6
                 visible:!!meeting.details.required?.length || !!meeting.details.optional?.length
-                Caption { text:"Участники"; font.bold:true }
-                Caption { text:(meeting.event.organizer||"")+" — организатор"; visible:!!meeting.event.organizer; color:win.sub; width:parent.width }
+                Caption { text:qsTr("Participants"); font.bold:true }
+                Caption { text:qsTr("%1 — organizer").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:win.sub; width:parent.width }
                 Repeater {
                     model:meeting.details.required||[]
                     Caption { text:modelData; width:body.width; wrapMode:Text.Wrap }
                 }
-                Caption { text:"Необязательные"; visible:!!meeting.details.optional?.length; topPadding:4; font.bold:true }
+                Caption { text:qsTr("Optional"); visible:!!meeting.details.optional?.length; topPadding:4; font.bold:true }
                 Repeater {
                     model:meeting.details.optional||[]
                     Caption { text:modelData; width:body.width; color:win.sub; wrapMode:Text.Wrap }

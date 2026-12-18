@@ -175,13 +175,13 @@ void Updates::check()
         checkedAt = QTime::currentTime().toString("HH:mm");
         if (code == 404) { finish("latest"); return; } // no releases yet
         if (reply->error() != QNetworkReply::NoError) {
-            finish("error", code == 403 || code == 429 ? QStringLiteral("GitHub временно ограничил запросы. Попробуйте позже.")
-                                                       : QStringLiteral("Не удалось проверить обновления: %1").arg(reply->errorString()));
+            finish("error", code == 403 || code == 429 ? tr("GitHub is limiting requests for now. Try again later.")
+                                                       : tr("Could not check for updates: %1").arg(reply->errorString()));
             return;
         }
         const auto doc = QJsonDocument::fromJson(reply->readAll());
         if (!doc.isObject() || doc.object().value("tag_name").toString().isEmpty()) {
-            finish("error", QStringLiteral("Не удалось разобрать ответ GitHub."));
+            finish("error", tr("Could not read the GitHub answer."));
             return;
         }
         apply(doc.object());
@@ -241,9 +241,9 @@ void Updates::install()
     workDir = QFileInfo(app).absolutePath() + "/.BizLink-update";
 #endif
     QDir(workDir).removeRecursively();
-    if (!QDir().mkpath(workDir)) { fail(QStringLiteral("Не удалось создать папку %1.").arg(workDir)); return; }
+    if (!QDir().mkpath(workDir)) { fail(tr("Could not create the folder %1.").arg(workDir)); return; }
     output = new QFile(workDir + "/" + assetName);
-    if (!output->open(QIODevice::WriteOnly)) { fail(QStringLiteral("Не удалось сохранить %1.").arg(output->fileName())); return; }
+    if (!output->open(QIODevice::WriteOnly)) { fail(tr("Could not save %1.").arg(output->fileName())); return; }
     hash.reset();
     fraction = 0;
     finish("downloading");
@@ -266,7 +266,7 @@ void Updates::install()
         reply->deleteLater();
         if (reply->error() == QNetworkReply::OperationCanceledError && status != "downloading") return; // cancelled
         if (reply->error() != QNetworkReply::NoError) {
-            fail(QStringLiteral("Не удалось скачать обновление: %1").arg(reply->errorString()));
+            fail(tr("Could not download the update: %1").arg(reply->errorString()));
             return;
         }
         const auto chunk = reply->readAll();
@@ -278,7 +278,7 @@ void Updates::install()
         output = nullptr;
         if (QString::fromLatin1(hash.result().toHex()) != digest) {
             QFile::remove(file);
-            fail(QStringLiteral("Скачанный файл повреждён: контрольная сумма не совпадает с GitHub."));
+            fail(tr("The downloaded file is damaged: its checksum does not match GitHub."));
             return;
         }
         fraction = 1;
@@ -323,24 +323,24 @@ void Updates::unpack(const QString &file)
         process->deleteLater();
         if (exit != QProcess::NormalExit || code != 0) {
 #if defined(Q_OS_LINUX)
-            fail(code == 126 || code == 127 ? QStringLiteral("Установка отменена.")
-                                            : QStringLiteral("apt-get не смог установить пакет (код %1).").arg(code));
+            fail(code == 126 || code == 127 ? tr("The installation was cancelled.")
+                                            : tr("apt-get could not install the package (code %1).").arg(code));
 #else
-            fail(QStringLiteral("Не удалось распаковать обновление (код %1).").arg(code));
+            fail(tr("Could not unpack the update (code %1).").arg(code));
 #endif
             return;
         }
 #if defined(Q_OS_MACOS)
-        if (!QFileInfo::exists(expected + "/Contents/MacOS/BizLink")) { fail(QStringLiteral("В архиве нет BizLink.app.")); return; }
+        if (!QFileInfo::exists(expected + "/Contents/MacOS/BizLink")) { fail(tr("The archive has no %1.").arg("BizLink.app")); return; }
 #elif defined(Q_OS_WIN)
-        if (!QFileInfo::exists(expected + "/BizLink.exe")) { fail(QStringLiteral("В архиве нет BizLink.exe.")); return; }
+        if (!QFileInfo::exists(expected + "/BizLink.exe")) { fail(tr("The archive has no %1.").arg("BizLink.exe")); return; }
 #endif
         replace(expected);
     });
     connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
         if (error != QProcess::FailedToStart) return;
         process->deleteLater();
-        fail(QStringLiteral("Не удалось запустить %1.").arg(process->program()));
+        fail(tr("Could not start %1.").arg(process->program()));
     });
     process->start();
 }
@@ -364,7 +364,7 @@ void Updates::replace(const QString &staged)
     const char *text = windowsHelper;
 #endif
     QFile file(script);
-    if (!file.open(QIODevice::WriteOnly) || file.write(text) < 0) { fail(QStringLiteral("Не удалось подготовить установку.")); return; }
+    if (!file.open(QIODevice::WriteOnly) || file.write(text) < 0) { fail(tr("Could not prepare the installation.")); return; }
     file.close();
 #if defined(Q_OS_MACOS)
     started = QProcess::startDetached("/bin/sh", {script, pid, QDir::toNativeSeparators(staged), app, workDir});
@@ -375,7 +375,7 @@ void Updates::replace(const QString &staged)
                                                      QDir::toNativeSeparators(workDir)});
 #endif
 #endif
-    if (!started) { fail(QStringLiteral("Не удалось запустить установку.")); return; }
+    if (!started) { fail(tr("Could not start the installation.")); return; }
     QSettings().remove("updates/dismissed");
     Q_EMIT restartRequested();
 }

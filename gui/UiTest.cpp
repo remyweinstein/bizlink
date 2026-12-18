@@ -6,6 +6,7 @@
 #include "Calendar.h"
 #include "FilePolicy.h"
 #include "Updates.h"
+#include "I18n.h"
 #include <QJsonArray>
 #include <QCryptographicHash>
 #include <QProcess>
@@ -41,6 +42,7 @@ public:
 class UiTest : public QObject {
     Q_OBJECT
     QTemporaryDir logs;
+    std::unique_ptr<Languages> language;
 private Q_SLOTS:
     void initTestCase()
     {
@@ -48,7 +50,131 @@ private Q_SLOTS:
         QVERIFY(logs.isValid());
         qputenv("BIZLINK_LOG_DIR",logs.path().toUtf8());
         qputenv("BIZLINK_NO_UPDATE_CHECK","1");
+        // The checks read the Russian texts.
+        if (!qEnvironmentVariableIsSet("BIZLINK_LANGUAGE")) qputenv("BIZLINK_LANGUAGE","ru");
         QStandardPaths::setTestModeEnabled(true);
+        QQuickStyle::setStyle("Basic");
+        language=std::make_unique<Languages>();
+    }
+
+    void translations()
+    {
+        JsonTranslator russian, chinese;
+        QVERIFY(russian.load("ru"));
+        QVERIFY(chinese.load("zh_CN"));
+        QCOMPARE(russian.translate("Main","Settings…",nullptr,-1),QString("Настройки…"));
+        QCOMPARE(chinese.translate("Main","Settings…",nullptr,-1),QString("设置…"));
+        QCOMPARE(russian.translate("Main","%n minute(s)",nullptr,1),QString("%n минуту"));
+        QCOMPARE(russian.translate("Main","%n minute(s)",nullptr,3),QString("%n минуты"));
+        QCOMPARE(russian.translate("Main","%n minute(s)",nullptr,11),QString("%n минут"));
+        QCOMPARE(russian.translate("Main","%n minute(s)",nullptr,21),QString("%n минуту"));
+        QVERIFY(russian.translate("Main","no such text",nullptr,-1).isNull());
+        QCOMPARE(JsonTranslator::pluralForm("en",1),0);
+        QCOMPARE(JsonTranslator::pluralForm("en",2),1);
+        QCOMPARE(JsonTranslator::pluralForm("zh_CN",5),0);
+        // Notices kept in the history: in English now, in Russian from older builds.
+        const QByteArray forced=qgetenv("BIZLINK_LANGUAGE");
+        qputenv("BIZLINK_LANGUAGE","ru");
+        {
+            Languages languages;
+            QCOMPARE(languages.current(),QString("ru"));
+            QCOMPARE(Client::storedText("Call ended, 1:05"),QString("Звонок завершён, 1:05"));
+            QCOMPARE(Client::storedText("Звонок завершён, 1:05"),QString("Звонок завершён, 1:05"));
+            QCOMPARE(Client::storedText("File sent · a.png"),QString("Файл отправлен · a.png"));
+            QCOMPARE(Client::storedText("Пропущенный звонок"),QString("Пропущенный звонок"));
+            QCOMPARE(Client::nativeText("The message for bob@example.org was not delivered: the person is offline"),
+                     QString("Сообщение для bob@example.org не доставлено: собеседник не в сети"));
+            QCOMPARE(Client::nativeText("Screen sharing · Could not prepare the media streams"),
+                     QString("Демонстрация экрана · Не удалось подготовить медиапотоки"));
+            QCOMPARE(Client::nativeText("Meeting audio is unavailable · text\n(error 3110)"),
+                     QString("Звук собрания недоступен · text\n(ошибка 3110)"));
+            QCOMPARE(Client::nativeText("TLS error (5)"),QString("Ошибка TLS (5)"));
+            QCOMPARE(Client::nativeText("something else"),QString("something else"));
+        }
+        qputenv("BIZLINK_LANGUAGE","zh_CN");
+        {
+            Languages languages;
+            QCOMPARE(Client::storedText("Звонок завершён, 1:05"),QString("通话已结束，1:05"));
+            QCOMPARE(Client::storedText("Missed call"),QString("未接来电"));
+        }
+        qputenv("BIZLINK_LANGUAGE","en");
+        {
+            Languages languages;
+            QCOMPARE(Client::storedText("Файл получен · a.png"),QString("File received · a.png"));
+        }
+        qputenv("BIZLINK_LANGUAGE",forced);
+    }
+
+    // The whole window in each language, and switching it in Settings.
+    void languages()
+    {
+        const QByteArray forced=qgetenv("BIZLINK_LANGUAGE");
+        QTemporaryDir preferences;
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+        QCoreApplication::setOrganizationName("BizLinkLanguageTest");
+        qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
+        qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        const QMap<QString,QString> demo{{"en","BizLink · Demo"},{"ru","BizLink · Демо"},{"zh_CN","BizLink · 演示"}};
+        for (const auto &language:Languages::available()) {
+            qputenv("BIZLINK_LANGUAGE",language.toUtf8());
+            Languages languages;
+            Client client;
+            client.setting("look","light");
+            Updates updates;
+            QQmlApplicationEngine engine;
+            engine.addImageProvider("glyphs", new GlyphImageProvider);
+            engine.rootContext()->setContextProperty("biz", &client);
+            engine.rootContext()->setContextProperty("updates", &updates);
+            engine.rootContext()->setContextProperty("languages", &languages);
+            languages.setEngine(&engine);
+            engine.load(QUrl("qrc:/Main.qml"));
+            QVERIFY(!engine.rootObjects().isEmpty());
+            auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+            QVERIFY(window);
+            std::function<QQuickItem*(QQuickItem*,QString)> findItem = [&](QQuickItem *node,QString name) -> QQuickItem* {
+                if (node->objectName()==name) return node;
+                for (auto child:node->childItems())
+                    if (auto match=findItem(child,name)) return match;
+                return nullptr;
+            };
+            auto item = [&](QString name) { return findItem(window->contentItem(),name); };
+            auto capture = [window,&language](const char *name) {
+                QTest::qWait(150);
+                if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                    QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/"+name+"-"+language+".png"));
+            };
+            window->resize(1348,848);
+            QTRY_VERIFY(item("login"));
+            capture("login");
+            client.startDemo();
+            QTRY_VERIFY(item("compose"));
+            QTRY_COMPARE(window->title(),demo[language]);
+            QTRY_VERIFY(item("preview4") && item("preview4")->isVisible());
+            capture("chats");
+            auto settings=item("settingsButton");
+            QVERIFY(settings);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,settings->mapToScene(settings->boundingRect().center()).toPoint());
+            QTRY_VERIFY(item("language_system") && item("language_system")->isVisible());
+            QVERIFY(item("language_system")->property("checked").toBool());
+            capture("settings");
+            if (language=="ru") {
+                // Switched in Settings, the window follows at once.
+                qunsetenv("BIZLINK_LANGUAGE");
+                auto english=item("language_en");
+                QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,english->mapToScene(english->boundingRect().center()).toPoint());
+                QTRY_COMPARE(languages.current(),QString("en"));
+                QCOMPARE(QSettings().value("language").toString(),QString("en"));
+                QTRY_COMPARE(window->title(),demo["en"]);
+                QTRY_VERIFY(item("language_en")->property("checked").toBool());
+                languages.choose("zh_CN");
+                QTRY_COMPARE(window->title(),demo["zh_CN"]);
+                languages.choose("system");
+                QCOMPARE(languages.current(),Languages::systemLanguage());
+                qputenv("BIZLINK_LANGUAGE",language.toUtf8());
+            }
+            client.logout(false);
+        }
+        qputenv("BIZLINK_LANGUAGE",forced);
     }
 
 #ifdef SFB_QT_MAC
@@ -153,11 +279,11 @@ private Q_SLOTS:
         const QByteArray peer="sip:"+person.toUtf8();
         client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,direct});
         QCOMPARE(client.selected(),room);
-        QCOMPARE(client.messagesFor(room).last().toMap()["text"].toString(),QString("Исходящий звонок"));
+        QCOMPARE(client.messagesFor(room).last().toMap()["text"].toString(),QString("Outgoing call"));
         QCOMPARE(client.messagesFor(person).size(),1);
         client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_ACTIVE,0,direct});
         client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,direct});
-        QVERIFY(client.messagesFor(room).last().toMap()["text"].toString().startsWith("Звонок завершён"));
+        QVERIFY(client.messagesFor(room).last().toMap()["text"].toString().startsWith("Call ended"));
         QCOMPARE(client.recentCalls.size(),1);
         QCOMPARE(client.recentCalls.at(0).toMap().value("uri").toString(),person);
         // The next call is not tied to that conversation any more.
@@ -186,7 +312,7 @@ private Q_SLOTS:
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_CONNECTING,0,call});
         QCOMPARE(chatShown.count(),1);
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
-        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Звонок не состоялся"));
+        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("The call did not take place"));
         const char *other="sip:other@example.org";
         client.handleMedia({SFB_EV_CALL,other,nullptr,nullptr,nullptr,SFB_CALL_INCOMING,0,reinterpret_cast<void *>(2)});
         QCOMPARE(client.selected(),QString("other@example.org"));
@@ -194,20 +320,79 @@ private Q_SLOTS:
         client.handleMedia({SFB_EV_CALL,other,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,reinterpret_cast<void *>(2)});
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_INCOMING,0,call});
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
-        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Пропущенный звонок"));
+        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Missed call"));
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,call});
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ACTIVE,0,call});
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
-        QVERIFY(client.messagesFor(id).last().toMap()["text"].toString().startsWith("Звонок завершён, 0:"));
+        QVERIFY(client.messagesFor(id).last().toMap()["text"].toString().startsWith("Call ended, 0:"));
 #endif
         constexpr qint64 ended=29958050LL*60+40;
         QVariantMap old={{"notice",true},{"date",ended*1000},{"text","Звонок завершён, 29958050:40"}};
         auto valid=old;
         valid["text"]="Звонок завершён, 0:10";
         QVERIFY(Client::repairCallNotice(old));
-        QCOMPARE(old["text"].toString(),QString("Звонок завершён"));
+        QCOMPARE(old["text"].toString(),QString("Call ended"));
         QVERIFY(!Client::repairCallNotice(old));
         QVERIFY(!Client::repairCallNotice(valid));
+    }
+
+    void undeliveredToOfflinePerson()
+    {
+        Client client;
+        client.mode="online";
+        const QString id="bob@example.org";
+        client.peers[id].name="Bob";
+        client.append(id,"Привет",true,{},"pending");
+        sfb_event error{};
+        error.kind=SFB_EV_MESSAGE_ERROR; error.a="sip:bob@example.org";
+        error.b="The message for sip:bob@example.org was not delivered: the person is offline";
+        client.handle(error);
+        // No line about it in the chat: the message itself is marked.
+        QCOMPARE(client.messagesFor(id).size(),1);
+        auto row=client.messagesFor(id).last().toMap();
+        QCOMPARE(row["receipt"].toString(),QString("failed"));
+        QCOMPARE(client.shown(row["failure"].toString()),QString("Сообщение для sip:bob@example.org не доставлено: собеседник не в сети"));
+        // Other reasons still get their line.
+        client.append(id,"Ещё",true,{},"pending");
+        error.b="The message for sip:bob@example.org was not delivered: the service is unavailable";
+        client.handle(error);
+        QCOMPARE(client.messagesFor(id).size(),3);
+        QCOMPARE(client.messagesFor(id).last().toMap()["receipt"].toString(),QString("error"));
+        // Sent again: the failed one goes, the text comes back at the end.
+        client.offlineDemo=true;
+        client.resend(id,row["date"].toLongLong());
+        const auto rows=client.messagesFor(id);
+        QCOMPARE(rows.size(),4);
+        QCOMPARE(rows.at(0).toMap()["text"].toString(),QString("Ещё"));
+        QCOMPARE(rows.at(2).toMap()["text"].toString(),QString("Привет"));
+        QCOMPARE(rows.at(2).toMap()["receipt"].toString(),QString("ok"));
+    }
+
+    void undeliveredLinesLeaveHistory()
+    {
+        // Older builds put "not delivered: offline" in the chat as a line of its own.
+        Client client;
+        client.user="history@example.org";
+        client.loadHistory(); // finds where the history of this account is kept
+        const QVariantList items{
+            QVariantMap{{"text","Привет"},{"mine",true},{"receipt","failed"},{"date",1000}},
+            QVariantMap{{"text","Сообщение для Дрюпин Иван не доставлено: собеседник не в сети"},{"notice",true},{"receipt","error"},{"date",1001}},
+            QVariantMap{{"text","Ответ"},{"mine",false},{"date",1002}},
+            QVariantMap{{"text","Сообщение для Дрюпин Иван не доставлено: служба недоступна"},{"notice",true},{"receipt","error"},{"date",1003}},
+        };
+        QFile file(client.historyFile);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",QVariantMap{{"ivan@example.org",QVariantMap{{"items",items},{"name","Дрюпин Иван"}}}}}}).toJson());
+        file.close();
+        client.loadHistory();
+        const auto rows=client.messagesFor("ivan@example.org");
+        QCOMPARE(rows.size(),3);
+        QCOMPARE(rows.at(0).toMap()["receipt"].toString(),QString("failed"));
+        QCOMPARE(rows.at(0).toMap()["failure"].toString(),QString("Сообщение для Дрюпин Иван не доставлено: собеседник не в сети"));
+        QCOMPARE(rows.at(1).toMap()["text"].toString(),QString("Ответ"));
+        QCOMPARE(rows.at(2).toMap()["receipt"].toString(),QString("error"));
+        client.persist.stop();
+        QFile::remove(file.fileName());
     }
 
     void callSoundFollowsCallPhase()
@@ -578,12 +763,12 @@ private Q_SLOTS:
 
     void interaction()
     {
-        QQuickStyle::setStyle("Basic");
         QTemporaryDir preferences;
         QVERIFY(preferences.isValid());
         QSettings::setDefaultFormat(QSettings::IniFormat);
         QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
         QCoreApplication::setOrganizationName("BizLinkUiTest");
+        Languages languages;
         Client client;
         client.setting("look","light");
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
@@ -593,6 +778,8 @@ private Q_SLOTS:
         engine.addImageProvider("glyphs", new GlyphImageProvider);
         engine.rootContext()->setContextProperty("biz", &client);
         engine.rootContext()->setContextProperty("updates", &updates);
+        engine.rootContext()->setContextProperty("languages", &languages);
+        languages.setEngine(&engine);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -630,6 +817,28 @@ private Q_SLOTS:
         window->resize(1348,848);
         QTRY_VERIFY(item("preview4") && item("preview4")->isVisible());
         capture("chats");
+        {
+            // Not delivered: a red mark, and "send again" next to "quote" on hover.
+            client.append(client.selected(),"Не дошло",true,{},"failed");
+            const auto index=QString::number(client.messagesFor(client.selected()).size()-1);
+            QTRY_VERIFY(item("undelivered"+index) && item("undelivered"+index)->isVisible());
+            auto mark=item("undelivered"+index);
+            QTest::mouseMove(window,mark->mapToScene(QPointF(-40,mark->height()/2)).toPoint());
+            QTRY_VERIFY(item("resend"+index) && item("resend"+index)->isVisible());
+            QVERIFY(item("reply"+index)->isVisible());
+            QVERIFY(item("resend"+index)->x()+item("resend"+index)->width()<=item("reply"+index)->x());
+            capture("undelivered");
+            const int before=client.messagesFor(client.selected()).size();
+            auto resend=item("resend"+index);
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,resend->mapToScene(resend->boundingRect().center()).toPoint());
+            QTRY_COMPARE(client.messagesFor(client.selected()).size(),before+1);
+            QCOMPARE(client.messagesFor(client.selected()).at(before-1).toMap()["text"].toString(),QString("Не дошло"));
+            QCOMPARE(client.messagesFor(client.selected()).at(before-1).toMap()["receipt"].toString(),QString("ok"));
+            // The rest of the test counts the demo messages: the resent one and its echo go.
+            auto &items=client.peers[client.selected()].items;
+            items.removeLast(); items.removeLast();
+            Q_EMIT client.messagesChanged();
+        }
         if (QGuiApplication::platformName()=="offscreen") {
             auto drag=[window](QPoint start){
                 QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,start);
@@ -738,8 +947,8 @@ private Q_SLOTS:
             }
             return categories;
         };
-        const QStringList pinned={"Избранное","Команда"};
-        const QStringList unpinned={"Команда","Другие контакты"};
+        const QStringList pinned={":favorites","Команда"};
+        const QStringList unpinned={"Команда",":other"};
         auto &groups=client.peers["anna@example.org"].groups;
         groups={"Команда","~","Other Contacts","Pinned Contacts","Избранное"};
         Q_EMIT client.peopleChanged();

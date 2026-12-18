@@ -299,7 +299,7 @@ static void sipe_lync_autodiscover_webticket(struct sipe_core_private *sipe_priv
 		SIPE_DEBUG_INFO_NOFORMAT("sipe_lync_autodiscover_webticket: credentials refused");
 		sipe_backend_connection_error(SIPE_CORE_PUBLIC,
 					      SIPE_CONNECTION_ERROR_AUTHENTICATION_FAILED,
-					      "Неверный логин или пароль");
+					      "Wrong login or password");
 	} else
 		sipe_lync_autodiscover_queue_request(sipe_private, request);
 }

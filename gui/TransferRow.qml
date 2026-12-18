@@ -30,7 +30,7 @@ Rectangle {
         ColumnLayout {
             Layout.fillWidth:true; spacing:4
             Caption {
-                Layout.fillWidth:true; text:row.transfer.name||"файл"; elide:Text.ElideMiddle
+                Layout.fillWidth:true; text:row.transfer.name||qsTr("file"); elide:Text.ElideMiddle
                 font.pixelSize:12; font.weight:Font.DemiBold
             }
             Rectangle {
@@ -61,12 +61,12 @@ Rectangle {
                 color:row.phase===5?"#e5484d":row.phase===4?"#2e9d4f":win.sub
                 text:{
                     switch (row.phase) {
-                    case 1: return "Предлагает файл"
-                    case 2: return "Ожидание ответа…"
-                    case 3: return row.confirming?"Собеседник получает файл…":""
-                    case 4: return row.transfer.incoming?"Получен":"Отправлен"
-                    case 5: return row.transfer.error||"Ошибка"
-                    case 6: return row.transfer.error||"Отменено"
+                    case 1: return qsTr("Offers a file")
+                    case 2: return qsTr("Waiting for an answer…")
+                    case 3: return row.confirming?qsTr("The other person is receiving the file…"):""
+                    case 4: return row.transfer.incoming?qsTr("Received"):qsTr("Sent")
+                    case 5: return row.transfer.error||qsTr("Error")
+                    case 6: return row.transfer.error||qsTr("Cancelled")
                     }
                     return ""
                 }
@@ -75,38 +75,38 @@ Rectangle {
         Caption {
             objectName:"transferSize"
             font.pixelSize:10; color:win.sub
-            text:row.phase===3?biz.dataSize(row.transfer.done||0)+" из "+biz.dataSize(row.transfer.size):biz.dataSize(row.transfer.size)
+            text:row.phase===3?qsTr("%1 of %2").arg(biz.dataSize(row.transfer.done||0)).arg(biz.dataSize(row.transfer.size)):biz.dataSize(row.transfer.size)
         }
         ActionButton {
-            visible:row.phase===1 && row.live; text:"Отклонить"
+            visible:row.phase===1 && row.live; text:qsTr("Decline")
             onClicked:biz.file("decline",row.transfer.key,"")
         }
         ActionButton {
             objectName:"transferAccept"
-            visible:row.phase===1 && row.live; text:"Сохранить"; primary:true
+            visible:row.phase===1 && row.live; text:qsTr("Save"); primary:true
             onClicked:biz.file("accept",row.transfer.key,"")
         }
         IconButton {
             objectName:"transferOpen"
             visible:row.phase===4 && !!row.transfer.incoming && !!row.transfer.path
-            glyph:"file"; iconSize:15; tip:"Открыть"
+            glyph:"file"; iconSize:15; tip:qsTr("Open")
             onClicked:biz.openFile(row.transfer.path)
         }
         IconButton {
             visible:row.phase===4 && !!row.transfer.incoming && !!row.transfer.path
-            glyph:"search"; iconSize:15; tip:"Показать в папке"
+            glyph:"search"; iconSize:15; tip:qsTr("Show in folder")
             onClicked:biz.reveal(row.transfer.path)
         }
         IconButton {
             objectName:"transferCancel"
             visible:(row.phase===2 || row.phase===3) && row.live
-            glyph:"close"; iconSize:14; tip:"Отменить"
+            glyph:"close"; iconSize:14; tip:qsTr("Cancel")
             onClicked:biz.file("cancel",row.transfer.key,"")
         }
         IconButton {
             objectName:"transferDismiss"
             visible:row.phase>=4
-            glyph:"close"; iconSize:12; tip:"Убрать"
+            glyph:"close"; iconSize:12; tip:qsTr("Remove")
             onClicked:biz.file("dismiss",row.transfer.key,"")
         }
     }

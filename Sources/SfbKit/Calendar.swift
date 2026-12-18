@@ -34,10 +34,10 @@ public enum EWSError: LocalizedError {
 
     public var errorDescription: String? {
         switch self {
-        case .auth: "Exchange не принял логин или пароль"
-        case .http(let code): "Exchange ответил ошибкой \(code)"
+        case .auth: "Exchange did not accept the login or password"
+        case .http(let code): "Exchange answered with error \(code)"
         case .soap(let text): "Exchange: \(text)"
-        case .parse: "Не удалось разобрать ответ Exchange"
+        case .parse: "Could not read the Exchange answer"
         }
     }
 }
@@ -263,7 +263,7 @@ private final class FindItemParser: NSObject, XMLParserDelegate {
         case "CalendarItem":
             if let i = item, let id = i["id"],
                let start = i["Start"].flatMap(iso.date(from:)), let end = i["End"].flatMap(iso.date(from:)) {
-                items.append(Meeting(id: id, subject: i["Subject"] ?? "(без темы)", start: start, end: end,
+                items.append(Meeting(id: id, subject: i["Subject"] ?? "(no subject)", start: start, end: end,
                                      location: i["Location"] ?? "", organizer: i["organizer"] ?? "",
                                      organizerEmail: i["organizerEmail"] ?? "",
                                      allDay: i["IsAllDayEvent"] == "true", cancelled: i["IsCancelled"] == "true",

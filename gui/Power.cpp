@@ -31,7 +31,7 @@ void Client::watchNetwork()
     offlineGrace.setSingleShot(true);
     offlineGrace.setInterval(8000);
     connect(&offlineGrace,&QTimer::timeout,this,[this] {
-        if (mode=="online" && client && !offlineDemo) lost("Нет подключения к сети");
+        if (mode=="online" && client && !offlineDemo) lost(tr("No network connection"));
     });
     if (!QNetworkInformation::loadBackendByFeatures(QNetworkInformation::Feature::Reachability)) return;
     connect(QNetworkInformation::instance(),&QNetworkInformation::reachabilityChanged,this,
@@ -41,13 +41,13 @@ void Client::watchNetwork()
         if (reach==R::Disconnected) {
             // The connection is dead if the network stays away: reconnect right
             // when it is back rather than wait for TCP to time out.
-            if (mode=="online") { recordLog("Сеть пропала"); offlineGrace.start(); }
+            if (mode=="online") { recordLog(tr("The network is gone")); offlineGrace.start(); }
             return;
         }
         // Local or site reach is enough: the server may be inside the company network.
         offlineGrace.stop();
         if (mode=="retry" && !client && !asleep) {
-            recordLog("Сеть появилась, переподключаемся");
+            recordLog(tr("The network is back, reconnecting"));
             reconnect.start(500);
         }
     });
@@ -72,7 +72,7 @@ void Client::power(bool sleep)
         if (mode!="online" && mode!="retry") return;
         asleep=true;
         if (client && mode=="online") sfb_client_deregister(client);
-        lost("Переход в спящий режим");
+        lost(tr("Going to sleep"));
         reconnect.stop();
     } else {
         asleep=false;

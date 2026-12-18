@@ -27,6 +27,22 @@ Popup {
         color:win.paper
         ColumnLayout { id:inner; x:16; y:14; width:parent.width-32; spacing:12 }
     }
+    // A choice of one: not checkable by itself, the setting decides, so the binding survives a click.
+    component Option:RadioButton {
+        id:choice
+        padding:2; spacing:10
+        checkable:false
+        indicator:Rectangle {
+            x:choice.leftPadding; y:choice.topPadding+(choice.availableHeight-height)/2
+            width:18; height:18; radius:9; color:"transparent"
+            border.width:2; border.color:choice.checked?win.blue:win.line
+            Rectangle { anchors.centerIn:parent; width:8; height:8; radius:4; color:win.blue; visible:choice.checked }
+        }
+        contentItem:Caption {
+            leftPadding:choice.indicator.width+choice.spacing
+            text:choice.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
+        }
+    }
     component Heading:Caption { font.pixelSize:12; color:win.sub; Layout.leftMargin:6; Layout.topMargin:6 }
 
     component ThemeCard:AbstractButton {
@@ -37,7 +53,7 @@ Popup {
         objectName:"themeCard_"+(theme?theme.id:"none")
         width:72; height:Math.round(width*1.36)
         hoverEnabled:true
-        Accessible.name:theme?theme.title:"Без темы"
+        Accessible.name:theme?qsTr(theme.title):qsTr("No theme")
         ToolTip.text:Accessible.name; ToolTip.visible:hovered; ToolTip.delay:500
         onClicked:biz.setting("chatTheme",theme?theme.id:"")
         background:Rectangle {
@@ -77,14 +93,14 @@ Popup {
             spacing:8
             RowLayout {
                 Layout.fillWidth:true
-                Caption { text:"Настройки"; font.pixelSize:17; font.weight:Font.DemiBold; Layout.fillWidth:true }
-                IconButton { objectName:"closeSettings"; glyph:"close"; iconSize:14; tip:"Закрыть"; onClicked:dialog.close() }
+                Caption { text:qsTr("Settings"); font.pixelSize:17; font.weight:Font.DemiBold; Layout.fillWidth:true }
+                IconButton { objectName:"closeSettings"; glyph:"close"; iconSize:14; tip:qsTr("Close"); onClicked:dialog.close() }
             }
-            Heading { text:"Сообщения" }
+            Heading { text:qsTr("Messages") }
             Section {
                 RowLayout {
                     Layout.fillWidth:true
-                    Caption { text:"Размер шрифта сообщений"; font.pixelSize:13; Layout.fillWidth:true }
+                    Caption { text:qsTr("Message font size"); font.pixelSize:13; Layout.fillWidth:true }
                     Caption { objectName:"fontSizeValue"; text:win.messageFont; color:win.sub; font.pixelSize:13 }
                 }
                 Slider {
@@ -118,17 +134,17 @@ Popup {
                     }
                     ColumnLayout {
                         spacing:1; Layout.fillWidth:true; Layout.minimumWidth:0
-                        Caption { text:"Обои чата"; font.pixelSize:13 }
+                        Caption { text:qsTr("Chat wallpaper"); font.pixelSize:13 }
                         Caption {
                             objectName:"wallpaperName"; Layout.fillWidth:true; elide:Text.ElideMiddle; font.pixelSize:11; color:win.sub
-                            text:dialog.custom?(biz.settings.wallpaperName||"Своё изображение"):"Фон из цветовой темы"
+                            text:dialog.custom?(biz.settings.wallpaperName||qsTr("Your own picture")):qsTr("Background of the colour theme")
                         }
                     }
-                    ActionButton { objectName:"removeWallpaper"; visible:dialog.custom; text:"Убрать"; onClicked:biz.setting("wallpaper","") }
-                    ActionButton { objectName:"chooseWallpaper"; text:"Выбрать…"; onClicked:biz.chooseWallpaper() }
+                    ActionButton { objectName:"removeWallpaper"; visible:dialog.custom; text:qsTr("Remove"); onClicked:biz.setting("wallpaper","") }
+                    ActionButton { objectName:"chooseWallpaper"; text:qsTr("Choose…"); onClicked:biz.chooseWallpaper() }
                 }
             }
-            Heading { text:"Цветовая тема" }
+            Heading { text:qsTr("Colour theme") }
             Section {
                 Flow {
                     id:cards
@@ -139,31 +155,32 @@ Popup {
                     Repeater { model:Themes.list; ThemeCard { required property var modelData; theme:modelData; width:cards.cardWidth } }
                 }
                 Repeater {
-                    model:[{id:"system",title:"Как в системе"},{id:"light",title:"Светлое"},{id:"dark",title:"Тёмное"}]
-                    RadioButton {
-                        id:choice
+                    model:[{id:"system",title:qsTr("Like the system")},{id:"light",title:qsTr("Light")},{id:"dark",title:qsTr("Dark")}]
+                    Option {
                         required property var modelData
                         objectName:"look_"+modelData.id
                         text:modelData.title
-                        padding:2; spacing:10
-                        indicator:Rectangle {
-                            x:choice.leftPadding; y:choice.topPadding+(choice.availableHeight-height)/2
-                            width:18; height:18; radius:9; color:"transparent"
-                            border.width:2; border.color:choice.checked?win.blue:win.line
-                            Rectangle { anchors.centerIn:parent; width:8; height:8; radius:4; color:win.blue; visible:choice.checked }
-                        }
-                        contentItem:Caption {
-                            leftPadding:choice.indicator.width+choice.spacing
-                            text:choice.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
-                        }
-                        // Not checkable by itself: the setting decides, so the binding survives a click.
-                        checkable:false
                         checked:dialog.look===modelData.id
                         onClicked:biz.setting("look",modelData.id)
                     }
                 }
             }
-            Heading { text:"Обновления" }
+            Heading { text:qsTr("Language") }
+            Section {
+                Repeater {
+                    // Each language under its own name, so it can be found in any of them.
+                    model:[{id:"system",title:qsTr("Like the system")},{id:"en",title:"English"},
+                           {id:"ru",title:"\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},{id:"zh_CN",title:"中文"}]
+                    Option {
+                        required property var modelData
+                        objectName:"language_"+modelData.id
+                        text:modelData.title
+                        checked:languages.choice===modelData.id
+                        onClicked:languages.choose(modelData.id)
+                    }
+                }
+            }
+            Heading { text:qsTr("Updates") }
             Section {
                 RowLayout {
                     Layout.fillWidth:true; spacing:10
@@ -173,23 +190,23 @@ Popup {
                         Caption {
                             objectName:"updateStatus"; Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11
                             color:updates.error?"#ff9500":updates.state==="available"?win.blue:win.sub
-                            text:updates.state==="checking"?"Проверка…"
-                                :updates.state==="downloading"?"Загрузка версии "+updates.latest+"… "+Math.round(updates.progress*100)+"%"
-                                :updates.state==="installing"?"Установка версии "+updates.latest+"…"
-                                :updates.state==="available"?(updates.error?updates.error+" ":"")+"Доступна версия "+updates.latest+(updates.asset?"":" (файла для этой системы нет, откроется страница релиза)")
-                                :updates.state==="latest"?"Установлена последняя версия"+(updates.checked?" · проверено в "+updates.checked:"")
+                            text:updates.state==="checking"?qsTr("Checking…")
+                                :updates.state==="downloading"?qsTr("Downloading version %1… %2%").arg(updates.latest).arg(Math.round(updates.progress*100))
+                                :updates.state==="installing"?qsTr("Installing version %1…").arg(updates.latest)
+                                :updates.state==="available"?(updates.error?updates.error+" ":"")+qsTr("Version %1 is available.").arg(updates.latest)+(updates.asset?"":" "+qsTr("(no file for this system, the release page will open)"))
+                                :updates.state==="latest"?qsTr("You have the latest version")+(updates.checked?" · "+qsTr("checked at %1").arg(updates.checked):"")
                                 :updates.state==="error"?updates.error
-                                :"Новые версии публикуются в релизах GitHub"
+                                :qsTr("New versions are published in GitHub releases")
                         }
                     }
                     BusyIndicator { visible:updates.state==="checking"||updates.state==="installing"; running:visible; Layout.preferredWidth:22; Layout.preferredHeight:22 }
-                    ActionButton { objectName:"updateNotes"; visible:updates.state==="available"; text:"Что нового"; onClicked:updates.openRelease() }
-                    ActionButton { objectName:"updateCancel"; visible:updates.state==="downloading"; text:"Отмена"; onClicked:updates.cancel() }
+                    ActionButton { objectName:"updateNotes"; visible:updates.state==="available"; text:qsTr("What's new"); onClicked:updates.openRelease() }
+                    ActionButton { objectName:"updateCancel"; visible:updates.state==="downloading"; text:qsTr("Cancel"); onClicked:updates.cancel() }
                     ActionButton {
                         objectName:"updateAction"
                         visible:updates.state!=="downloading" && updates.state!=="installing"
                         primary:updates.state==="available"
-                        text:updates.state==="available"?(updates.canInstall?"Установить…":"Скачать"):"Проверить"
+                        text:updates.state==="available"?(updates.canInstall?qsTr("Install…"):qsTr("Download")):qsTr("Check")
                         enabled:updates.state!=="checking"
                         onClicked:updates.state==="available"?win.installUpdate():updates.check()
                     }
@@ -203,7 +220,7 @@ Popup {
                 Rectangle { Layout.fillWidth:true; height:1; color:win.line }
                 CheckBox {
                     id:autoUpdates; objectName:"autoUpdates"
-                    text:"Проверять обновления автоматически"
+                    text:qsTr("Check for updates automatically")
                     padding:2; spacing:10
                     checked:updates.automatic
                     onToggled:updates.automatic=checked

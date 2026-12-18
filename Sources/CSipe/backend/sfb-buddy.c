@@ -231,7 +231,7 @@ void sipe_backend_buddy_set_status(struct sipe_core_public *sipe_public, const g
 	}
 	sfb_emit(c, SFB_EV_BUDDY_STATUS, who, NULL, NULL, NULL, activity, last_active, NULL);
 
-	/* The personal note ("Что у вас нового?") and whether it is an
+	/* The personal note ("What's happening today?") and whether it is an
 	 * out-of-office message: the core keeps them on its own buddy. */
 	struct sipe_buddy *sb = sipe_buddy_find_by_uri((struct sipe_core_private *) sipe_public, who);
 	if (sb) {

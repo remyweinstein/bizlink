@@ -167,7 +167,7 @@ struct sfb_audio *sfb_audio_start(unsigned rate,sfb_audio_capture_cb cb,void *ct
     a->playback_watch=watch_audio(a->playback,"speakers");
     if (a->length>sizeof(a->pcm) || !start(a->playback,NULL,NULL) ||
         !start(a->capture,G_CALLBACK(audio_sample),a)) {
-        *err="GStreamer: не удалось открыть звуковое устройство";
+        *err="GStreamer: could not open the sound device";
         sfb_audio_stop(a);
         return NULL;
     }

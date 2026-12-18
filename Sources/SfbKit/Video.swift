@@ -95,7 +95,7 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
     public func startScreen(display id: CGDirectDisplayID = CGMainDisplayID(), excluding: [Int]) async throws {
         let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
         guard let display = content.displays.first(where: { $0.displayID == id }) ?? content.displays.first else {
-            throw NSError(domain: "BizLink", code: 1, userInfo: [NSLocalizedDescriptionKey: "Нет экрана для показа"])
+            throw NSError(domain: "BizLink", code: 1, userInfo: [NSLocalizedDescriptionKey: "No screen to share"])
         }
         let skip = content.windows.filter { excluding.contains(Int($0.windowID)) }
         let filter = SCContentFilter(display: display, excludingWindows: skip)

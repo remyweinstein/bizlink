@@ -15,7 +15,19 @@ ApplicationWindow {
     readonly property color line: dark ? "#414144" : "#d3d3d3"
     palette.text: ink; palette.buttonText: ink; palette.windowText: ink
     palette.window: panel; palette.base: paper; palette.button: panel; palette.highlight: blue
-    function activity(n) { return ["Неизвестно","В сети","В сети","Нет на месте","Занят","Занят","Не беспокоить","Скоро вернусь","Нет на месте","Нет на месте","Не в сети","Не в сети","Говорю по телефону","На конференции","На собрании","Вне офиса","Не беспокоить","Не беспокоить · демонстрация"][n] || "Неизвестно" }
+    function activity(n) { return [qsTr("Unknown"),qsTr("Available"),qsTr("Available"),qsTr("Away"),qsTr("Busy"),qsTr("Busy"),qsTr("Do not disturb"),qsTr("Be right back"),qsTr("Away"),qsTr("Away"),qsTr("Offline"),qsTr("Offline"),qsTr("On the phone"),qsTr("In a conference"),qsTr("In a meeting"),qsTr("Out of office"),qsTr("Do not disturb"),qsTr("Do not disturb · presenting")][n] || qsTr("Unknown") }
+    // Call log kinds are stored as ids; older history has the Russian words (data).
+    function callKindId(kind) {
+        return {"\u0418\u0441\u0445\u043e\u0434\u044f\u0449\u0438\u0439":"outgoing","\u0412\u0445\u043e\u0434\u044f\u0449\u0438\u0439":"incoming","\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043d\u044b\u0439":"missed"}[kind]||kind
+    }
+    function callKind(kind) {
+        const id=callKindId(kind)
+        return id==="outgoing"?qsTr("Outgoing"):id==="incoming"?qsTr("Incoming"):id==="missed"?qsTr("Missed"):kind
+    }
+    // Contact list sections: the built-in ones have ids, the rest are group names.
+    function categoryTitle(c) {
+        return c===":favorites"?qsTr("Favorites"):c===":other"?qsTr("Other contacts"):c===":directory"?qsTr("Directory"):(c||"")
+    }
     readonly property int titleInset: Qt.platform.os==="osx" ? 25 : 0
     readonly property color canvas: dark ? paper : "#f0eeee"
     readonly property color muted: dark ? "#949499" : "#b2b1b2"
@@ -44,20 +56,20 @@ ApplicationWindow {
             spacing: 12
             Caption {
                 width: parent.width; wrapMode: Text.Wrap; font.weight: Font.DemiBold; font.pixelSize: 14
-                text: "Установить версию " + updates.latest + " и перезапустить?"
+                text: qsTr("Install version %1 and restart?").arg(updates.latest)
             }
             Caption {
                 width: parent.width; wrapMode: Text.Wrap; color: win.sub
-                text: "BizLink скачает " + updates.asset + " с GitHub, проверит контрольную сумму и заменит текущую версию " + updates.current + "."
-                      + (Qt.platform.os === "linux" ? " Система попросит пароль администратора." : "")
-                      + (biz.data.calls && biz.data.calls.length ? " Текущий звонок будет завершён." : "")
+                text: qsTr("BizLink will download %1 from GitHub, verify its checksum and replace the current version %2.").arg(updates.asset).arg(updates.current)
+                      + (Qt.platform.os === "linux" ? " " + qsTr("The system will ask for the administrator password.") : "")
+                      + (biz.data.calls && biz.data.calls.length ? " " + qsTr("The current call will end.") : "")
             }
             Row {
                 anchors.right: parent.right; spacing: 8
-                ActionButton { text: "Что нового"; onClicked: updates.openRelease() }
-                ActionButton { objectName: "updateLater"; text: "Позже"; onClicked: updateConfirm.close() }
+                ActionButton { text: qsTr("What's new"); onClicked: updates.openRelease() }
+                ActionButton { objectName: "updateLater"; text: qsTr("Later"); onClicked: updateConfirm.close() }
                 ActionButton {
-                    objectName: "updateInstall"; text: "Установить"; primary: true
+                    objectName: "updateInstall"; text: qsTr("Install"); primary: true
                     onClicked: { updateConfirm.close(); updates.install() }
                 }
             }
@@ -75,8 +87,8 @@ ApplicationWindow {
             spacing: 6
             Row {
                 width: parent.width
-                Caption { text: "Журнал протокола"; font.bold: true; width: parent.width - 28 }
-                IconButton { glyph: "close"; tip: "Закрыть"; onClicked: journal.close() }
+                Caption { text: qsTr("Protocol log"); font.bold: true; width: parent.width - 28 }
+                IconButton { glyph: "close"; tip: qsTr("Close"); onClicked: journal.close() }
             }
             ScrollView {
                 width: parent.width; height: parent.height - 34
@@ -100,22 +112,22 @@ ApplicationWindow {
                 source: Qt.platform.os === "windows" ? "qrc:/BizLink.ico" : "qrc:/icon_128x128.png"
             }
             Caption { anchors.horizontalCenter: parent.horizontalCenter; text: "BizLink"; font.pixelSize: 20; font.weight: Font.DemiBold }
-            Caption { objectName: "aboutVersion"; anchors.horizontalCenter: parent.horizontalCenter; text: "Версия " + updates.current; color: win.sub }
+            Caption { objectName: "aboutVersion"; anchors.horizontalCenter: parent.horizontalCenter; text: qsTr("Version %1").arg(updates.current); color: win.sub }
             Caption {
                 width: parent.width; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: win.sub; font.pixelSize: 12
-                text: "Неофициальный клиент Skype for Business Server для macOS, Windows и Ubuntu. Основан на SIPE и Qt. Лицензия GPLv2+."
+                text: qsTr("Unofficial Skype for Business Server client for macOS, Windows and Ubuntu. Based on SIPE and Qt. Licensed under GPLv2+.")
             }
             Caption {
                 width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12
                 textFormat: Text.StyledText; linkColor: win.blue
-                text: "<a href=\"https://github.com/remyweinstein/bizlink\">GitHub</a> · <a href=\"https://github.com/remyweinstein/bizlink/releases\">Все версии</a> · <a href=\"https://github.com/remyweinstein/bizlink/issues\">Сообщить о проблеме</a>"
+                text: "<a href=\"https://github.com/remyweinstein/bizlink\">GitHub</a> · <a href=\"https://github.com/remyweinstein/bizlink/releases\">" + qsTr("All versions") + "</a> · <a href=\"https://github.com/remyweinstein/bizlink/issues\">" + qsTr("Report a problem") + "</a>"
                 onLinkActivated: (link) => Qt.openUrlExternally(link)
                 HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
             }
             Row {
                 anchors.horizontalCenter: parent.horizontalCenter; spacing: 8; topPadding: 6
-                ActionButton { text: "Проверить обновления"; onClicked: { aboutDialog.close(); updates.check(); win.openSettings() } }
-                ActionButton { objectName: "aboutClose"; text: "Закрыть"; primary: true; onClicked: aboutDialog.close() }
+                ActionButton { text: qsTr("Check for updates"); onClicked: { aboutDialog.close(); updates.check(); win.openSettings() } }
+                ActionButton { objectName: "aboutClose"; text: qsTr("Close"); primary: true; onClicked: aboutDialog.close() }
             }
         }
     }
@@ -141,45 +153,45 @@ ApplicationWindow {
     menuBar: MenuBar {
         objectName: "menuBar"
         Menu {
-            title: "Учётная запись"
+            title: qsTr("Account")
             Action {
-                objectName: "logoutAction"; text: "Выйти"
+                objectName: "logoutAction"; text: qsTr("Sign out")
                 enabled: win.signedIn
                 onTriggered: biz.logout()
             }
         }
         Menu {
-            title: "Вид"
+            title: qsTr("View")
             Menu {
-                title: "Оформление"
-                Choice { text: "Как в системе"; key: "look"; value: "system"; fallback: "system" }
-                Choice { text: "Светлое"; key: "look"; value: "light"; fallback: "system" }
-                Choice { text: "Тёмное"; key: "look"; value: "dark"; fallback: "system" }
+                title: qsTr("Appearance")
+                Choice { text: qsTr("Like the system"); key: "look"; value: "system"; fallback: "system" }
+                Choice { text: qsTr("Light"); key: "look"; value: "light"; fallback: "system" }
+                Choice { text: qsTr("Dark"); key: "look"; value: "dark"; fallback: "system" }
             }
             MenuSeparator {}
             Action {
-                objectName: "settingsAction"; text: "Настройки…"
+                objectName: "settingsAction"; text: qsTr("Settings…")
                 shortcut: StandardKey.Preferences
                 onTriggered: win.openSettings()
             }
         }
         Menu {
-            title: "Справка"
+            title: qsTr("Help")
             Action {
-                objectName: "aboutAction"; text: "О BizLink"
+                objectName: "aboutAction"; text: qsTr("About BizLink")
                 onTriggered: aboutDialog.open()
             }
             Action {
-                objectName: "journalAction"; text: "Журнал протокола"
+                objectName: "journalAction"; text: qsTr("Protocol log")
                 onTriggered: win.openJournal()
             }
             MenuSeparator {}
             Action {
-                objectName: "checkUpdatesAction"; text: "Проверить обновления…"
+                objectName: "checkUpdatesAction"; text: qsTr("Check for updates…")
                 onTriggered: { updates.check(); win.openSettings() }
             }
             Action {
-                text: "Все версии на GitHub"
+                text: qsTr("All versions on GitHub")
                 onTriggered: Qt.openUrlExternally("https://github.com/remyweinstein/bizlink/releases")
             }
         }
@@ -192,12 +204,10 @@ ApplicationWindow {
         let min=Math.floor((Date.now()/1000-p.lastActive)/60)
         if(min<1) return title
         let n=min<60?min:Math.floor(min/(min<1440?60:1440))
-        let words=min<60?["минуту","минуты","минут"]:min<1440?["час","часа","часов"]:["день","дня","дней"]
-        let form=n%100>=11 && n%100<=14?2:n%10===1?0:n%10>=2 && n%10<=4?1:2
-        return title+" "+n+" "+words[form]
+        return title+" "+(min<60?qsTr("%n minute(s)","",n):min<1440?qsTr("%n hour(s)","",n):qsTr("%n day(s)","",n))
     }
     minimumWidth: 760; minimumHeight: 560
-    title: biz.demo ? "BizLink · Демо" : "BizLink"
+    title: biz.demo ? "BizLink · " + qsTr("Demo") : "BizLink"
     color: panel
     font.pixelSize: 13
     font.letterSpacing: -0.25
@@ -307,7 +317,7 @@ ApplicationWindow {
         }
         IconButton {
             anchors.right: parent.right; anchors.verticalCenter: parent.verticalCenter
-            glyph: "close"; tip: "Закрыть"; tint: "white"; hoverColor: "#a34960"
+            glyph: "close"; tip: qsTr("Close"); tint: "white"; hoverColor: "#a34960"
             onClicked: biz.dismiss()
         }
     }

@@ -1,6 +1,7 @@
 // Windows Exchange transport with explicit NTLM negotiation. GPLv2+
 #include "Exchange.h"
 
+#include <QCoreApplication>
 #include <qt_windows.h>
 #include <winhttp.h>
 #include <memory>
@@ -14,7 +15,7 @@ using InternetHandle = std::unique_ptr<void, CloseInternetHandle>;
 
 Exchange::Reply networkError(DWORD error)
 {
-    return {{}, QStringLiteral("Exchange · ошибка подключения WinHTTP (%1)").arg(error)};
+    return {{}, QCoreApplication::translate("Exchange","Exchange · WinHTTP connection error (%1)").arg(error)};
 }
 }
 
@@ -29,7 +30,7 @@ Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
     const std::unique_ptr<wchar_t, decltype(wipeSecret)> secretGuard(secret.data(), wipeSecret);
 
     if (endpoint.scheme() != "https" || endpoint.host().isEmpty() || !endpoint.userInfo().isEmpty())
-        return {{}, QStringLiteral("Exchange · требуется адрес HTTPS без учётных данных")};
+        return {{}, QCoreApplication::translate("Exchange","Exchange · an HTTPS address without credentials is needed")};
 
     InternetHandle session(WinHttpOpen(L"BizLink", WINHTTP_ACCESS_TYPE_NO_PROXY,
                                       WINHTTP_NO_PROXY_NAME, WINHTTP_NO_PROXY_BYPASS, 0));
@@ -78,7 +79,7 @@ Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
             if (!WinHttpQueryAuthSchemes(request.get(), &supported, &preferred, &target))
                 return networkError(GetLastError());
             if (!(supported & WINHTTP_AUTH_SCHEME_NTLM))
-                return {{}, QStringLiteral("Exchange · сервер не предлагает NTLM")};
+                return {{}, QCoreApplication::translate("Exchange","Exchange · the server does not offer NTLM")};
             if (!WinHttpSetCredentials(request.get(), WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_NTLM,
                                        login.c_str(), secret.c_str(), nullptr))
                 return networkError(GetLastError());
@@ -86,7 +87,7 @@ Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
             continue;
         }
         if (status == 401)
-            return {{}, QStringLiteral("Exchange · сервер отклонил учётные данные (HTTP 401)")};
+            return {{}, QCoreApplication::translate("Exchange","Exchange · the server refused the credentials (HTTP 401)")};
         if (status != 200)
             return {{}, QStringLiteral("Exchange · HTTP %1").arg(status)};
 
@@ -98,9 +99,9 @@ Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
                 return networkError(GetLastError());
             if (!read) return {response, {}};
             if (response.size() + read > 8 * 1024 * 1024)
-                return {{}, QStringLiteral("Exchange · ответ превышает 8 МБ")};
+                return {{}, QCoreApplication::translate("Exchange","Exchange · the answer is over 8 MB")};
             response.append(chunk, read);
         }
     }
-    return {{}, QStringLiteral("Exchange · не удалось завершить согласование NTLM")};
+    return {{}, QCoreApplication::translate("Exchange","Exchange · could not complete the NTLM negotiation")};
 }

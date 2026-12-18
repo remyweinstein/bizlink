@@ -26,7 +26,7 @@ ApplicationWindow {
     }
     color:win.canvas
     font:win.font
-    title:(person.title || "Звонок")+" · BizLink"
+    title:(person.title || qsTr("Call"))+" · BizLink"
     width:Math.min(Screen.desktopAvailableWidth, 1140)
     height:Math.min(Screen.desktopAvailableHeight, 700)
     minimumWidth:660
@@ -46,7 +46,7 @@ ApplicationWindow {
             Layout.fillWidth:true
             Layout.topMargin:8
             Layout.bottomMargin:8
-            onShareRequested:sharePicker.show(callWindow.call.uri,"Показать экран собеседнику")
+            onShareRequested:sharePicker.show(callWindow.call.uri,qsTr("Share the screen with the other person"))
             onChatToggleRequested:callWindow.chatExpanded=!callWindow.chatExpanded
         }
         CallBar {
@@ -93,12 +93,12 @@ ApplicationWindow {
                 ActionButton {
                     visible:callWindow.receivedShare?.state===4 && !!callWindow.call.video
                     Layout.alignment:Qt.AlignHCenter
-                    text:callWindow.preferCamera?"Показать демонстрацию":"Показать камеру"
+                    text:callWindow.preferCamera?qsTr("Show the shared screen"):qsTr("Show the camera")
                     onClicked:callWindow.preferCamera=!callWindow.preferCamera
                 }
                 Caption {
                     visible:callWindow.sharingScreen
-                    text:"Вы показываете экран"
+                    text:qsTr("You are sharing the screen")
                     color:win.sub
                     Layout.alignment:Qt.AlignHCenter
                     Layout.topMargin:6
@@ -111,7 +111,7 @@ ApplicationWindow {
                 visible:callWindow.chatExpanded
                 spacing:0
                 Caption {
-                    text:"Чат"
+                    text:qsTr("Chat")
                     font.bold:true
                     Layout.leftMargin:12
                     Layout.topMargin:10

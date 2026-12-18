@@ -154,7 +154,7 @@ struct InkPanel: View {
         HStack(spacing: 10) {
             Toggle(isOn: $model.drawing) { Image(systemName: "pencil.tip") }
                 .toggleStyle(.button)
-                .help(model.drawing ? "Закончить рисование (Esc)" : "Рисовать поверх экрана")
+                .help(model.drawing ? L("Stop drawing (Esc)") : L("Draw over the screen"))
             ForEach(InkModel.colors.indices, id: \.self) { i in
                 Circle()
                     .fill(Color(nsColor: InkModel.colors[i]))
@@ -164,21 +164,21 @@ struct InkPanel: View {
                     .onTapGesture { model.color = i; model.drawing = true }
             }
             Button(action: undo) { Image(systemName: "arrow.uturn.backward") }
-                .help("Отменить последний штрих (⌘Z)")
+                .help(L("Undo the last stroke (⌘Z)"))
                 .disabled(!model.canUndo)
             Button(action: clear) { Image(systemName: "trash") }
-                .help("Стереть всё")
+                .help(L("Erase everything"))
                 .disabled(!model.canUndo)
             Divider().frame(height: 20)
             Button(action: stop) {
                 HStack(spacing: 5) {
                     Image(systemName: "stop.fill")
-                    Text("Завершить демонстрацию").lineLimit(1).fixedSize()
+                    Text(L("Stop presenting")).lineLimit(1).fixedSize()
                 }
                 .foregroundStyle(.red)
                 .contentShape(Rectangle())
             }
-            .help("Завершить демонстрацию экрана")
+            .help(L("Stop sharing the screen"))
         }
         .buttonStyle(.borderless)
         .padding(.horizontal, 14)

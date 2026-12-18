@@ -1,5 +1,6 @@
 // Exchange calendar for the portable Qt backends. GPLv2+
 #include "Calendar.h"
+#include <QCoreApplication>
 #include <QXmlStreamReader>
 #include <QRegularExpression>
 #include <QUrl>
@@ -27,8 +28,10 @@ QString Calendar::conferenceKey(QString link)
 QString Calendar::conferenceTitle(QString title)
 {
     title=title.trimmed();
-    if (title.compare("Без темы",Qt::CaseInsensitive)==0 ||
-        title.compare("(без темы)",Qt::CaseInsensitive)==0)
+    // Exchange in Russian names a meeting without a subject so (data, not text).
+    if (title.compare(QStringLiteral("\u0411\u0435\u0437 \u0442\u0435\u043c\u044b"),Qt::CaseInsensitive)==0 ||
+        title.compare(QStringLiteral("(\u0431\u0435\u0437 \u0442\u0435\u043c\u044b)"),Qt::CaseInsensitive)==0 ||
+        title.compare("(no subject)",Qt::CaseInsensitive)==0)
         return {};
     return title;
 }
@@ -87,7 +90,7 @@ QVariantList Calendar::parse(const QByteArray &body,QString &error)
             ok=true;
         } else if (tag=="CalendarItem") {
             inside=true;
-            item={{"title","Без темы"},{"link",""}};
+            item={{"title",QCoreApplication::translate("Calendar","No subject")},{"link",""}};
         } else if (inside) {
             if (tag=="ItemId") item["id"]=xml.attributes().value("Id").toString();
             if (tag=="Subject") item["title"]=xml.readElementText();
@@ -107,7 +110,7 @@ QVariantList Calendar::parse(const QByteArray &body,QString &error)
             }
         }
     }
-    if (xml.hasError() || !ok) { error="Не удалось прочитать календарь Exchange."; return {}; }
+    if (xml.hasError() || !ok) { error=QCoreApplication::translate("Calendar","Could not read the Exchange calendar."); return {}; }
     std::sort(list.begin(),list.end(),[](const QVariant &a,const QVariant &b){
         return a.toMap()["start"].toLongLong()<b.toMap()["start"].toLongLong();
     });
@@ -165,6 +168,6 @@ QVariantMap Calendar::parseDetails(const QByteArray &body)
         if (group && tag=="Name") name=xml.readElementText();
         if (group && tag=="EmailAddress") email=xml.readElementText();
     }
-    if (!ok || !found || xml.hasError()) return {{"error","Не удалось прочитать приглашение Exchange."}};
+    if (!ok || !found || xml.hasError()) return {{"error",QCoreApplication::translate("Calendar","Could not read the Exchange invitation.")}};
     return {{"description",text},{"required",required},{"optional",optional}};
 }

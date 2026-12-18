@@ -42,7 +42,7 @@ Client::Client()
     connect(&refresh, &QTimer::timeout, this, &Client::peopleChanged);
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
-        lost("Сервер не ответил за 25 секунд.");
+        lost(tr("The server did not answer in 25 seconds."));
     });
 }
 
@@ -71,7 +71,7 @@ void Client::disconnectCore()
 
 void Client::warn(const QString &reason)
 {
-    problem = reason;
+    problem = nativeText(reason);
     Q_EMIT errorChanged();
 }
 
@@ -138,16 +138,16 @@ void Client::login(QString id, QString loginName, QString password, QString host
     host = host.trimmed();
     port = port.trimmed();
     if (!id.contains(QRegularExpression("^[^@\\s]+@[^@\\s]+$")) || password.isEmpty()) {
-        warn("Укажите SIP-адрес и пароль.");
+        warn(tr("Enter the SIP address and the password."));
         return;
     }
     if ((!host.isEmpty() && !host.contains(QRegularExpression("^[a-zA-Z0-9.-]+$"))) || !port.toUShort()) {
-        warn("Укажите имя сервера без протокола и порт от 1 до 65535.");
+        warn(tr("Enter the server name without a protocol and a port from 1 to 65535."));
         return;
     }
 #ifndef SFB_QT_MAC
     if (!g_tls_backend_supports_tls(g_tls_backend_get_default())) {
-        warn("Модуль GIO TLS не найден. Проверьте настройку glib-networking.");
+        warn(tr("The GIO TLS module was not found. Check the glib-networking setup."));
         return;
     }
 #endif
@@ -166,10 +166,10 @@ void Client::login(QString id, QString loginName, QString password, QString host
     client = sfb_client_new(&cfg, event, this, &reason);
     OPENSSL_cleanse(secret.data(), secret.size());
     if (!client) {
-        if (wasOnline) { lost(reason ? QString::fromUtf8(reason) : QStringLiteral("Не удалось восстановить соединение.")); return; }
+        if (wasOnline) { lost(reason ? QString::fromUtf8(reason) : tr("Could not restore the connection.")); return; }
         OPENSSL_cleanse(credential.data(),credential.size());
         credential.clear();
-        warn(reason ? QString::fromUtf8(reason) : QStringLiteral("Не удалось создать клиент."));
+        warn(reason ? QString::fromUtf8(reason) : tr("Could not create the client."));
         return;
     }
 #ifdef SFB_QT_MAC
@@ -193,12 +193,12 @@ QVariantMap Client::info(const QString &id, const Person &p) const
     const auto key=audioConference ? Calendar::conferenceKey(id) : p.conferenceKey;
     auto title=conferenceTitle(key);
     if (title.isEmpty())
-        title=audioConference ? QStringLiteral("Аудиоконференция") : (p.name.isEmpty() ? id : p.name);
+        title=audioConference ? tr("Audio conference") : (p.name.isEmpty() ? id : p.name);
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"multi",p.multi},{"meeting",p.meeting},
             {"members",QStringList(p.members.values())},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"hasDraft", !p.draft.isEmpty()},
-            {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? "Вы: " : "") + last.value("text").toString() : "Черновик · " + p.draft},
+            {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(last.value("text").toString())) : tr("Draft · %1").arg(p.draft)},
             {"time", last.value("time").toString()}, {"order", p.order}};
 }
 
@@ -272,17 +272,33 @@ void Client::append(const QString &id, QString text, bool mine, QString time, QS
     if (!refresh.isActive()) refresh.start(30);
 }
 
+void Client::resend(QString id, qint64 date)
+{
+    if (mode != "online" || !peers.contains(id)) return;
+    auto &items = peers[id].items;
+    for (int i = 0; i < items.size(); ++i) {
+        const auto m = items.at(i).toMap();
+        if (m.value("date").toLongLong() != date || !m.value("mine").toBool() || m.value("receipt") != "failed") continue;
+        // Sent again as a new message, at the end of the conversation.
+        items.removeAt(i);
+        saveSoon();
+        Q_EMIT messagesChanged();
+        send(id, m.value("text").toString());
+        return;
+    }
+}
+
 bool Client::send(QString id, QString text)
 {
     text = text.trimmed();
     if (mode != "online" || !peers.contains(id) || id.isEmpty() || text.isEmpty() ||
         id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive)) return false;
     if (text.toUtf8().size() > 4000) {
-        warn("Сообщение слишком длинное. Разделите его на части.");
+        warn(tr("The message is too long. Split it into parts."));
         return false;
     }
     auto &p = peers[id];
-    if (p.multi && !p.chat && !offlineDemo) { warn("Беседа завершена."); return false; }
+    if (p.multi && !p.chat && !offlineDemo) { warn(tr("The conversation has ended.")); return false; }
     // No need to wait for the previous receipt: SIPE queues outgoing messages
     // while the session is being set up and sends them in order, so the
     // confirmations arrive in order and mark the oldest pending row first.
@@ -290,7 +306,7 @@ bool Client::send(QString id, QString text)
     setDraft(id,{});
     append(id, text, true, {}, offlineDemo ? "ok" : p.multi ? "" : "pending");
     if (offlineDemo) {
-        append(id, "Эхо · " + text, false);
+        append(id, tr("Echo · %1").arg(text), false);
     } else if (p.multi) {
         sfb_chat_send(client, p.chat, text.toUtf8().constData());
     } else {
@@ -304,7 +320,7 @@ bool Client::send(QString id, QString text)
                 msg["receipt"]="unknown"; row=msg;
                 saveSoon();
                 Q_EMIT messagesChanged();
-                warn("Нет подтверждения от сервера. Сообщение не отправлялось повторно.");
+                warn(tr("No confirmation from the server. The message was not sent again."));
                 break;
             }
         });
@@ -343,7 +359,7 @@ void Client::handle(const sfb_event &e)
         const auto reason = QString::fromUtf8(e.a);
         // SIPE_CONNECTION_ERROR_NETWORK (0) and _INVALID_SETTINGS (2, e.g. DNS) can pass;
         // a rejected password or account will not fix itself.
-        lost(reason.isEmpty() ? "Сервер закрыл соединение." : reason, e.n1 == 0 || e.n1 == 2);
+        lost(reason.isEmpty() ? tr("The server closed the connection.") : reason, e.n1 == 0 || e.n1 == 2);
         break;
     }
     case SFB_EV_SELF_STATUS:
@@ -372,9 +388,11 @@ void Client::handle(const sfb_event &e)
     case SFB_EV_MESSAGE_ERROR:
     case SFB_EV_IM_ACCEPTED: {
         const bool ok = e.kind == SFB_EV_IM_ACCEPTED;
-        if (!ok) {
+        // The person is offline: the message itself is marked, no line about it in the chat.
+        const bool quiet = e.kind == SFB_EV_MESSAGE_ERROR && !e.ptr && undeliveredOffline(b);
+        if (!ok && !quiet) {
             const auto key=e.ptr?"chat:"+QString::number(quintptr(e.ptr),16):id;
-            auto msg=b.isEmpty()?QStringLiteral("Не удалось отправить сообщение."):b;
+            auto msg=b.isEmpty()?tr("Could not send the message."):b;
             if (peers.contains(key)) append(key,msg,false,{},e.kind==SFB_EV_MESSAGE_INFO?"notice":"error");
             else warn(msg);
             if (e.kind==SFB_EV_MESSAGE_INFO || e.ptr) return;
@@ -385,6 +403,7 @@ void Client::handle(const sfb_event &e)
             auto m = row.toMap();
             if (m.value("receipt") != "pending") continue;
             m["receipt"] = ok ? "ok" : "failed";
+            if (!ok && !b.isEmpty()) m["failure"] = b;
             row = m;
             saveSoon();
             Q_EMIT messagesChanged();
@@ -409,28 +428,28 @@ void Client::startDemo()
         auto &p = peers[key];
         p.name = name;
         p.status = status;
-        p.groups.insert("Команда");
+        p.groups.insert(tr("Team"));
         append(key, text, false, time);
         p.unread = 0;
     };
-    add("vera", "Вера Соколова", 11, "Спасибо за встречу!", "09:12");
-    add("oleg", "Олег Новиков", 8, "Напишу после обеда", "09:34");
-    add("lena", "Елена Ким", 1, "Таблица уже в общей папке", "10:05");
-    add("max", "Максим Морозов", 4, "Созвонимся в 12?", "10:21");
-    add("ira", "Ирина Белова", 1, "Я добавила комментарии", "10:32");
+    add("vera", tr("Vera Sokolova"), 11, tr("Thanks for the meeting!"), "09:12");
+    add("oleg", tr("Oleg Novikov"), 8, tr("I'll write after lunch"), "09:34");
+    add("lena", tr("Elena Kim"), 1, tr("The spreadsheet is in the shared folder"), "10:05");
+    add("max", tr("Maxim Morozov"), 4, tr("Shall we call at 12?"), "10:21");
+    add("ira", tr("Irina Belova"), 1, tr("I added comments"), "10:32");
     peers["ira@example.org"].unread = 1;
-    add("anna", "Анна Волкова", 1, "Привет! Как идёт подготовка к встрече?", "10:36");
+    add("anna", tr("Anna Volkova"), 1, tr("Hi! How is the meeting prep going?"), "10:36");
     const QString a = "anna@example.org";
-    append(a, "Привет! Почти всё готово. Осталось проверить пару слайдов.", true, "10:38", "ok");
-    append(a, "Отлично! Я обновила график на пятом слайде.", false, "10:40");
-    append(a, "> Анна Волкова:\n> Отлично! Я обновила график на пятом слайде.\n\nУже вижу, спасибо! Оставляем встречу на 15:00?", true, "10:41", "ok");
-    append(a, "Файл отправлен · BizLink.png",true,"10:41","ok");
+    append(a, tr("Hi! Almost done. A couple of slides left to check."), true, "10:38", "ok");
+    append(a, tr("Great! I updated the chart on slide five."), false, "10:40");
+    append(a, "> "+tr("Anna Volkova")+":\n> "+tr("Great! I updated the chart on slide five.")+"\n\n"+tr("I see it, thanks! Do we keep the meeting at 15:00?"), true, "10:41", "ok");
+    append(a, "File sent · BizLink.png",true,"10:41","ok");
     auto attachment=peers[a].items.last().toMap();
     attachment["fileName"]="BizLink.png";
     attachment["image"]="qrc:/icon_128x128.png";
     attachment["size"]=QLocale().formattedDataSize(QFileInfo(":/icon_128x128.png").size(),0,QLocale::DataSizeTraditionalFormat);
     peers[a].items.last()=attachment;
-    append(a, "Да, я забронировала переговорную у окна ☀️", false, "10:42");
+    append(a, tr("Yes, I booked the meeting room by the window ☀️"), false, "10:42");
     demoExtras();
     select(a);
     mode = "online";

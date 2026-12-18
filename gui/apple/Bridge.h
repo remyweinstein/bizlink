@@ -8,6 +8,7 @@ char *apple_symbol(const char *, uint32_t);
 void apple_alerts();
 void apple_notify(const char *, const char *, const char *);
 void apple_window(void *);
+void apple_strings(const char *);
 void apple_session(sfb_client *);
 void apple_mic(const char *);
 void apple_video(void *, int);

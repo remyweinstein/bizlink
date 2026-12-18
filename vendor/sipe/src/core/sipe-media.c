@@ -2217,18 +2217,16 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 						g_ascii_strncasecmp(with, self, strlen(self)) == 0 &&
 						with[strlen(self)] == ';';
 					g_free(self);
-					title = "Звук собрания недоступен";
+					title = "Meeting audio is unavailable";
 					g_string_append(desc, own ?
-						"Сервер не разрешает звук через компьютер в собраниях, "
-						"которые организуете вы: в вашей политике собраний "
-						"(Conferencing Policy) выключен параметр AllowIPAudio. "
-						"Попросите администраторов Skype включить его. "
-						"Подключиться к собранию можно по телефону." :
-						"Сервер не разрешает звук через компьютер в этом "
-						"собрании: в политике собраний его организатора "
-						"выключен параметр AllowIPAudio. "
-						"Подключиться к собранию можно по телефону.");
-					g_string_append(desc, "\n(ошибка 3110)");
+						"The server does not allow computer audio in meetings "
+						"you organize: AllowIPAudio is off in your Conferencing Policy. "
+						"Ask the Skype administrators to turn it on. "
+						"You can join the meeting by phone." :
+						"The server does not allow computer audio in this "
+						"meeting: AllowIPAudio is off in its organizer's Conferencing Policy. "
+						"You can join the meeting by phone.");
+					g_string_append(desc, "\n(error 3110)");
 					break;
 				}
 				title = _("Error occurred");

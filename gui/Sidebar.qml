@@ -9,16 +9,17 @@ Item {
     function day(t) {
         const d=new Date(t*1000), today=new Date(), tomorrow=new Date()
         tomorrow.setDate(today.getDate()+1)
-        return d.toDateString()===today.toDateString()?"Сегодня":d.toDateString()===tomorrow.toDateString()?"Завтра":Qt.formatDate(d,"dd.MM.yyyy")
+        return d.toDateString()===today.toDateString()?qsTr("Today"):d.toDateString()===tomorrow.toDateString()?qsTr("Tomorrow"):Qt.formatDate(d,"dd.MM.yyyy")
     }
-    readonly property var favoriteNames:["Pinned Contacts","Favorites","Избранное"]
+    // Group names as the server and other clients keep them, Russian ones included (data, not text).
+    readonly property var favoriteNames:["Pinned Contacts","Favorites","\u0418\u0437\u0431\u0440\u0430\u043d\u043d\u043e\u0435"]
     function favoriteOf(p) { return (p.groups||[]).find(g=>favoriteNames.includes(g)) || "" }
     // The favourites group the account already has, so a new one is not created next to it.
     function favoriteGroup() {
         for (const p of biz.people) { const g=favoriteOf(p); if (g) return g }
-        return "Избранное"
+        return qsTr("Favorites")
     }
-    readonly property var otherNames:["~","Other Contacts","Другие"]
+    readonly property var otherNames:["~","Other Contacts","\u0414\u0440\u0443\u0433\u0438\u0435"]
     // "Other contacts" under the name the account already uses (SfB itself calls it "~").
     function otherGroup() {
         for (const p of biz.people) { const g=(p.groups||[]).find(g=>otherNames.includes(g)); if (g) return g }
@@ -43,26 +44,26 @@ Item {
             for (let p of people) {
                 const categories = new Set()
                 for (let g of p.groups) {
-                    if (["Pinned Contacts","Favorites","Избранное"].includes(g)) categories.add("Избранное")
-                    else if (["","~","Other Contacts","Другие"].includes(g)) categories.add("Другие контакты")
+                    if (favoriteNames.includes(g)) categories.add(":favorites")
+                    else if (g==="" || otherNames.includes(g)) categories.add(":other")
                     else categories.add(g)
                 }
-                if (categories.has("Избранное")) categories.delete("Другие контакты")
+                if (categories.has(":favorites")) categories.delete(":other")
                 categories.forEach(name => result.push(Object.assign({},p,{category:name})))
             }
-            function rank(c) { return c==="Избранное"?0:c==="Другие контакты"?2:1 }
+            function rank(c) { return c===":favorites"?0:c===":other"?2:1 }
             result.sort((a,b)=>rank(a.category)-rank(b.category)||a.category.localeCompare(b.category)||a.title.localeCompare(b.title))
             if(q.length>=2) for(let r of biz.data.results)
-                if(!result.some(p=>p.uri===r.uri)) result.push(Object.assign({},r,{category:"Каталог"}))
+                if(!result.some(p=>p.uri===r.uri)) result.push(Object.assign({},r,{category:":directory"}))
         }
-        return result.filter(p=>p.category==="Каталог" || [p.title,p.uri,p.preview,p.organizer,p.location,p.kind].join(" ").toLowerCase().includes(q))
+        return result.filter(p=>p.category===":directory" || [p.title,p.uri,p.preview,p.organizer,p.location,p.kind].join(" ").toLowerCase().includes(q))
     }
     component ThemeMenu:BizMenu {
-        id:themeOptions; title:"Оформление"
+        id:themeOptions; title:qsTr("Appearance")
         readonly property string look:biz.settings.look || "system"
-        MenuCommand { text:"Как в системе"; symbol:themeOptions.look==="system"?"✓":" "; onTriggered:biz.setting("look","system") }
-        MenuCommand { text:"Светлое"; symbol:themeOptions.look==="light"?"✓":" "; onTriggered:biz.setting("look","light") }
-        MenuCommand { text:"Тёмное"; symbol:themeOptions.look==="dark"?"✓":" "; onTriggered:biz.setting("look","dark") }
+        MenuCommand { text:qsTr("Like the system"); symbol:themeOptions.look==="system"?"✓":" "; onTriggered:biz.setting("look","system") }
+        MenuCommand { text:qsTr("Light"); symbol:themeOptions.look==="light"?"✓":" "; onTriggered:biz.setting("look","light") }
+        MenuCommand { text:qsTr("Dark"); symbol:themeOptions.look==="dark"?"✓":" "; onTriggered:biz.setting("look","dark") }
     }
     component RailButton:AbstractButton {
         id:button
@@ -85,7 +86,7 @@ Item {
         Column {
             width:parent.width; y:win.titleInset+8; spacing:4
             Repeater {
-                model:["Чаты","Встречи","Звонки","Контакты"]
+                model:[qsTr("Chats"),qsTr("Meetings"),qsTr("Calls"),qsTr("Contacts")]
                 AbstractButton {
                     id:tabButton; width:84; height:58; objectName:"tab"+index; hoverEnabled:true
                     Accessible.name:modelData
@@ -112,9 +113,9 @@ Item {
             width:parent.width; spacing:4
             Rectangle { width:48; height:1; color:"#30ffffff"; anchors.horizontalCenter:parent.horizontalCenter }
             RailButton {
-                id:themeButton; objectName:"themeButton"; text:"Тема"
+                id:themeButton; objectName:"themeButton"; text:qsTr("Theme")
                 glyph:win.dark?"sun":"moon"
-                hint:win.dark?"Включить светлую тему":"Включить тёмную тему"
+                hint:win.dark?qsTr("Switch to the light theme"):qsTr("Switch to the dark theme")
                 onClicked:biz.setting("look",win.dark?"light":"dark")
                 TapHandler {
                     acceptedButtons:Qt.RightButton
@@ -123,7 +124,7 @@ Item {
                 ThemeMenu { id:themes }
             }
             RailButton {
-                objectName:"settingsButton"; text:"Настройки"; glyph:"settings"; hint:"Шрифт, обои и цветовая тема"
+                objectName:"settingsButton"; text:qsTr("Settings"); glyph:"settings"; hint:qsTr("Font, wallpaper and colour theme")
                 onClicked:win.openSettings()
             }
         }
@@ -149,12 +150,12 @@ Item {
                     onClicked:statuses.popup(statusButton,-4,statusButton.height+3)
                     BizMenu {
                         id:statuses; objectName:"statusMenu"
-                        MenuCommand { objectName:"onlineStatus"; text:"В сети"; onTriggered:biz.status(1,note.text) }
-                        MenuCommand { objectName:"busyStatus"; text:"Занят"; onTriggered:biz.status(4,note.text) }
-                        MenuCommand { text:"Не беспокоить"; onTriggered:biz.status(6,note.text) }
-                        MenuCommand { text:"Скоро вернусь"; onTriggered:biz.status(7,note.text) }
-                        MenuCommand { text:"Нет на месте"; onTriggered:biz.status(8,note.text) }
-                        MenuCommand { text:"Не в сети"; onTriggered:biz.status(11,note.text) }
+                        MenuCommand { objectName:"onlineStatus"; text:qsTr("Available"); onTriggered:biz.status(1,note.text) }
+                        MenuCommand { objectName:"busyStatus"; text:qsTr("Busy"); onTriggered:biz.status(4,note.text) }
+                        MenuCommand { text:qsTr("Do not disturb"); onTriggered:biz.status(6,note.text) }
+                        MenuCommand { text:qsTr("Be right back"); onTriggered:biz.status(7,note.text) }
+                        MenuCommand { text:qsTr("Away"); onTriggered:biz.status(8,note.text) }
+                        MenuCommand { text:qsTr("Appear offline"); onTriggered:biz.status(11,note.text) }
                     }
                 }
             }
@@ -162,7 +163,7 @@ Item {
         Field {
             Layout.leftMargin:12; Layout.rightMargin:12; Layout.topMargin:3; Layout.bottomMargin:9
             id:note; Layout.fillWidth:true; Layout.preferredHeight:24; padding:0; leftPadding:0
-            text:biz.data.note; placeholderText:"Что у вас нового?"; background:null; placeholderTextColor:win.muted; font.pixelSize:12
+            text:biz.data.note; placeholderText:qsTr("What's happening today?"); background:null; placeholderTextColor:win.muted; font.pixelSize:12
             onAccepted:{ biz.status(biz.presence || 1,text); focus=false }
         }
         Rectangle { Layout.fillWidth:true; height:1; color:win.line }
@@ -170,7 +171,7 @@ Item {
             id:filter; objectName:"filter"; Layout.margins:12; Layout.topMargin:10; Layout.bottomMargin:8; Layout.fillWidth:true; Layout.preferredHeight:28; leftPadding:29
             placeholderTextColor:win.dark?win.sub:"#aaaaaa"
             background:Rectangle { color:win.dark?"#39393d":"#dedede"; radius:7; border.color:filter.activeFocus?win.blue:"transparent" }
-            placeholderText:"Поиск "+["бесед","встреч","звонков","контактов"][page.tab]
+            placeholderText:[qsTr("Search chats"),qsTr("Search meetings"),qsTr("Search calls"),qsTr("Search contacts")][page.tab]
             Glyph { x:9; anchors.verticalCenter:parent.verticalCenter; name:"search"; width:14; height:14; tint:win.sub }
             onTextChanged:lookup.restart()
             Timer { id:lookup; interval:400; onTriggered:if(page.tab===3) biz.search(filter.text) }
@@ -185,7 +186,7 @@ Item {
                 property bool chosen:page.tab===1 ? page.eventInfo.id===p.id : page.tab===2?page.recent.start===p.start:biz.selected===p.uri && (page.tab!==3 || (sidebar.selectedGroup || list.model.find(item=>item.uri===p.uri)?.category)===p.category)
                 Caption {
                     visible:(page.tab===3 || page.tab===1) && (index===0 || list.model[index-1]?.category!==p.category)
-                    text:p.category || ""; leftPadding:14; topPadding:3; bottomPadding:5; color:win.muted; font.weight:Font.DemiBold; font.pixelSize:11
+                    text:win.categoryTitle(p.category); leftPadding:14; topPadding:3; bottomPadding:5; color:win.muted; font.weight:Font.DemiBold; font.pixelSize:11
                 }
                 Rectangle {
                     x:10; width:parent.width-20; height:page.tab===3?(p.fields?.note?47:44):page.tab===1?45:50; radius:5
@@ -199,7 +200,7 @@ Item {
                             spacing:2; Layout.fillWidth:true
                             Caption {
                                 visible:page.tab===1; font.pixelSize:10; color:chosen?"#cfffffff":win.sub
-                                text:p.allDay?"Весь день":p.start?Qt.formatTime(new Date(p.start*1000),"hh:mm")+" – "+Qt.formatTime(new Date(p.end*1000),"hh:mm"):""
+                                text:p.allDay?qsTr("All day"):p.start?Qt.formatTime(new Date(p.start*1000),"hh:mm")+" – "+Qt.formatTime(new Date(p.end*1000),"hh:mm"):""
                             }
                             RowLayout {
                                 Layout.fillWidth:true; spacing:6
@@ -213,8 +214,8 @@ Item {
                             }
                             Caption {
                                 visible:page.tab!==1 && (page.tab!==3 || !!p.fields?.note)
-                                Layout.fillWidth:true; font.pixelSize:12; color:chosen?"#cfffffff":p.kind==="Пропущенный"?"#ec4646":win.sub
-                                text:page.tab===2?p.kind+" · "+page.when(p.start):page.tab===3?(p.fields?.note||"").replace(/\n/g," "):p.typing?"Печатает…":(p.preview||"").replace(/\n/g," ")
+                                Layout.fillWidth:true; font.pixelSize:12; color:chosen?"#cfffffff":win.callKindId(p.kind)==="missed"?"#ec4646":win.sub
+                                text:page.tab===2?win.callKind(p.kind)+" · "+page.when(p.start):page.tab===3?(p.fields?.note||"").replace(/\n/g," "):p.typing?qsTr("Typing…"):(p.preview||"").replace(/\n/g," ")
                             }
                         }
                         Column {
@@ -241,32 +242,32 @@ Item {
                     }
                     BizMenu {
                         id:chatMenu; objectName:"chatMenu"+index; width:200
-                        MenuCommand { text:"Открыть"; onTriggered:{ page.details=false; biz.select(p.uri) } }
+                        MenuCommand { text:qsTr("Open"); onTriggered:{ page.details=false; biz.select(p.uri) } }
                         MenuCommand {
                             objectName:"leaveChat"+index; visible:!!p.multi; height:visible?24:0
-                            text:"Покинуть чат"; onTriggered:page.prompt("leave","Покинуть чат?","",p.uri)
+                            text:qsTr("Leave the chat"); onTriggered:page.prompt("leave",qsTr("Leave the chat?"),"",p.uri)
                         }
                         MenuCommand {
                             objectName:"deleteChat"+index
-                            symbol:"✕"; text:"Удалить переписку"
-                            onTriggered:page.prompt("delete","Удалить переписку с "+(p.title||p.uri)+"? Восстановить её будет нельзя.","",p.uri)
+                            symbol:"✕"; text:qsTr("Delete the conversation")
+                            onTriggered:page.prompt("delete",qsTr("Delete the conversation with %1? It cannot be restored.").arg(p.title||p.uri),"",p.uri)
                         }
                     }
                     BizMenu {
                         id:callMenu; objectName:"callMenu"+index; width:220
                         MenuCommand {
                             visible:!p.audioConference && !p.multi; height:visible?24:0
-                            text:"Написать"; onTriggered:biz.contact("open",p.uri,"")
+                            text:qsTr("Send a message"); onTriggered:biz.contact("open",p.uri,"")
                         }
                         MenuCommand {
                             objectName:"deleteCall"+index
-                            symbol:"✕"; text:"Удалить из журнала"
+                            symbol:"✕"; text:qsTr("Delete from the call log")
                             onTriggered:{ const uri=p.uri,start=p.start; if(page.recent.start===start) page.recent={}; biz.clearCalls(uri,start) }
                         }
                         MenuCommand {
                             objectName:"deleteCallsWith"+index
-                            text:"Удалить все звонки с "+(p.title||p.uri)
-                            onTriggered:page.prompt("clearWith","Удалить из журнала все звонки с "+(p.title||p.uri)+"?","",p.uri)
+                            text:qsTr("Delete all calls with %1").arg(p.title||p.uri)
+                            onTriggered:page.prompt("clearWith",qsTr("Delete all calls with %1 from the call log?").arg(p.title||p.uri),"",p.uri)
                         }
                     }
                     BizMenu {
@@ -276,33 +277,33 @@ Item {
                         // From the directory: into the other contacts first.
                         MenuCommand {
                             objectName:"addContact"+index; visible:!contactMenu.contact; height:visible?24:0
-                            symbol:"+"; text:"Добавить в контакты"; onTriggered:biz.contact("add",p.uri,sidebar.otherGroup())
+                            symbol:"+"; text:qsTr("Add to contacts"); onTriggered:biz.contact("add",p.uri,sidebar.otherGroup())
                         }
                         MenuCommand {
                             objectName:"addFavorite"+index; visible:contactMenu.contact && !contactMenu.favorite; height:visible?24:0
-                            symbol:"★"; text:"Добавить в Избранное"; onTriggered:biz.contact("add",p.uri,sidebar.favoriteGroup())
+                            symbol:"★"; text:qsTr("Add to Favorites"); onTriggered:biz.contact("add",p.uri,sidebar.favoriteGroup())
                         }
                         MenuCommand {
                             objectName:"removeFavorite"+index; visible:!!contactMenu.favorite; height:visible?24:0
-                            symbol:"☆"; text:"Убрать из Избранного"; onTriggered:sidebar.unfavorite(p,contactMenu.favorite)
+                            symbol:"☆"; text:qsTr("Remove from Favorites"); onTriggered:sidebar.unfavorite(p,contactMenu.favorite)
                         }
                         MenuCommand {
                             objectName:"removeContact"+index; visible:contactMenu.contact; height:visible?24:0
-                            symbol:"✕"; text:"Удалить контакт"; onTriggered:page.prompt("remove","Удалить "+(p.title||p.uri)+" из контактов?","",p.uri)
+                            symbol:"✕"; text:qsTr("Remove the contact"); onTriggered:page.prompt("remove",qsTr("Remove %1 from contacts?").arg(p.title||p.uri),"",p.uri)
                         }
-                        MenuCommand { text:"Написать"; onTriggered:biz.contact("open",p.uri,"") }
+                        MenuCommand { text:qsTr("Send a message"); onTriggered:biz.contact("open",p.uri,"") }
                     }
                 }
             }
-            Caption { visible:!list.count; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||"Нет встреч на неделю"):filter.text?"Ничего не найдено":"Список пуст" }
+            Caption { visible:!list.count; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings this week")):filter.text?qsTr("Nothing found"):qsTr("The list is empty") }
         }
         RowLayout {
             visible:page.tab===1; Layout.leftMargin:12; Layout.rightMargin:8; spacing:1
-            Caption { Layout.fillWidth:true; text:biz.data.calendarError || (biz.data.updated?"Обновлено в "+biz.data.updated:""); font.pixelSize:10; color:win.sub }
-            IconButton { glyph:"link"; tip:"Войти по ссылке"; onClicked:page.prompt("join","Войти по ссылке","") }
-            IconButton { glyph:"reload"; tip:"Обновить"; onClicked:biz.refreshCalendar() }
+            Caption { Layout.fillWidth:true; text:biz.data.calendarError || (biz.data.updated?qsTr("Updated at %1").arg(biz.data.updated):""); font.pixelSize:10; color:win.sub }
+            IconButton { glyph:"link"; tip:qsTr("Join by link"); onClicked:page.prompt("join",qsTr("Join by link"),"") }
+            IconButton { glyph:"reload"; tip:qsTr("Refresh"); onClicked:biz.refreshCalendar() }
         }
-        ActionButton { visible:page.tab===2; Layout.margins:10; text:"Очистить журнал"; onClicked:page.prompt("clear","Очистить журнал звонков?","") }
+        ActionButton { visible:page.tab===2; Layout.margins:10; text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"") }
         Rectangle {
             objectName:"updateBanner"
             visible:updates.banner; Layout.fillWidth:true; implicitHeight:Math.max(31,updateText.implicitHeight+16); color:"#1a007aff"
@@ -310,20 +311,20 @@ Item {
             Caption {
                 id:updateText; x:31; y:8; width:parent.width-60; wrapMode:Text.Wrap; font.pixelSize:10
                 textFormat:Text.StyledText; linkColor:win.blue
-                text:updates.state==="downloading"?"Загрузка версии "+updates.latest+"… "+Math.round(updates.progress*100)+"%"
-                    :updates.state==="installing"?"Установка версии "+updates.latest+"…"
-                    :"Доступна версия "+updates.latest+". <a href=\"get\">"+(updates.canInstall?"Установить":"Скачать")+"</a> · <a href=\"notes\">Что нового</a>"
+                text:updates.state==="downloading"?qsTr("Downloading version %1… %2%").arg(updates.latest).arg(Math.round(updates.progress*100))
+                    :updates.state==="installing"?qsTr("Installing version %1…").arg(updates.latest)
+                    :qsTr("Version %1 is available.").arg(updates.latest)+" <a href=\"get\">"+(updates.canInstall?qsTr("Install"):qsTr("Download"))+"</a> · <a href=\"notes\">"+qsTr("What's new")+"</a>"
                     +(updates.error?"<br>"+updates.error:"")
                 onLinkActivated:(link)=>link==="get"?win.installUpdate():updates.openRelease()
                 HoverHandler { cursorShape:updateText.hoveredLink?Qt.PointingHandCursor:Qt.ArrowCursor }
             }
-            IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:"Скрыть до следующей версии"; onClicked:updates.dismiss() }
+            IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:qsTr("Hide until the next version"); onClicked:updates.dismiss() }
         }
         Rectangle {
             visible:!!biz.error; Layout.fillWidth:true; implicitHeight:Math.max(31,notice.implicitHeight+16); color:"#19ff9500"
             Caption { x:9; y:7; text:"ⓘ"; color:"#ff9500" }
             Caption { id:notice; x:31; y:8; width:parent.width-60; wrapMode:Text.Wrap; maximumLineCount:12; text:biz.error; font.pixelSize:10 }
-            IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:"Закрыть"; onClicked:biz.dismiss() }
+            IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:qsTr("Close"); onClicked:biz.dismiss() }
         }
     }
 }

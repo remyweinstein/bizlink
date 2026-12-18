@@ -158,7 +158,7 @@ void sipe_backend_ft_outgoing(struct sipe_core_public *sipe_public,
 	x->name = g_path_get_basename(file_name);
 	x->file_fd = g_open(file_name, O_RDONLY | SFB_FILE_FLAGS, 0);
 	if (x->file_fd < 0 || fstat(x->file_fd, &st) != 0 || !S_ISREG(st.st_mode)) {
-		ft_stop(x, SFB_FT_FAILED, "Не удалось открыть файл");
+		ft_stop(x, SFB_FT_FAILED, "Could not open the file");
 		return;   /* the core transfer is not attached to anything yet */
 	}
 	x->size = (gsize) st.st_size;
@@ -186,7 +186,7 @@ static void on_pipe_readable(struct sipe_backend_file_transfer *x)
 				ssize_t w = write(x->file_fd, buf + off, (size_t) (n - off));
 				if (w < 0) {
 					if (errno == EINTR) continue;
-					ft_stop(x, SFB_FT_FAILED, "Ошибка записи файла на диск");
+					ft_stop(x, SFB_FT_FAILED, "Could not write the file to disk");
 					if (ft) sfb_media_ft_hangup(c, ft);
 					return;
 				}
@@ -226,7 +226,7 @@ static void on_pipe_writable(struct sipe_backend_file_transfer *x)
 			if (n < 0 && errno == EINTR) continue;
 			if (n < 0) {
 				struct sipe_file_transfer *ft = x->ft;
-				ft_stop(x, SFB_FT_FAILED, "Ошибка чтения файла");
+				ft_stop(x, SFB_FT_FAILED, "Could not read the file");
 				if (ft) sfb_media_ft_hangup(x->client, ft);
 				return;
 			}
@@ -251,7 +251,7 @@ static void on_pipe_writable(struct sipe_backend_file_transfer *x)
 			if (errno == EINTR) continue;
 			if (errno != EAGAIN) {
 				struct sipe_file_transfer *ft = x->ft;
-				ft_stop(x, SFB_FT_FAILED, "Канал передачи закрыт");
+				ft_stop(x, SFB_FT_FAILED, "The transfer channel is closed");
 				if (ft) sfb_media_ft_hangup(x->client, ft);
 			}
 			break;
@@ -279,7 +279,7 @@ void sipe_backend_ft_start(struct sipe_file_transfer *ft, struct sipe_backend_fd
 	x->started = TRUE;
 
 	if (x->incoming && x->file_fd < 0) {
-		ft_stop(x, SFB_FT_FAILED, "Не выбран файл для сохранения");
+		ft_stop(x, SFB_FT_FAILED, "No file is chosen to save to");
 		return;
 	}
 
@@ -317,7 +317,7 @@ void sipe_backend_ft_cancel_local(struct sipe_file_transfer *ft)
 {
 	struct sipe_backend_file_transfer *x = ft->backend_private;
 	if (!x || x->finished) return;
-	gchar *why = g_strdup(x->error ? x->error : "Передача прервана");
+	gchar *why = g_strdup(x->error ? x->error : "The transfer was interrupted");
 	ft_stop(x, SFB_FT_FAILED, why);
 	g_free(why);
 
@@ -334,7 +334,7 @@ void sipe_backend_ft_cancel_local(struct sipe_file_transfer *ft)
 void sipe_backend_ft_cancel_remote(struct sipe_file_transfer *ft)
 {
 	struct sipe_backend_file_transfer *x = ft->backend_private;
-	if (x) ft_stop(x, SFB_FT_CANCELLED, "Собеседник отменил передачу");
+	if (x) ft_stop(x, SFB_FT_CANCELLED, "The other person cancelled the transfer");
 }
 
 void sipe_backend_ft_set_completed(struct sipe_file_transfer *ft)
@@ -364,7 +364,7 @@ void sipe_backend_ft_deallocate(struct sipe_file_transfer *ft)
 				x->drained ? ", all of it" : "");
 	if (!x->finished)
 		ft_stop(x, x->incoming && !x->started && !x->path ? SFB_FT_CANCELLED : SFB_FT_FAILED,
-			x->started || !x->incoming ? "Соединение прервано" : "Предложение отозвано");
+			x->started || !x->incoming ? "The connection was lost" : "The offer was withdrawn");
 	io_close(x);
 	x->client->xfers = g_list_remove(x->client->xfers, x);
 	ft_emit(x, SFB_FT_GONE, NULL, (gint64) x->done);
@@ -498,9 +498,9 @@ void sfb_ft_send(sfb_client *c, const char *uri, const char *path)
 	dispatch_async(sfb_queue(), ^{
 		if (c->valid && c->connected) {
 			if (g_access(p, R_OK) != 0)
-				sfb_emit(c, SFB_EV_NOTIFY_ERROR, "Файл недоступен", p, NULL, NULL, 0, 0, NULL);
+				sfb_emit(c, SFB_EV_NOTIFY_ERROR, "The file is unavailable", p, NULL, NULL, 0, 0, NULL);
 			else if (!sipe_core_ft_create_outgoing(c->public, u, p))
-				sfb_emit(c, SFB_EV_NOTIFY_ERROR, "Не удалось начать передачу файла", p,
+				sfb_emit(c, SFB_EV_NOTIFY_ERROR, "Could not start the file transfer", p,
 					 NULL, NULL, 0, 0, NULL);
 		}
 		g_free(u);
@@ -527,7 +527,7 @@ void sfb_ft_accept(sfb_client *c, void *xfer, const char *save_path)
         else g_free(path);
 		struct sipe_file_transfer *ft = x->ft;
 		if (x->file_fd < 0) {
-			ft_stop(x, SFB_FT_FAILED, "Не удалось создать файл");
+			ft_stop(x, SFB_FT_FAILED, "Could not create the file");
 			if (ft->ft_request_denied) ft->ft_request_denied(ft);
 			return;
 		}
@@ -543,7 +543,7 @@ void sfb_ft_decline(sfb_client *c, void *xfer)
 		struct sipe_backend_file_transfer *x = xfer;
 		if (!c->valid || !xfer_alive(c, x) || !x->ft || x->finished) return;
 		struct sipe_file_transfer *ft = x->ft;
-		ft_stop(x, SFB_FT_CANCELLED, "Отклонено");
+		ft_stop(x, SFB_FT_CANCELLED, "Declined");
 		if (ft->ft_request_denied) ft->ft_request_denied(ft);
 	});
 }
@@ -555,7 +555,7 @@ void sfb_ft_cancel(sfb_client *c, void *xfer)
 		struct sipe_backend_file_transfer *x = xfer;
 		if (!c->valid || !xfer_alive(c, x) || !x->ft || x->finished) return;
 		struct sipe_file_transfer *ft = x->ft;
-		ft_stop(x, SFB_FT_CANCELLED, "Отменено");
+		ft_stop(x, SFB_FT_CANCELLED, "Cancelled");
 		if (x->incoming && ft->ft_cancelled) ft->ft_cancelled(ft);
 		else sfb_media_ft_hangup(c, ft);
 	});

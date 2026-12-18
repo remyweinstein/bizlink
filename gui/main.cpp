@@ -8,6 +8,9 @@
 #include <QQuickWindow>
 #include "Client.h"
 #include "Updates.h"
+#include "I18n.h"
+#include <QJsonDocument>
+#include <QJsonObject>
 #include "CallSounds.h"
 #include "VideoSurface.h"
 #include "ThreadModel.h"
@@ -54,6 +57,7 @@ int main(int argc, char **argv)
     app.setApplicationName("BizLink");
     app.setApplicationDisplayName("BizLink");
     app.setApplicationVersion(QStringLiteral(BIZLINK_VERSION));
+    Languages languages; // before anything that makes text, outlives the QML engine
     QQuickStyle::setStyle("Basic");
     CallSounds callSounds;
     Client client;
@@ -67,6 +71,24 @@ int main(int argc, char **argv)
     engine.addImageProvider("glyphs", new GlyphImageProvider);
     engine.rootContext()->setContextProperty("biz", &client);
     engine.rootContext()->setContextProperty("updates", &updates);
+    engine.rootContext()->setContextProperty("languages", &languages);
+    languages.setEngine(&engine);
+    // Texts made in C++ (previews, the call log) are shown again in the new language.
+    QObject::connect(&languages,&Languages::changed,&client,[&]{ Q_EMIT client.peopleChanged(); });
+#ifdef SFB_QT_MAC
+    const auto nativeStrings=[]{
+        static const char *const texts[]={
+            QT_TRANSLATE_NOOP("Overlay","Stop drawing (Esc)"), QT_TRANSLATE_NOOP("Overlay","Draw over the screen"),
+            QT_TRANSLATE_NOOP("Overlay","Undo the last stroke (⌘Z)"), QT_TRANSLATE_NOOP("Overlay","Erase everything"),
+            QT_TRANSLATE_NOOP("Overlay","Stop presenting"), QT_TRANSLATE_NOOP("Overlay","Stop sharing the screen"),
+        };
+        QJsonObject table;
+        for (const char *text:texts) table[QString::fromUtf8(text)]=QCoreApplication::translate("Overlay",text);
+        apple_strings(QJsonDocument(table).toJson(QJsonDocument::Compact).constData());
+    };
+    nativeStrings();
+    QObject::connect(&languages,&Languages::changed,&app,nativeStrings);
+#endif
     if (app.arguments().contains("--demo")) client.startDemo();
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;

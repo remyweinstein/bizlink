@@ -1,0 +1,18 @@
+{
+ "%n day(s)": [
+  "%n day",
+  "%n days"
+ ],
+ "%n hour(s)": [
+  "%n hour",
+  "%n hours"
+ ],
+ "%n minute(s)": [
+  "%n minute",
+  "%n minutes"
+ ],
+ "%n participant(s)": [
+  "%n participant",
+  "%n participants"
+ ]
+}

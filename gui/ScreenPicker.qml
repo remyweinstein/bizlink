@@ -6,7 +6,7 @@ import QtQuick.Layouts
 Popup {
     id:picker
     objectName:"screenPicker"
-    property string title:"Показать экран"
+    property string title:qsTr("Share the screen")
     property real selected:0
     property string target:""
     readonly property var screens:biz.data.screens || []
@@ -19,7 +19,7 @@ Popup {
     closePolicy:Popup.CloseOnEscape
     function show(uri,heading) {
         target=uri
-        title=heading || "Показать экран"
+        title=heading || qsTr("Share the screen")
         selected=0
         biz.listScreens()
         open()
@@ -43,9 +43,9 @@ Popup {
             Layout.fillWidth:true; wrapMode:Text.Wrap; color:biz.data.screensError ? "#e5484d" : win.sub; font.pixelSize:11
             visible:!!text
             text:biz.data.screensError ? biz.data.screensError
-                : picker.phase==="loading" ? "Получаем список экранов…"
-                : picker.phase==="unsupported" ? "Экран для показа выберет система."
-                : picker.screens.length>1 ? "Выберите экран, который увидит собеседник." : ""
+                : picker.phase==="loading" ? qsTr("Getting the list of screens…")
+                : picker.phase==="unsupported" ? qsTr("The system will choose the screen to share.")
+                : picker.screens.length>1 ? qsTr("Choose the screen the other person will see.") : ""
         }
         Flow {
             Layout.fillWidth:true; spacing:12
@@ -94,7 +94,7 @@ Popup {
                             }
                             Caption {
                                 Layout.fillWidth:true; elide:Text.ElideRight; font.pixelSize:10; color:win.sub
-                                text:card.modelData.width+" × "+card.modelData.height+(card.modelData.main ? " · основной" : "")
+                                text:card.modelData.width+" × "+card.modelData.height+(card.modelData.main ? " · "+qsTr("main") : "")
                             }
                         }
                     }
@@ -107,9 +107,9 @@ Popup {
         }
         RowLayout {
             Layout.alignment:Qt.AlignRight
-            ActionButton { objectName:"screenPickerCancel"; text:"Отмена"; onClicked:picker.close() }
+            ActionButton { objectName:"screenPickerCancel"; text:qsTr("Cancel"); onClicked:picker.close() }
             ActionButton {
-                objectName:"screenPickerShare"; text:"Показать"; primary:true
+                objectName:"screenPickerShare"; text:qsTr("Share"); primary:true
                 // Without a list (no permission yet) the main display is shown and macOS asks for access.
                 enabled:picker.phase!=="loading" || picker.screens.length>0
                 onClicked:picker.accept()

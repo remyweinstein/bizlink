@@ -56,8 +56,8 @@ Item {
                 anchors.fill:parent; spacing:0
                 RowLayout {
                     visible:biz.state==="retry"; Layout.margins:10
-                    Caption { text:"Восстанавливаем соединение…"; Layout.fillWidth:true }
-                    ActionButton { text:"Повторить"; onClicked:biz.retry() }
+                    Caption { text:qsTr("Reconnecting…"); Layout.fillWidth:true }
+                    ActionButton { text:qsTr("Retry"); onClicked:biz.retry() }
                 }
                 Item {
                     Layout.fillWidth:true; Layout.fillHeight:true
@@ -75,21 +75,21 @@ Item {
                             Glyph { visible:!card.has || page.tab===1; name:["chat","calendar","call","contacts"][page.tab]; tint:win.sub; width:46; height:46; anchors.horizontalCenter:parent.horizontalCenter }
                             Caption {
                                 width:parent.width; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; font.pixelSize:20; font.weight:Font.DemiBold
-                                text:card.p.title||["Выберите беседу","Выберите встречу","Выберите звонок","Выберите контакт"][page.tab]
+                                text:card.p.title||[qsTr("Choose a conversation"),qsTr("Choose a meeting"),qsTr("Choose a call"),qsTr("Choose a contact")][page.tab]
                             }
                             Caption {
                                 width:parent.width; horizontalAlignment:Text.AlignHCenter; color:win.sub; wrapMode:Text.Wrap
-                                text:!card.has?"Дважды щёлкните контакт, чтобы начать переписку":page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?"Отменена":""].join("\n"):page.tab===2?card.p.kind+" · "+page.when(card.p.start):card.p.multi?(card.p.members||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
+                                text:!card.has?qsTr("Double-click a contact to start a conversation"):page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?qsTr("The meeting is cancelled"):""].join("\n"):page.tab===2?win.callKind(card.p.kind)+" · "+page.when(card.p.start):card.p.multi?(card.p.members||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
                             }
                             Flow {
                                 visible:card.has; width:parent.width; spacing:6
-                                ActionButton { visible:page.tab!==1 && !card.p.audioConference; text:"Открыть чат"; primary:true; onClicked:{ if(card.p.multi){ page.details=false; page.tab=0 } else biz.contact("open",card.p.uri,"") } }
-                                ActionButton { visible:page.tab!==1 && !card.p.multi && !card.p.audioConference && !!biz.data.media; text:"Позвонить"; onClicked:biz.media("audio",card.p.uri) }
-                                ActionButton { visible:page.tab===2; text:"Удалить историю"; onClicked:{ biz.clearCalls(card.p.uri); page.recent={} } }
-                                ActionButton { visible:page.tab!==1 && page.tab!==2 && !card.p.multi; text:"Добавить в группу"; onClicked:page.prompt("add","Добавить в группу",card.p.uri) }
-                                ActionButton { visible:page.tab!==1 && page.tab!==2 && !!card.p.contact; text:"Удалить контакт"; onClicked:page.prompt("remove","Удалить из всех групп?","") }
-                                ActionButton { visible:page.details && !card.p.multi; text:"Удалить переписку"; onClicked:page.prompt("delete","Удалить переписку?","") }
-                                ActionButton { visible:!!card.p.multi; text:"Покинуть чат"; onClicked:page.prompt("leave","Покинуть чат?","") }
+                                ActionButton { visible:page.tab!==1 && !card.p.audioConference; text:qsTr("Open the chat"); primary:true; onClicked:{ if(card.p.multi){ page.details=false; page.tab=0 } else biz.contact("open",card.p.uri,"") } }
+                                ActionButton { visible:page.tab!==1 && !card.p.multi && !card.p.audioConference && !!biz.data.media; text:qsTr("Call"); onClicked:biz.media("audio",card.p.uri) }
+                                ActionButton { visible:page.tab===2; text:qsTr("Delete the history"); onClicked:{ biz.clearCalls(card.p.uri); page.recent={} } }
+                                ActionButton { visible:page.tab!==1 && page.tab!==2 && !card.p.multi; text:qsTr("Add to a group"); onClicked:page.prompt("add",qsTr("Add to a group"),card.p.uri) }
+                                ActionButton { visible:page.tab!==1 && page.tab!==2 && !!card.p.contact; text:qsTr("Remove the contact"); onClicked:page.prompt("remove",qsTr("Remove from all groups?"),"") }
+                                ActionButton { visible:page.details && !card.p.multi; text:qsTr("Delete the conversation"); onClicked:page.prompt("delete",qsTr("Delete the conversation?"),"") }
+                                ActionButton { visible:!!card.p.multi; text:qsTr("Leave the chat"); onClicked:page.prompt("leave",qsTr("Leave the chat?"),"") }
                             }
                         }
                     }
@@ -102,7 +102,7 @@ Item {
                         Layout.topMargin:4
                         Layout.leftMargin:16
                         Layout.bottomMargin:4
-                        text:"Открыть звонок · "+biz.personFor(modelData.uri).title
+                        text:qsTr("Open the call · %1").arg(biz.personFor(modelData.uri).title)
                         onClicked:win.showCallWindow(modelData.key)
                     }
                 }
@@ -122,13 +122,13 @@ Item {
             spacing:12
             Caption { text:dialog.title; Layout.fillWidth:true; wrapMode:Text.Wrap; font.weight:Font.DemiBold }
             Field { id:entry; visible:["add","invite","join"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":"user@company.ru" }
-            Field { id:category; visible:dialog.kind==="add"; Layout.fillWidth:true; placeholderText:"Группа" }
+            Field { id:category; visible:dialog.kind==="add"; Layout.fillWidth:true; placeholderText:qsTr("Group") }
             RowLayout {
                 Layout.alignment:Qt.AlignRight
-                ActionButton { text:dialog.kind==="ask" && dialog.no?dialog.no:"Отмена"; onClicked:{ dialog.close(); if(dialog.kind==="ask") biz.answer(dialog.token,false) } }
+                ActionButton { text:dialog.kind==="ask" && dialog.no?dialog.no:qsTr("Cancel"); onClicked:{ dialog.close(); if(dialog.kind==="ask") biz.answer(dialog.token,false) } }
                 ActionButton {
                     objectName:"promptOk"
-                    text:dialog.kind==="ask" && dialog.yes?dialog.yes:"ОК"; primary:true
+                    text:dialog.kind==="ask" && dialog.yes?dialog.yes:qsTr("OK"); primary:true
                     onClicked:{
                         dialog.close()
                         let k=dialog.kind,t=dialog.targetId

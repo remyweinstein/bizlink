@@ -46,11 +46,11 @@ Flickable {
             Row {
                 topPadding:18; spacing:Math.min(26,(identity.width-130)/4)
                 component Tool: IconButton { implicitWidth:26; implicitHeight:22; tint:"white"; iconSize:22 }
-                Tool { glyph:"chat"; tip:"Сообщение"; onClicked:biz.contact("open",profile.p.uri,"") }
-                Tool { glyph:"video"; tip:"Видеозвонок"; enabled:!!biz.data.media; onClicked:profile.call("video") }
-                Tool { glyph:"call"; tip:"Позвонить"; enabled:!!biz.data.media; onClicked:profile.call("audio") }
-                Tool { glyph:"mail"; tip:"Написать письмо"; enabled:!!profile.email; onClicked:profile.mail() }
-                Tool { glyph:"team"; tip:"Групповой чат"; iconSize:29; onClicked:page.prompt("new","Создать групповой чат?","") }
+                Tool { glyph:"chat"; tip:qsTr("Message"); onClicked:biz.contact("open",profile.p.uri,"") }
+                Tool { glyph:"video"; tip:qsTr("Video call"); enabled:!!biz.data.media; onClicked:profile.call("video") }
+                Tool { glyph:"call"; tip:qsTr("Call"); enabled:!!biz.data.media; onClicked:profile.call("audio") }
+                Tool { glyph:"mail"; tip:qsTr("Write an email"); enabled:!!profile.email; onClicked:profile.mail() }
+                Tool { glyph:"team"; tip:qsTr("Group chat"); iconSize:29; onClicked:page.prompt("new",qsTr("Create a group chat?"),"") }
             }
         }
     }
@@ -58,10 +58,10 @@ Flickable {
         id:details; x:profile.width<550?18:72; y:header.height+26; width:profile.width-x-20; spacing:12
         Repeater {
             model:[
-                ["Эл. почта",profile.email,"mail"],["Рабочий",profile.phone("work_phone"),"phone"],
-                ["Мобильный",profile.phone("mobile_phone"),"phone"],["Компания",profile.f.company],
-                ["Отдел",profile.f.department],["Офис",profile.f.office],
-                ["Город",[profile.f.city,profile.f.country].filter(s=>!!s).join(", ")]
+                [qsTr("Email"),profile.email,"mail"],[qsTr("Work"),profile.phone("work_phone"),"phone"],
+                [qsTr("Mobile"),profile.phone("mobile_phone"),"phone"],[qsTr("Company"),profile.f.company],
+                [qsTr("Department"),profile.f.department],[qsTr("Office"),profile.f.office],
+                [qsTr("City"),[profile.f.city,profile.f.country].filter(s=>!!s).join(", ")]
             ].filter(r=>!!r[1])
             delegate:Row {
                 width:details.width; spacing:12
@@ -82,8 +82,8 @@ Flickable {
     TapHandler { acceptedButtons:Qt.RightButton; onTapped:actions.popup() }
     BizMenu {
         id:actions
-        MenuCommand { text:"Добавить в группу"; onTriggered:page.prompt("add","Добавить в группу",biz.selected) }
-        MenuCommand { text:"Удалить контакт"; enabled:!!profile.p.contact; onTriggered:page.prompt("remove","Удалить из всех групп?","") }
-        MenuCommand { text:"Удалить переписку"; onTriggered:page.prompt("delete","Удалить переписку?","") }
+        MenuCommand { text:qsTr("Add to a group"); onTriggered:page.prompt("add",qsTr("Add to a group"),biz.selected) }
+        MenuCommand { text:qsTr("Remove the contact"); enabled:!!profile.p.contact; onTriggered:page.prompt("remove",qsTr("Remove from all groups?"),"") }
+        MenuCommand { text:qsTr("Delete the conversation"); onTriggered:page.prompt("delete",qsTr("Delete the conversation?"),"") }
     }
 }

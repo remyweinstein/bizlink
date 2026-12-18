@@ -12,7 +12,7 @@ Rectangle {
         anchors.top:parent.top; anchors.topMargin:win.titleInset+8
         anchors.right:parent.right; anchors.rightMargin:12
         visible:!!biz.settings.debug && biz.log.length>0
-        glyph:"log"; tip:"Журнал протокола"; onClicked:win.openJournal()
+        glyph:"log"; tip:qsTr("Protocol log"); onClicked:win.openJournal()
     }
 
     Component.onCompleted: {
@@ -27,7 +27,7 @@ Rectangle {
         if (transport.currentIndex===1 && !host.text.trim()) {
             more.checked=true
             host.forceActiveFocus()
-            host.placeholderText="Укажите сервер TLS"
+            host.placeholderText=qsTr("Enter the TLS server")
             return
         }
         biz.login(address.text,loginName.text,password.text,transport.currentIndex===1?host.text:"",port.text || "5061")
@@ -113,14 +113,14 @@ Rectangle {
                 TapHandler { acceptedButtons:Qt.RightButton; onTapped:demoMenu.popup() }
                 BizMenu {
                     id:demoMenu
-                    MenuCommand { text:"Деморежим"; enabled:!view.busy; onTriggered:biz.startDemo() }
+                    MenuCommand { text:qsTr("Demo mode"); enabled:!view.busy; onTriggered:biz.startDemo() }
                 }
             }
             Column {
                 id:heading; anchors.horizontalCenter:parent.horizontalCenter
                 y:logo.y+logo.height+16; spacing:2
                 Caption { text:"BizLink"; font.pixelSize:17; font.weight:Font.DemiBold; anchors.horizontalCenter:parent.horizontalCenter }
-                Caption { text:"неофициальный клиент для Skype for Business Server"; color:win.sub; font.pixelSize:10; anchors.horizontalCenter:parent.horizontalCenter }
+                Caption { text:qsTr("unofficial client for Skype for Business Server"); color:win.sub; font.pixelSize:10; anchors.horizontalCenter:parent.horizontalCenter }
             }
             Rectangle {
                 id:card; width:380; height:fields.height
@@ -128,16 +128,16 @@ Rectangle {
                 color:win.dark?win.panel:"#edebeb"; border.color:view.line; border.width:1; radius:6
                 Column {
                     id:fields; width:parent.width-20; x:10; enabled:!view.busy
-                    Entry { id:address; label:"Адрес для входа"; placeholderText:"user@company.ru"; onAccepted:password.forceActiveFocus() }
-                    Entry { id:password; label:"Пароль"; echoMode:TextInput.Password; onAccepted:view.submit() }
+                    Entry { id:address; label:qsTr("Sign-in address"); placeholderText:"user@company.ru"; onAccepted:password.forceActiveFocus() }
+                    Entry { id:password; label:qsTr("Password"); echoMode:TextInput.Password; onAccepted:view.submit() }
                     Toggle {
-                        text:"Запомнить пароль и входить автоматически"
+                        text:qsTr("Remember the password and sign in automatically")
                         enabled:!!biz.settings.keychain; checked:!!biz.settings.remember
                         onToggled:biz.setting("remember",checked)
                     }
                     AbstractButton {
                         id:more; objectName:"advanced"; width:parent.width; height:37; checkable:true
-                        checked:true; text:"Дополнительно"
+                        checked:true; text:qsTr("Advanced")
                         contentItem:Caption { text:more.text; verticalAlignment:Text.AlignVCenter; color:more.visualFocus?win.blue:win.ink }
                         background:Item {
                             Rectangle { width:parent.width; height:1; color:view.line }
@@ -152,30 +152,30 @@ Rectangle {
                     }
                     Column {
                         visible:more.checked; width:parent.width
-                        Entry { id:loginName; label:"Имя пользователя"; placeholderText:"DOMAIN\\user"; onAccepted:view.submit() }
-                        Entry { id:host; label:"Сервер"; placeholderText:"автоопределение"; onTextEdited:transport.currentIndex=text.trim()?1:0; onAccepted:view.submit() }
-                        Entry { id:port; label:"Порт"; placeholderText:"5061"; validator:IntValidator {bottom:1; top:65535} onAccepted:view.submit() }
+                        Entry { id:loginName; label:qsTr("User name"); placeholderText:"DOMAIN\\user"; onAccepted:view.submit() }
+                        Entry { id:host; label:qsTr("Server"); placeholderText:qsTr("auto-discovery"); onTextEdited:transport.currentIndex=text.trim()?1:0; onAccepted:view.submit() }
+                        Entry { id:port; label:qsTr("Port"); placeholderText:"5061"; validator:IntValidator {bottom:1; top:65535} onAccepted:view.submit() }
                         Choice {
-                            id:transport; label:"Транспорт"; model:["Авто","TLS"]
+                            id:transport; label:qsTr("Transport"); model:[qsTr("Auto"),"TLS"]
                             onActivated:{
-                                if (currentIndex===0) { host.clear(); host.placeholderText="автоопределение" }
+                                if (currentIndex===0) { host.clear(); host.placeholderText=qsTr("auto-discovery") }
                                 else host.forceActiveFocus()
                             }
-                            ToolTip.visible:hovered; ToolTip.text:"Авто — поиск сервера по домену. Для ручной настройки TLS укажите сервер."
+                            ToolTip.visible:hovered; ToolTip.text:qsTr("Auto finds the server by the domain. To set up TLS by hand, enter the server.")
                         }
                         Choice {
-                            label:"Аутентификация"; model:["NTLM","TLS-DSK","Авто"]
+                            label:qsTr("Authentication"); model:["NTLM","TLS-DSK",qsTr("Auto")]
                             currentIndex:[2,5,6].indexOf(Number(biz.settings.auth||2))
                             onActivated:biz.setting("auth",[2,5,6][currentIndex])
                         }
-                        Toggle { text:"Подробный журнал протокола"; checked:!!biz.settings.debug; onToggled:biz.setting("debug",checked) }
+                        Toggle { text:qsTr("Detailed protocol log"); checked:!!biz.settings.debug; onToggled:biz.setting("debug",checked) }
                     }
                 }
             }
             AbstractButton {
                 id:submitButton; objectName:"login"; width:136; height:28
                 anchors.horizontalCenter:parent.horizontalCenter; anchors.bottom:parent.bottom; anchors.bottomMargin:31
-                text:view.busy?"Отменить":"Войти"
+                text:view.busy?qsTr("Cancel"):qsTr("Sign in")
                 contentItem:Caption { text:submitButton.text; color:"white"; horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter }
                 background:Rectangle {
                     radius:6; border.width:submitButton.visualFocus?2:0; border.color:"#85c1ff"
