@@ -143,17 +143,4 @@ Item {
             }
         }
     }
-    Popup {
-        id:journal; anchors.centerIn:parent; width:page.width*.84; height:page.height*.8; modal:true
-        contentItem:ColumnLayout {
-            RowLayout {
-                Caption { text:"Журнал протокола"; font.bold:true; Layout.fillWidth:true }
-                IconButton { glyph:"close"; onClicked:journal.close() }
-            }
-            ScrollView {
-                Layout.fillWidth:true; Layout.fillHeight:true
-                TextArea { text:biz.log.join("\n"); readOnly:true; textFormat:TextEdit.PlainText; selectByMouse:true; color:win.ink; wrapMode:TextEdit.Wrap }
-            }
-        }
-    }
 }

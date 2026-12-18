@@ -5,6 +5,11 @@
 #include "GlyphImageProvider.h"
 #include "Calendar.h"
 #include "FilePolicy.h"
+#include "Updates.h"
+#include <QJsonArray>
+#include <QCryptographicHash>
+#include <QProcess>
+#include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickItem>
@@ -42,6 +47,7 @@ private Q_SLOTS:
         // Keep the user's sipe.log, history and wallpapers out of the tests.
         QVERIFY(logs.isValid());
         qputenv("BIZLINK_LOG_DIR",logs.path().toUtf8());
+        qputenv("BIZLINK_NO_UPDATE_CHECK","1");
         QStandardPaths::setTestModeEnabled(true);
     }
 
@@ -455,6 +461,121 @@ private Q_SLOTS:
         QCOMPARE(client.dataSize(5LL*1024*1024*1024).section(QChar(0x00a0),1),QString("ГБ"));
     }
 
+    void updateCheck()
+    {
+        QCOMPARE(Updates::compare("0.6.5","0.6.5"),0);
+        QCOMPARE(Updates::compare("v0.6.10","0.6.9"),1);
+        QCOMPARE(Updates::compare("0.7","0.6.9"),1);
+        QCOMPARE(Updates::compare("1.0.0-beta","1.0.1"),-1);
+
+        QTemporaryDir preferences;
+        QVERIFY(preferences.isValid());
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+        QCoreApplication::setOrganizationName("BizLinkUpdateTest");
+        Updates updates;
+        QVERIFY(updates.automatic());
+        auto release=[](QString tag) {
+            QJsonArray assets;
+            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64.deb"}) {
+                auto file=QString(name).arg(tag.mid(1));
+                assets.append(QJsonObject{{"name",file},{"browser_download_url","https://example.org/"+file}});
+            }
+            return QJsonObject{{"tag_name",tag},{"html_url","https://example.org/"+tag},{"assets",assets}};
+        };
+        updates.apply(release("v"+updates.current()));
+        QCOMPARE(updates.state(),QString("latest"));
+        QVERIFY(!updates.banner());
+
+        updates.apply(release("v99.0.0"));
+        QCOMPARE(updates.state(),QString("available"));
+        QCOMPARE(updates.latest(),QString("99.0.0"));
+        QVERIFY(updates.asset().endsWith(Updates::platformSuffix()));
+        QVERIFY(updates.asset().contains("99.0.0"));
+        QVERIFY(updates.banner());
+        updates.dismiss();
+        QVERIFY(!updates.banner());
+        updates.apply(release("v99.0.1"));
+        QVERIFY(updates.banner());
+
+        // A release without a file for this system still counts, the page opens instead.
+        updates.apply(QJsonObject{{"tag_name","v100.0.0"},{"html_url","https://example.org/r"}});
+        QCOMPARE(updates.state(),QString("available"));
+        QVERIFY(updates.asset().isEmpty());
+        updates.setAutomatic(false);
+        QVERIFY(!updates.automatic());
+    }
+
+#ifdef Q_OS_MACOS
+    // Download, checksum, unpack and hand-over to the installer, against a local "GitHub".
+    void updateInstall()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        auto bundle=[&](QString dir,QString mark) {
+            QDir().mkpath(dir+"/BizLink.app/Contents/MacOS");
+            QFile exe(dir+"/BizLink.app/Contents/MacOS/BizLink");
+            QVERIFY(exe.open(QIODevice::WriteOnly));
+            exe.write(("#!/bin/sh\necho "+mark+"\n").toUtf8());
+        };
+        bundle(root.path()+"/Apps","old");
+        bundle(root.path()+"/build","new");
+        const auto zip=root.filePath("BizLink-99.0.0-macos-arm64.zip");
+        QCOMPARE(QProcess::execute("/usr/bin/ditto",{"-c","-k","--keepParent",root.path()+"/build/BizLink.app",zip}),0);
+        QFile zipFile(zip);
+        QVERIFY(zipFile.open(QIODevice::ReadOnly));
+        const auto archive=zipFile.readAll();
+        QString sum=QCryptographicHash::hash(archive,QCryptographicHash::Sha256).toHex();
+
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto base=QString("http://127.0.0.1:%1").arg(server.serverPort());
+        QByteArray release;
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            auto socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                const auto request=socket->readAll();
+                const auto body=request.startsWith("GET /release")?release:archive;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+                socket->disconnectFromHost();
+            });
+        });
+        auto publish=[&](QString digest) {
+            QJsonObject asset{{"name","BizLink-99.0.0-macos-arm64.zip"},{"browser_download_url",base+"/file"},{"digest","sha256:"+digest}};
+            release=QJsonDocument(QJsonObject{{"tag_name","v99.0.0"},{"html_url",base},{"assets",QJsonArray{asset}}}).toJson();
+        };
+        qputenv("BIZLINK_UPDATE_URL",(base+"/release").toUtf8());
+        qputenv("BIZLINK_UPDATE_TARGET",(root.path()+"/Apps/BizLink.app").toUtf8());
+        Updates updates;
+        QSignalSpy restart(&updates,&Updates::restartRequested);
+
+        // A file that does not match the published checksum is not installed.
+        publish(QString(64,'0'));
+        updates.check();
+        QTRY_COMPARE(updates.state(),QString("available"));
+        QVERIFY(updates.canInstall());
+        updates.install();
+        QTRY_VERIFY(updates.error().contains("контрольная сумма"));
+        QCOMPARE(updates.state(),QString("available"));
+        QVERIFY(!QFileInfo::exists(root.path()+"/Apps/.BizLink-update"));
+        QCOMPARE(restart.count(),0);
+
+        publish(sum);
+        updates.check();
+        QTRY_COMPARE(updates.state(),QString("available"));
+        updates.install();
+        QTRY_COMPARE_WITH_TIMEOUT(restart.count(),1,10000);
+        QCOMPARE(updates.state(),QString("installing"));
+        QVERIFY(QFileInfo::exists(root.path()+"/Apps/.BizLink-update/new/BizLink.app/Contents/MacOS/BizLink"));
+        QVERIFY(QFileInfo::exists(root.path()+"/Apps/.BizLink-update/install.sh"));
+        qunsetenv("BIZLINK_UPDATE_URL");
+        qunsetenv("BIZLINK_UPDATE_TARGET");
+        // The installer waits for this test process; keep its files for the shell check, if asked.
+        root.setAutoRemove(!qEnvironmentVariableIsSet("BIZLINK_KEEP_UPDATE_TEST"));
+        if (!root.autoRemove()) qInfo("update test files: %s", qPrintable(root.path()));
+    }
+#endif
+
     void interaction()
     {
         QQuickStyle::setStyle("Basic");
@@ -467,9 +588,11 @@ private Q_SLOTS:
         client.setting("look","light");
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
         qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        Updates updates; // outlives the QML engine that uses it
         QQmlApplicationEngine engine;
         engine.addImageProvider("glyphs", new GlyphImageProvider);
         engine.rootContext()->setContextProperty("biz", &client);
+        engine.rootContext()->setContextProperty("updates", &updates);
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -952,7 +1075,7 @@ private Q_SLOTS:
             Q_EMIT client.peopleChanged();
             const QString expected=(status==1 || status==2)?"tick":
                 (status==3 || status==7 || status==8 || status==9)?"clock":
-                (status==6 || status==16)?"minus":"";
+                (status==6 || status==16 || status==17)?"minus":"";
             QCOMPARE(badge->property("mark").toString(),expected);
 #ifdef SFB_QT_MAC
             QTRY_VERIFY_WITH_TIMEOUT(badge->property("nativeReady").toBool(),1000);
@@ -1024,11 +1147,41 @@ private Q_SLOTS:
             click(item("themeCard_none"));
             QTRY_VERIFY(!wallpaper->isVisible());
             QCOMPARE(window->property("mine").value<QColor>(),QColor("#398aff"));
+            // Updates: the version, a check button and, for a newer release, the download.
+            QTRY_VERIFY(item("updateAction"));
+            QVERIFY(item("appVersion")->property("text").toString().endsWith(updates.current()));
+            QCOMPARE(item("updateAction")->property("text").toString(),QString("Проверить"));
+            QVERIFY(!item("updateBanner")->isVisible());
+            updates.apply(QJsonObject{{"tag_name","v99.0.0"},{"html_url","https://example.org/r"}});
+            QTRY_COMPARE(item("updateAction")->property("text").toString(),QString("Скачать"));
+            QVERIFY(item("updateNotes")->isVisible());
+            capture("settings-update");
             click(item("closeSettings"));
+            QTRY_VERIFY(item("updateBanner")->isVisible());
+            capture("update-banner");
+            updates.dismiss();
+            QTRY_VERIFY(!item("updateBanner")->isVisible());
             client.setting("messageFont",13);
             capture("themed-chat-reset");
         }
         QVERIFY(!item("logoutButton"));
+        // Help menu: About shows the version, the protocol log has moved here from the sidebar.
+        auto about=window->findChild<QObject*>("aboutAction");
+        QVERIFY(about);
+        QMetaObject::invokeMethod(about,"trigger");
+        QTRY_VERIFY(item("aboutVersion") && item("aboutVersion")->isVisible());
+        QCOMPARE(item("aboutVersion")->property("text").toString(),"Версия "+updates.current());
+        capture("about");
+        click(item("aboutClose"));
+        QTRY_VERIFY(!item("aboutVersion"));
+        auto journalAction=window->findChild<QObject*>("journalAction");
+        QVERIFY(journalAction);
+        QMetaObject::invokeMethod(journalAction,"trigger");
+        auto journal=window->findChild<QObject*>("journal");
+        QVERIFY(journal);
+        QTRY_VERIFY(journal->property("visible").toBool());
+        QMetaObject::invokeMethod(journal,"close");
+        QTRY_VERIFY(!journal->property("visible").toBool());
         auto logout=window->findChild<QObject*>("logoutAction");
         QVERIFY(logout);
         QVERIFY(logout->property("enabled").toBool());

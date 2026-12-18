@@ -18,3 +18,7 @@ gssize sipe_backend_ft_write(struct sipe_file_transfer *ft, const guchar *data, 
 gboolean sipe_backend_ft_is_incoming(struct sipe_file_transfer *ft) { return FALSE; }
 gboolean sipe_backend_fd_is_valid(struct sipe_backend_fd *fd) { return FALSE; }
 void sipe_backend_fd_free(struct sipe_backend_fd *fd) {}
+
+/* No calls in this build, so never presenting. With calls, sfb-media.c answers. */
+#include "sipe-appshare.h"
+sipe_appshare_role sipe_appshare_get_role(struct sipe_media_call *call) { return SIPE_APPSHARE_ROLE_NONE; }

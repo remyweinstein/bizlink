@@ -79,6 +79,11 @@ Portable CLI:
   register concurrently with the Swift app on the same host.
 - src/core/sipe-notify.c and sipe-ocs2007.c: empty note bodies may have
   no XML text. Preserve NULL instead of passing it to g_markup_escape_text.
+- src/core/sipe-notify.c: pass the contact's activity token to
+  sipe_ocs2007_status_from_legacy_availability, so a contact on the phone,
+  in a conference or presenting keeps that status instead of Busy / DND.
+  The presenter role for our own screen sharing (VbSS) comes from
+  sipe_appshare_get_role in Sources/CSipe/backend/sfb-media.c.
 - src/core/sipe-im.c: guard optional content types for ordinary text messages.
   SFB_PORTABLE reports positive SIP responses to an IM in INVITE or MESSAGE.
 

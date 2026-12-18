@@ -7,6 +7,7 @@
 #endif
 #include <QQuickWindow>
 #include "Client.h"
+#include "Updates.h"
 #include "CallSounds.h"
 #include "VideoSurface.h"
 #include "ThreadModel.h"
@@ -52,6 +53,7 @@ int main(int argc, char **argv)
 #endif
     app.setApplicationName("BizLink");
     app.setApplicationDisplayName("BizLink");
+    app.setApplicationVersion(QStringLiteral(BIZLINK_VERSION));
     QQuickStyle::setStyle("Basic");
     CallSounds callSounds;
     Client client;
@@ -60,9 +62,11 @@ int main(int argc, char **argv)
     QObject::connect(&client,&Client::stateChanged,&app,syncCallSounds);
     qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
     qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+    Updates updates; // outlives the QML engine that uses it
     QQmlApplicationEngine engine;
     engine.addImageProvider("glyphs", new GlyphImageProvider);
     engine.rootContext()->setContextProperty("biz", &client);
+    engine.rootContext()->setContextProperty("updates", &updates);
     if (app.arguments().contains("--demo")) client.startDemo();
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;

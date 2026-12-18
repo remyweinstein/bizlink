@@ -6,7 +6,7 @@ Item {
     property int status:0
     implicitWidth:15; implicitHeight:15
     readonly property string mark:[1,2].includes(status)?"tick":
-        [3,7,8,9].includes(status)?"clock":[6,16].includes(status)?"minus":""
+        [3,7,8,9].includes(status)?"clock":[6,16,17].includes(status)?"minus":""
     readonly property color tone:[1,2].includes(status)?"#5cb838":
         [4,5,12,13,14].includes(status)?"#db382e":
         [6,16,17].includes(status)?"#990000":

@@ -816,6 +816,7 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 			const sipe_xml *xn_meeting_location;
 			const gchar *legacy_activity;
 			const gchar *last_active_attr;
+			const gchar *activity_token = NULL;
 
 			xn_node = sipe_xml_child(xn_category, "state");
 			if (!xn_node) continue;
@@ -843,6 +844,8 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 			if (xn_activity) {
 				const char *token = sipe_xml_attribute(xn_activity, "token");
 				const sipe_xml *xn_custom = sipe_xml_child(xn_activity, "custom");
+
+				activity_token = token;
 
 				/* from token */
 				if (!is_empty(token)) {
@@ -885,7 +888,10 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 				g_free(meeting_location);
 			}
 
-			status = sipe_ocs2007_status_from_legacy_availability(availability, NULL);
+			/* SfbMac patch: pass the activity token, so a contact in a call,
+			 * in a conference or presenting keeps that status instead of
+			 * plain Busy / Do not disturb. */
+			status = sipe_ocs2007_status_from_legacy_availability(availability, activity_token);
 			legacy_activity = sipe_ocs2007_legacy_activity_description(availability);
 			if (sbuddy->activity && legacy_activity) {
 				gchar *tmp2 = sbuddy->activity;

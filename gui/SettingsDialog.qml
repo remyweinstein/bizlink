@@ -163,6 +163,63 @@ Popup {
                     }
                 }
             }
+            Heading { text:"Обновления" }
+            Section {
+                RowLayout {
+                    Layout.fillWidth:true; spacing:10
+                    ColumnLayout {
+                        spacing:1; Layout.fillWidth:true; Layout.minimumWidth:0
+                        Caption { objectName:"appVersion"; text:"BizLink "+updates.current; font.pixelSize:13 }
+                        Caption {
+                            objectName:"updateStatus"; Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11
+                            color:updates.error?"#ff9500":updates.state==="available"?win.blue:win.sub
+                            text:updates.state==="checking"?"Проверка…"
+                                :updates.state==="downloading"?"Загрузка версии "+updates.latest+"… "+Math.round(updates.progress*100)+"%"
+                                :updates.state==="installing"?"Установка версии "+updates.latest+"…"
+                                :updates.state==="available"?(updates.error?updates.error+" ":"")+"Доступна версия "+updates.latest+(updates.asset?"":" (файла для этой системы нет, откроется страница релиза)")
+                                :updates.state==="latest"?"Установлена последняя версия"+(updates.checked?" · проверено в "+updates.checked:"")
+                                :updates.state==="error"?updates.error
+                                :"Новые версии публикуются в релизах GitHub"
+                        }
+                    }
+                    BusyIndicator { visible:updates.state==="checking"||updates.state==="installing"; running:visible; Layout.preferredWidth:22; Layout.preferredHeight:22 }
+                    ActionButton { objectName:"updateNotes"; visible:updates.state==="available"; text:"Что нового"; onClicked:updates.openRelease() }
+                    ActionButton { objectName:"updateCancel"; visible:updates.state==="downloading"; text:"Отмена"; onClicked:updates.cancel() }
+                    ActionButton {
+                        objectName:"updateAction"
+                        visible:updates.state!=="downloading" && updates.state!=="installing"
+                        primary:updates.state==="available"
+                        text:updates.state==="available"?(updates.canInstall?"Установить…":"Скачать"):"Проверить"
+                        enabled:updates.state!=="checking"
+                        onClicked:updates.state==="available"?win.installUpdate():updates.check()
+                    }
+                }
+                Rectangle {
+                    objectName:"updateProgress"
+                    visible:updates.state==="downloading"
+                    Layout.fillWidth:true; height:4; radius:2; color:win.line
+                    Rectangle { width:parent.width*updates.progress; height:parent.height; radius:2; color:win.blue }
+                }
+                Rectangle { Layout.fillWidth:true; height:1; color:win.line }
+                CheckBox {
+                    id:autoUpdates; objectName:"autoUpdates"
+                    text:"Проверять обновления автоматически"
+                    padding:2; spacing:10
+                    checked:updates.automatic
+                    onToggled:updates.automatic=checked
+                    indicator:Rectangle {
+                        x:autoUpdates.leftPadding; y:autoUpdates.topPadding+(autoUpdates.availableHeight-height)/2
+                        width:18; height:18; radius:5
+                        color:autoUpdates.checked?win.blue:"transparent"
+                        border.width:2; border.color:autoUpdates.checked?win.blue:win.line
+                        Glyph { anchors.centerIn:parent; width:12; height:12; name:"tick"; tint:"white"; visible:autoUpdates.checked }
+                    }
+                    contentItem:Caption {
+                        leftPadding:autoUpdates.indicator.width+autoUpdates.spacing
+                        text:autoUpdates.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
+                    }
+                }
+            }
         }
     }
 }

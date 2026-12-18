@@ -158,10 +158,6 @@ Item {
                     }
                 }
             }
-            RowLayout {
-                Layout.alignment:Qt.AlignTop; spacing:1
-                IconButton { glyph:"log"; iconSize:17; implicitWidth:24; implicitHeight:24; tip:"Журнал протокола"; onClicked:journal.open() }
-            }
         }
         Field {
             Layout.leftMargin:12; Layout.rightMargin:12; Layout.topMargin:3; Layout.bottomMargin:9
@@ -307,6 +303,22 @@ Item {
             IconButton { glyph:"reload"; tip:"Обновить"; onClicked:biz.refreshCalendar() }
         }
         ActionButton { visible:page.tab===2; Layout.margins:10; text:"Очистить журнал"; onClicked:page.prompt("clear","Очистить журнал звонков?","") }
+        Rectangle {
+            objectName:"updateBanner"
+            visible:updates.banner; Layout.fillWidth:true; implicitHeight:Math.max(31,updateText.implicitHeight+16); color:"#1a007aff"
+            Caption { x:9; y:7; text:"↓"; color:win.blue; font.bold:true }
+            Caption {
+                id:updateText; x:31; y:8; width:parent.width-60; wrapMode:Text.Wrap; font.pixelSize:10
+                textFormat:Text.StyledText; linkColor:win.blue
+                text:updates.state==="downloading"?"Загрузка версии "+updates.latest+"… "+Math.round(updates.progress*100)+"%"
+                    :updates.state==="installing"?"Установка версии "+updates.latest+"…"
+                    :"Доступна версия "+updates.latest+". <a href=\"get\">"+(updates.canInstall?"Установить":"Скачать")+"</a> · <a href=\"notes\">Что нового</a>"
+                    +(updates.error?"<br>"+updates.error:"")
+                onLinkActivated:(link)=>link==="get"?win.installUpdate():updates.openRelease()
+                HoverHandler { cursorShape:updateText.hoveredLink?Qt.PointingHandCursor:Qt.ArrowCursor }
+            }
+            IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:"Скрыть до следующей версии"; onClicked:updates.dismiss() }
+        }
         Rectangle {
             visible:!!biz.error; Layout.fillWidth:true; implicitHeight:Math.max(31,notice.implicitHeight+16); color:"#19ff9500"
             Caption { x:9; y:7; text:"ⓘ"; color:"#ff9500" }

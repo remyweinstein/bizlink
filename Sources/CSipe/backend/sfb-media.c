@@ -19,6 +19,7 @@
 #include "sfb-private.h"
 #include "sfb-audio.h"
 #include "sfb-g722.h"
+#include "sipe-appshare.h"
 
 #include <agent.h>
 #include <debug.h>
@@ -356,6 +357,17 @@ static void call_event(struct sipe_backend_media *m, sfb_call_state state, const
 	SIPE_DEBUG_INFO("media: call %s state %d%s%s", m->with ? m->with : "?", (int) state,
 			msg ? ": " : "", msg ? msg : "");
 	sfb_emit(m->client, SFB_EV_CALL, m->with, msg, NULL, NULL, state, m->share ? 1 : 0, m->call);
+}
+
+/* Our screen sharing (VbSS) is a media call with an applicationsharing line.
+ * The presence code asks for the role: while we present, it publishes
+ * "Presenting" (availability 9000, Do not disturb) for the call, and the
+ * previous status comes back when the call ends. */
+sipe_appshare_role sipe_appshare_get_role(struct sipe_media_call *call)
+{
+	struct sipe_backend_media *m = call ? call->backend_private : NULL;
+	if (!m || !m->share) return SIPE_APPSHARE_ROLE_NONE;
+	return m->initiator ? SIPE_APPSHARE_ROLE_PRESENTER : SIPE_APPSHARE_ROLE_VIEWER;
 }
 
 /* sharing call: active once accepted and the video stream has its pair */

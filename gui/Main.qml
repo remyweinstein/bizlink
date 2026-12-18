@@ -15,7 +15,7 @@ ApplicationWindow {
     readonly property color line: dark ? "#414144" : "#d3d3d3"
     palette.text: ink; palette.buttonText: ink; palette.windowText: ink
     palette.window: panel; palette.base: paper; palette.button: panel; palette.highlight: blue
-    function activity(n) { return ["Неизвестно","В сети","В сети","Нет на месте","Занят","Занят","Не беспокоить","Скоро вернусь","Нет на месте","Нет на месте","Не в сети","Не в сети","Разговаривает","На конференции","На собрании","Вне офиса","Не беспокоить","Презентует"][n] || "Неизвестно" }
+    function activity(n) { return ["Неизвестно","В сети","В сети","Нет на месте","Занят","Занят","Не беспокоить","Скоро вернусь","Нет на месте","Нет на месте","Не в сети","Не в сети","Говорю по телефону","На конференции","На собрании","Вне офиса","Не беспокоить","Не беспокоить · демонстрация"][n] || "Неизвестно" }
     readonly property int titleInset: Qt.platform.os==="osx" ? 25 : 0
     readonly property color canvas: dark ? paper : "#f0eeee"
     readonly property color muted: dark ? "#949499" : "#b2b1b2"
@@ -27,6 +27,106 @@ ApplicationWindow {
     readonly property int messageFont: Math.max(11, Math.min(20, Number(biz.settings.messageFont) || 13))
     function openSettings() { settingsDialog.open() }
     SettingsDialog { id: settingsDialog }
+    // Install the newer release after asking; without auto-install, open the file.
+    function installUpdate() {
+        if (updates.canInstall) updateConfirm.open()
+        else updates.download()
+    }
+    Popup {
+        id: updateConfirm
+        objectName: "updateConfirm"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true; width: 380; padding: 20
+        closePolicy: Popup.CloseOnEscape
+        background: Rectangle { radius: 14; color: win.panel; border.color: win.line }
+        contentItem: Column {
+            spacing: 12
+            Caption {
+                width: parent.width; wrapMode: Text.Wrap; font.weight: Font.DemiBold; font.pixelSize: 14
+                text: "Установить версию " + updates.latest + " и перезапустить?"
+            }
+            Caption {
+                width: parent.width; wrapMode: Text.Wrap; color: win.sub
+                text: "BizLink скачает " + updates.asset + " с GitHub, проверит контрольную сумму и заменит текущую версию " + updates.current + "."
+                      + (Qt.platform.os === "linux" ? " Система попросит пароль администратора." : "")
+                      + (biz.data.calls && biz.data.calls.length ? " Текущий звонок будет завершён." : "")
+            }
+            Row {
+                anchors.right: parent.right; spacing: 8
+                ActionButton { text: "Что нового"; onClicked: updates.openRelease() }
+                ActionButton { objectName: "updateLater"; text: "Позже"; onClicked: updateConfirm.close() }
+                ActionButton {
+                    objectName: "updateInstall"; text: "Установить"; primary: true
+                    onClicked: { updateConfirm.close(); updates.install() }
+                }
+            }
+        }
+    }
+    function openJournal() { journal.open() }
+    Popup {
+        id: journal
+        objectName: "journal"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        width: parent ? parent.width*.84 : 600; height: parent ? parent.height*.8 : 400
+        modal: true
+        contentItem: Column {
+            spacing: 6
+            Row {
+                width: parent.width
+                Caption { text: "Журнал протокола"; font.bold: true; width: parent.width - 28 }
+                IconButton { glyph: "close"; tip: "Закрыть"; onClicked: journal.close() }
+            }
+            ScrollView {
+                width: parent.width; height: parent.height - 34
+                TextArea { text: biz.log.join("\n"); readOnly: true; textFormat: TextEdit.PlainText; selectByMouse: true; color: win.ink; wrapMode: TextEdit.Wrap }
+            }
+        }
+    }
+    Popup {
+        id: aboutDialog
+        objectName: "aboutDialog"
+        parent: Overlay.overlay
+        anchors.centerIn: parent
+        modal: true; width: 360; padding: 24
+        closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+        background: Rectangle { radius: 14; color: win.panel; border.color: win.line }
+        contentItem: Column {
+            spacing: 10
+            Image {
+                anchors.horizontalCenter: parent.horizontalCenter
+                width: 96; height: 96; sourceSize: Qt.size(192, 192); smooth: true
+                source: Qt.platform.os === "windows" ? "qrc:/BizLink.ico" : "qrc:/icon_128x128.png"
+            }
+            Caption { anchors.horizontalCenter: parent.horizontalCenter; text: "BizLink"; font.pixelSize: 20; font.weight: Font.DemiBold }
+            Caption { objectName: "aboutVersion"; anchors.horizontalCenter: parent.horizontalCenter; text: "Версия " + updates.current; color: win.sub }
+            Caption {
+                width: parent.width; wrapMode: Text.Wrap; horizontalAlignment: Text.AlignHCenter; color: win.sub; font.pixelSize: 12
+                text: "Неофициальный клиент Skype for Business Server для macOS, Windows и Ubuntu. Основан на SIPE и Qt. Лицензия GPLv2+."
+            }
+            Caption {
+                width: parent.width; horizontalAlignment: Text.AlignHCenter; font.pixelSize: 12
+                textFormat: Text.StyledText; linkColor: win.blue
+                text: "<a href=\"https://github.com/remyweinstein/bizlink\">GitHub</a> · <a href=\"https://github.com/remyweinstein/bizlink/releases\">Все версии</a> · <a href=\"https://github.com/remyweinstein/bizlink/issues\">Сообщить о проблеме</a>"
+                onLinkActivated: (link) => Qt.openUrlExternally(link)
+                HoverHandler { cursorShape: parent.hoveredLink ? Qt.PointingHandCursor : Qt.ArrowCursor }
+            }
+            Row {
+                anchors.horizontalCenter: parent.horizontalCenter; spacing: 8; topPadding: 6
+                ActionButton { text: "Проверить обновления"; onClicked: { aboutDialog.close(); updates.check(); win.openSettings() } }
+                ActionButton { objectName: "aboutClose"; text: "Закрыть"; primary: true; onClicked: aboutDialog.close() }
+            }
+        }
+    }
+    Connections {
+        target: updates
+        // The new version is in place: leave the way closing the window does.
+        function onRestartRequested() {
+            if (biz.state === "online" && !biz.demo) { win.exitAfterLogout = true; biz.logout(false) }
+            else Qt.quit()
+        }
+    }
     readonly property bool signedIn: biz.state === "online" || biz.state === "retry"
     // A menu choice that stays in step with the setting after it is picked.
     component Choice: MenuItem {
@@ -61,6 +161,26 @@ ApplicationWindow {
                 objectName: "settingsAction"; text: "Настройки…"
                 shortcut: StandardKey.Preferences
                 onTriggered: win.openSettings()
+            }
+        }
+        Menu {
+            title: "Справка"
+            Action {
+                objectName: "aboutAction"; text: "О BizLink"
+                onTriggered: aboutDialog.open()
+            }
+            Action {
+                objectName: "journalAction"; text: "Журнал протокола"
+                onTriggered: win.openJournal()
+            }
+            MenuSeparator {}
+            Action {
+                objectName: "checkUpdatesAction"; text: "Проверить обновления…"
+                onTriggered: { updates.check(); win.openSettings() }
+            }
+            Action {
+                text: "Все версии на GitHub"
+                onTriggered: Qt.openUrlExternally("https://github.com/remyweinstein/bizlink/releases")
             }
         }
     }

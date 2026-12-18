@@ -1,0 +1,398 @@
+// GPLv2+
+#include "Updates.h"
+#include <QCoreApplication>
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSettings>
+#include <QStandardPaths>
+#include <QSysInfo>
+#include <QTemporaryFile>
+#include <QTime>
+#include <QUrl>
+
+#ifndef BIZLINK_VERSION
+#define BIZLINK_VERSION "0.0.0"
+#endif
+
+namespace {
+const char *project = "https://github.com/remyweinstein/bizlink";
+
+QUrl feed()
+{
+    // Another feed (a fork, a local test server) can be given in the environment.
+    const auto custom = qEnvironmentVariable("BIZLINK_UPDATE_URL");
+    return QUrl(custom.isEmpty() ? QStringLiteral("https://api.github.com/repos/remyweinstein/bizlink/releases/latest")
+                                 : custom);
+}
+
+bool writable(const QString &dir)
+{
+    // QFileInfo::isWritable does not see ACLs on Windows: try it.
+    QTemporaryFile probe(dir + "/.bizlink-XXXXXX");
+    return probe.open();
+}
+
+// Replaces the application once this process has ended, then starts the new one.
+// Arguments: process id, the unpacked new application, the application to replace.
+const char *macHelper = R"sh(#!/bin/sh
+pid=$1 new=$2 app=$3 work=$4
+while kill -0 "$pid" 2>/dev/null; do sleep 0.3; done
+old="$app.old-$$"
+if mv "$app" "$old"; then
+    if mv "$new" "$app"; then rm -rf "$old"; else mv "$old" "$app"; fi
+fi
+rm -rf "$work"
+open "$app"
+)sh";
+
+const char *windowsHelper = R"ps(param($procId, $new, $app, $work)
+try { Wait-Process -Id $procId -Timeout 120 -ErrorAction Stop } catch {}
+$old = "$app.old"
+Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+$moved = $false
+for ($i = 0; $i -lt 40 -and -not $moved; $i++) {
+    try { Rename-Item -LiteralPath $app -NewName (Split-Path $old -Leaf) -ErrorAction Stop; $moved = $true }
+    catch { Start-Sleep -Milliseconds 500 }
+}
+if ($moved) {
+    try { Move-Item -LiteralPath $new -Destination $app -ErrorAction Stop; Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
+    catch { Rename-Item -LiteralPath $old -NewName (Split-Path $app -Leaf) }
+}
+Start-Process -FilePath (Join-Path $app 'BizLink.exe')
+Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+)ps";
+}
+
+Updates::Updates(QObject *parent) : QObject(parent)
+{
+    // First check soon after start, then twice a day while the app runs.
+    timer.setSingleShot(true);
+    connect(&timer, &QTimer::timeout, this, [this] {
+        if (automatic() && (status == "idle" || status == "latest" || status == "available" || status == "error")) check();
+        timer.start(12 * 3600 * 1000);
+    });
+    if (!qEnvironmentVariableIsSet("BIZLINK_NO_UPDATE_CHECK")) timer.start(15 * 1000);
+}
+
+Updates::~Updates()
+{
+    if (transfer) transfer->abort();
+}
+
+QString Updates::current() const { return QStringLiteral(BIZLINK_VERSION); }
+
+bool Updates::automatic() const { return QSettings().value("updates/automatic", true).toBool(); }
+
+void Updates::setAutomatic(bool on)
+{
+    if (on == automatic()) return;
+    QSettings().setValue("updates/automatic", on);
+    Q_EMIT changed();
+    if (on && status == "idle") check();
+}
+
+bool Updates::banner() const
+{
+    return (status == "available" || status == "downloading" || status == "installing")
+        && QSettings().value("updates/dismissed").toString() != version;
+}
+
+int Updates::compare(const QString &a, const QString &b)
+{
+    // 1.2.10 > 1.2.9; a leading "v" and a "-suffix" are ignored.
+    static const QRegularExpression strip("^[vV]|[-+].*$");
+    auto x = QString(a).remove(strip).split('.'), y = QString(b).remove(strip).split('.');
+    for (int i = 0; i < qMax(x.size(), y.size()); ++i) {
+        const int m = i < x.size() ? x[i].toInt() : 0, n = i < y.size() ? y[i].toInt() : 0;
+        if (m != n) return m < n ? -1 : 1;
+    }
+    return 0;
+}
+
+QString Updates::platformSuffix()
+{
+#if defined(Q_OS_MACOS)
+    return QStringLiteral("-macos-arm64.zip");
+#elif defined(Q_OS_WIN)
+    return QStringLiteral("-windows-x64.zip");
+#else
+    return QSysInfo::currentCpuArchitecture() == "x86_64" ? QStringLiteral("_amd64.deb")
+                                                          : QStringLiteral("_%1.deb").arg(QSysInfo::currentCpuArchitecture());
+#endif
+}
+
+// What an update replaces: the .app bundle, the portable folder or the packaged binary.
+QString Updates::target() const
+{
+    // Tests install into a copy instead of the running application.
+    if (qEnvironmentVariableIsSet("BIZLINK_UPDATE_TARGET")) return qEnvironmentVariable("BIZLINK_UPDATE_TARGET");
+    const auto dir = QCoreApplication::applicationDirPath();
+#if defined(Q_OS_MACOS)
+    const auto bundle = QDir::cleanPath(dir + "/../..");
+    return bundle.endsWith(".app") && QFileInfo(dir).fileName() == "MacOS" ? bundle : QString();
+#elif defined(Q_OS_WIN)
+    return QFileInfo::exists(dir + "/qt.conf") ? QDir::cleanPath(dir) : QString(); // the portable folder
+#else
+    return QCoreApplication::applicationFilePath() == "/usr/bin/bizlink" ? QStringLiteral("/usr/bin/bizlink") : QString();
+#endif
+}
+
+bool Updates::canInstall() const
+{
+    if (assetUrl.isEmpty() || digest.isEmpty()) return false;
+    const auto app = target();
+    if (app.isEmpty()) return false;
+#if defined(Q_OS_LINUX)
+    return !QStandardPaths::findExecutable("pkexec").isEmpty() && !QStandardPaths::findExecutable("apt-get").isEmpty();
+#else
+    return writable(QFileInfo(app).absolutePath());
+#endif
+}
+
+void Updates::check()
+{
+    if (status == "checking" || status == "downloading" || status == "installing") return;
+    if (!net) net = new QNetworkAccessManager(this);
+    status = "checking";
+    problem.clear();
+    Q_EMIT changed();
+    QNetworkRequest request(feed());
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("BizLink/%1").arg(current()));
+    request.setRawHeader("Accept", "application/vnd.github+json");
+    request.setTransferTimeout(20000);
+    auto reply = net->get(request);
+    connect(reply, &QNetworkReply::finished, this, [this, reply] {
+        reply->deleteLater();
+        const int code = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+        checkedAt = QTime::currentTime().toString("HH:mm");
+        if (code == 404) { finish("latest"); return; } // no releases yet
+        if (reply->error() != QNetworkReply::NoError) {
+            finish("error", code == 403 || code == 429 ? QStringLiteral("GitHub временно ограничил запросы. Попробуйте позже.")
+                                                       : QStringLiteral("Не удалось проверить обновления: %1").arg(reply->errorString()));
+            return;
+        }
+        const auto doc = QJsonDocument::fromJson(reply->readAll());
+        if (!doc.isObject() || doc.object().value("tag_name").toString().isEmpty()) {
+            finish("error", QStringLiteral("Не удалось разобрать ответ GitHub."));
+            return;
+        }
+        apply(doc.object());
+    });
+}
+
+void Updates::apply(const QJsonObject &release)
+{
+    version = release.value("tag_name").toString();
+    version.remove(QRegularExpression("^[vV]"));
+    body = release.value("body").toString().left(4000);
+    page = release.value("html_url").toString();
+    if (page.isEmpty()) page = QString(project) + "/releases/latest";
+    assetUrl.clear();
+    assetName.clear();
+    digest.clear();
+    const auto suffix = platformSuffix();
+    for (const auto &item : release.value("assets").toArray()) {
+        const auto asset = item.toObject();
+        if (asset.value("name").toString().endsWith(suffix)) {
+            assetName = asset.value("name").toString();
+            assetUrl = asset.value("browser_download_url").toString();
+            // GitHub gives "sha256:<hex>" for every uploaded file.
+            const auto sum = asset.value("digest").toString();
+            if (sum.startsWith("sha256:")) digest = sum.mid(7).toLower();
+            break;
+        }
+    }
+    finish(compare(version, current()) > 0 ? "available" : "latest");
+}
+
+void Updates::finish(QString state, QString error)
+{
+    status = std::move(state);
+    problem = std::move(error);
+    Q_EMIT changed();
+}
+
+void Updates::fail(const QString &error)
+{
+    if (output) { output->remove(); delete output; output = nullptr; }
+    if (!workDir.isEmpty()) QDir(workDir).removeRecursively();
+    workDir.clear();
+    fraction = 0;
+    // The release stays available: the user can try again or download it by hand.
+    finish("available", error);
+}
+
+void Updates::install()
+{
+    if (status != "available" || !canInstall()) return;
+    const auto app = target();
+#if defined(Q_OS_LINUX)
+    workDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/BizLink-update";
+#else
+    // Next to the application, so the new copy is moved in on the same volume.
+    workDir = QFileInfo(app).absolutePath() + "/.BizLink-update";
+#endif
+    QDir(workDir).removeRecursively();
+    if (!QDir().mkpath(workDir)) { fail(QStringLiteral("Не удалось создать папку %1.").arg(workDir)); return; }
+    output = new QFile(workDir + "/" + assetName);
+    if (!output->open(QIODevice::WriteOnly)) { fail(QStringLiteral("Не удалось сохранить %1.").arg(output->fileName())); return; }
+    hash.reset();
+    fraction = 0;
+    finish("downloading");
+    if (!net) net = new QNetworkAccessManager(this);
+    QNetworkRequest request{QUrl(assetUrl)};
+    request.setHeader(QNetworkRequest::UserAgentHeader, QStringLiteral("BizLink/%1").arg(current()));
+    request.setTransferTimeout(60000);
+    transfer = net->get(request);
+    connect(transfer, &QNetworkReply::readyRead, this, [this] {
+        const auto chunk = transfer->readAll();
+        hash.addData(chunk);
+        if (output->write(chunk) != chunk.size()) transfer->abort();
+    });
+    connect(transfer, &QNetworkReply::downloadProgress, this, [this](qint64 got, qint64 total) {
+        if (total > 0) { fraction = double(got) / total; Q_EMIT changed(); }
+    });
+    connect(transfer, &QNetworkReply::finished, this, [this] {
+        auto reply = transfer;
+        transfer = nullptr;
+        reply->deleteLater();
+        if (reply->error() == QNetworkReply::OperationCanceledError && status != "downloading") return; // cancelled
+        if (reply->error() != QNetworkReply::NoError) {
+            fail(QStringLiteral("Не удалось скачать обновление: %1").arg(reply->errorString()));
+            return;
+        }
+        const auto chunk = reply->readAll();
+        hash.addData(chunk);
+        output->write(chunk);
+        output->close();
+        const auto file = output->fileName();
+        delete output;
+        output = nullptr;
+        if (QString::fromLatin1(hash.result().toHex()) != digest) {
+            QFile::remove(file);
+            fail(QStringLiteral("Скачанный файл повреждён: контрольная сумма не совпадает с GitHub."));
+            return;
+        }
+        fraction = 1;
+        finish("installing");
+        unpack(file);
+    });
+}
+
+void Updates::cancel()
+{
+    if (status != "downloading") return;
+    status = "available";
+    if (transfer) transfer->abort();
+    fail({});
+}
+
+void Updates::unpack(const QString &file)
+{
+    auto process = new QProcess(this);
+    const auto staged = workDir + "/new";
+    QString expected;
+#if defined(Q_OS_MACOS)
+    process->setProgram("/usr/bin/ditto");
+    process->setArguments({"-x", "-k", file, staged});
+    expected = staged + "/BizLink.app";
+#elif defined(Q_OS_WIN)
+    process->setProgram("powershell");
+    // -Command takes no separate arguments: the paths go through the environment.
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert("BIZLINK_ZIP", QDir::toNativeSeparators(file));
+    env.insert("BIZLINK_DEST", QDir::toNativeSeparators(staged));
+    process->setProcessEnvironment(env);
+    process->setArguments({"-NoProfile", "-NonInteractive", "-Command",
+                           "Expand-Archive -LiteralPath $env:BIZLINK_ZIP -DestinationPath $env:BIZLINK_DEST -Force"});
+    expected = staged + "/BizLink";
+#else
+    // The package manager replaces /usr/bin/bizlink; pkexec asks for the password.
+    process->setProgram("pkexec");
+    process->setArguments({"apt-get", "install", "-y", file});
+#endif
+    connect(process, &QProcess::finished, this, [this, process, expected](int code, QProcess::ExitStatus exit) {
+        process->deleteLater();
+        if (exit != QProcess::NormalExit || code != 0) {
+#if defined(Q_OS_LINUX)
+            fail(code == 126 || code == 127 ? QStringLiteral("Установка отменена.")
+                                            : QStringLiteral("apt-get не смог установить пакет (код %1).").arg(code));
+#else
+            fail(QStringLiteral("Не удалось распаковать обновление (код %1).").arg(code));
+#endif
+            return;
+        }
+#if defined(Q_OS_MACOS)
+        if (!QFileInfo::exists(expected + "/Contents/MacOS/BizLink")) { fail(QStringLiteral("В архиве нет BizLink.app.")); return; }
+#elif defined(Q_OS_WIN)
+        if (!QFileInfo::exists(expected + "/BizLink.exe")) { fail(QStringLiteral("В архиве нет BizLink.exe.")); return; }
+#endif
+        replace(expected);
+    });
+    connect(process, &QProcess::errorOccurred, this, [this, process](QProcess::ProcessError error) {
+        if (error != QProcess::FailedToStart) return;
+        process->deleteLater();
+        fail(QStringLiteral("Не удалось запустить %1.").arg(process->program()));
+    });
+    process->start();
+}
+
+void Updates::replace(const QString &staged)
+{
+    const auto pid = QString::number(QCoreApplication::applicationPid());
+    const auto app = target();
+    bool started = false;
+#if defined(Q_OS_LINUX)
+    Q_UNUSED(staged)
+    QDir(workDir).removeRecursively();
+    started = QProcess::startDetached("/bin/sh", {"-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.3; done; exec /usr/bin/bizlink",
+                                                  "sh", pid});
+#else
+#if defined(Q_OS_MACOS)
+    const auto script = workDir + "/install.sh";
+    const char *text = macHelper;
+#else
+    const auto script = workDir + "/install.ps1";
+    const char *text = windowsHelper;
+#endif
+    QFile file(script);
+    if (!file.open(QIODevice::WriteOnly) || file.write(text) < 0) { fail(QStringLiteral("Не удалось подготовить установку.")); return; }
+    file.close();
+#if defined(Q_OS_MACOS)
+    started = QProcess::startDetached("/bin/sh", {script, pid, QDir::toNativeSeparators(staged), app, workDir});
+#else
+    started = QProcess::startDetached("powershell", {"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                                     "-WindowStyle", "Hidden", "-File", QDir::toNativeSeparators(script),
+                                                     pid, QDir::toNativeSeparators(staged), QDir::toNativeSeparators(app),
+                                                     QDir::toNativeSeparators(workDir)});
+#endif
+#endif
+    if (!started) { fail(QStringLiteral("Не удалось запустить установку.")); return; }
+    QSettings().remove("updates/dismissed");
+    Q_EMIT restartRequested();
+}
+
+void Updates::download()
+{
+    // Without a file for this system, the release page lists what there is.
+    QDesktopServices::openUrl(QUrl(assetUrl.isEmpty() ? page : assetUrl));
+}
+
+void Updates::openRelease()
+{
+    QDesktopServices::openUrl(QUrl(page.isEmpty() ? QString(project) + "/releases/latest" : page));
+}
+
+void Updates::dismiss()
+{
+    QSettings().setValue("updates/dismissed", version);
+    Q_EMIT changed();
+}

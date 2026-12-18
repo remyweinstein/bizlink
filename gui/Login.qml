@@ -12,20 +12,7 @@ Rectangle {
         anchors.top:parent.top; anchors.topMargin:win.titleInset+8
         anchors.right:parent.right; anchors.rightMargin:12
         visible:!!biz.settings.debug && biz.log.length>0
-        glyph:"log"; tip:"Журнал протокола"; onClicked:loginJournal.open()
-    }
-    Popup {
-        id:loginJournal; anchors.centerIn:Overlay.overlay; width:view.width*.84; height:view.height*.8; modal:true
-        contentItem:ColumnLayout {
-            RowLayout {
-                Caption { text:"Журнал протокола"; font.bold:true; Layout.fillWidth:true }
-                IconButton { glyph:"close"; tip:"Закрыть"; onClicked:loginJournal.close() }
-            }
-            ScrollView {
-                Layout.fillWidth:true; Layout.fillHeight:true
-                TextArea { text:biz.log.join("\n"); readOnly:true; textFormat:TextEdit.PlainText; selectByMouse:true; color:win.ink; wrapMode:TextEdit.Wrap }
-            }
-        }
+        glyph:"log"; tip:"Журнал протокола"; onClicked:win.openJournal()
     }
 
     Component.onCompleted: {
