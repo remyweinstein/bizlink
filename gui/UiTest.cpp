@@ -636,14 +636,16 @@ private Q_SLOTS:
         QTRY_COMPARE_WITH_TIMEOUT(client.state(),QString("login"),7000);
         QVERIFY(!client.error().isEmpty());
         QVERIFY(!client.error().contains("local-test-password"));
-#ifdef SFB_QT_MAC
-        // The Mac client always writes a redacted protocol log for bug reports.
+#if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
+        // The Mac and Windows clients always write a redacted protocol log for bug reports.
         QFile log(QDir(logs.path()).filePath("sipe.log"));
         QVERIFY(log.open(QIODevice::ReadOnly));
         const auto text=log.readAll();
         QVERIFY(!text.isEmpty());
         QVERIFY(!text.contains("local-test-password"));
+#ifdef SFB_QT_MAC
         QVERIFY(QFileInfo(log).permissions()==(QFile::ReadOwner|QFile::WriteOwner|QFile::ReadUser|QFile::WriteUser));
+#endif
 #endif
     }
 

@@ -89,6 +89,14 @@ a portable Windows folder with every DLL and the Qt and GStreamer plugins
 artifacts without publishing. The macOS archive is signed ad hoc by default
 and is not notarized. The application ID is `ru.sfbmac.BizLink`.
 
+`BizLink.exe` is signed when the repository has the `BIZLINK_WIN_SIGN_PFX`
+(an Authenticode certificate in `.pfx` form, base64) and
+`BIZLINK_WIN_SIGN_PASSWORD` secrets; without them it is unsigned. For a local
+build, `scripts/sign-windows.sh` signs with the same variables (path to the
+`.pfx` in `BIZLINK_WIN_SIGN_PFX`) and needs `osslsigncode`. A certificate from
+the company's own CA, trusted on its PCs by group policy, removes "unknown
+publisher" there; SmartScreen and Smart App Control trust only public CAs.
+
 On macOS the client uses Network.framework and native modules for calls, files,
 video and Exchange by default. `-DBIZLINK_APPLE_MEDIA=OFF` switches to the
 basic build with GIO TLS; for it and for the CLI, see the TLS setup below.
@@ -180,6 +188,10 @@ ctest --test-dir .build/desktop --output-on-failure
   in unencrypted local JSON, per profile, in `AppDataLocation/History`. Drafts
   and group chats are kept in memory. The diagnostic log may contain the names
   and addresses of the people you talk to.
+- On macOS and Windows the client always writes a protocol log for bug reports,
+  with passwords and tokens removed: `~/Library/Logs/BizLink/sipe.log` and
+  `%LOCALAPPDATA%\BizLink\Logs\sipe.log`. The previous launch is kept as
+  `sipe.prev.log`.
 
 The tests also check that a plain SIP reply instead of TLS is refused, the
 handling of sample Exchange XML, and interface scenarios. The
@@ -345,4 +357,4 @@ Access and mark it as trusted.
   relay ICE-TCP); the screen goes as a video stream.
 - The macOS archive is for Apple Silicon, the Ubuntu package for x86_64.
 - The macOS and Windows builds are not notarized or signed with a developer
-  certificate.
+  certificate unless the signing secrets are set (see Building).

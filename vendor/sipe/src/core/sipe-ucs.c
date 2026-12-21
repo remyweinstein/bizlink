@@ -42,6 +42,7 @@
 
 #include "sipe-backend.h"
 #include "sipe-buddy.h"
+#include "sipe-cal.h"
 #include "sipe-common.h"
 #include "sipe-core.h"
 #include "sipe-core-private.h"
@@ -49,6 +50,7 @@
 #include "sipe-group.h"
 #include "sipe-http.h"
 #include "sipe-nls.h"
+#include "sipe-schedule.h"
 #include "sipe-subscriptions.h"
 #include "sipe-ucs.h"
 #include "sipe-utils.h"
@@ -805,6 +807,20 @@ static void ucs_set_ews_url(struct sipe_core_private *sipe_private,
 	ucs_get_im_item_list(sipe_private);
 }
 
+#define SFB_UCS_EWS_TIMEOUT "<+ucs-ews-wait>"
+#define SFB_UCS_EWS_WAIT    20 /* seconds */
+
+static void ucs_ews_wait_expired(struct sipe_core_private *sipe_private,
+				 SIPE_UNUSED_PARAMETER gpointer data)
+{
+	struct sipe_ucs *ucs = sipe_private->ucs;
+
+	if (!ucs || ucs->ews_url || ucs->shutting_down)
+		return;
+	SIPE_DEBUG_ERROR_NOFORMAT("ucs_ews_wait_expired: no EWS URL, contact list operations will not work!");
+	ucs_init_failure(sipe_private);
+}
+
 static void ucs_ews_autodiscover_cb(struct sipe_core_private *sipe_private,
 				    const struct sipe_ews_autodiscover_data *ews_data,
 				    SIPE_UNUSED_PARAMETER gpointer callback_data)
@@ -818,12 +834,46 @@ static void ucs_ews_autodiscover_cb(struct sipe_core_private *sipe_private,
 	if (ews_data)
 		ews_url = ews_data->ews_url;
 
+	/* SfbMac: the contact card may already have given us the URL */
+	if (ucs->ews_url)
+		return;
+
+	/* SfbMac: autodiscover failed, but the calendar has the EWS URL from our contact card */
+	if (is_empty(ews_url) && sipe_private->calendar)
+		ews_url = sipe_private->calendar->as_url;
+
 	if (is_empty(ews_url)) {
-		SIPE_DEBUG_ERROR_NOFORMAT("ucs_ews_autodiscover_cb: can't detect EWS URL, contact list operations will not work!");
-		ucs_init_failure(sipe_private);
+		/* SfbMac: our own contact card (which names the EWS server) usually
+		 * arrives a little later: wait for it before reporting the failure. */
+		SIPE_DEBUG_INFO_NOFORMAT("ucs_ews_autodiscover_cb: can't detect EWS URL, waiting for the contact card");
+		sipe_schedule_seconds(sipe_private,
+				      SFB_UCS_EWS_TIMEOUT,
+				      NULL,
+				      SFB_UCS_EWS_WAIT,
+				      ucs_ews_wait_expired,
+				      NULL);
 	} else {
 		ucs_set_ews_url(sipe_private, ews_url);
 	}
+}
+
+/* SfbMac: EWS URL from our own contact card, for when autodiscover finds nothing.
+ * Called from sfb_calendar_ews_hint (sipe-ews.c). */
+void sfb_ucs_ews_hint(struct sipe_core_private *sipe_private,
+		      const gchar *ews_url);
+void sfb_ucs_ews_hint(struct sipe_core_private *sipe_private,
+		      const gchar *ews_url)
+{
+	struct sipe_ucs *ucs = sipe_private->ucs;
+
+	/* not migrated, or autodiscover (or an earlier hint) already found it;
+	 * if UCS starts later, its autodiscover callback takes the calendar's URL */
+	if (!ucs || !ucs->migrated || ucs->shutting_down || ucs->ews_url || is_empty(ews_url))
+		return;
+
+	SIPE_DEBUG_INFO("sfb_ucs_ews_hint: using EWS URL from contact card %s", ews_url);
+	sipe_schedule_cancel(sipe_private, SFB_UCS_EWS_TIMEOUT);
+	ucs_set_ews_url(sipe_private, ews_url);
 }
 
 gboolean sipe_ucs_is_migrated(struct sipe_core_private *sipe_private)
@@ -892,6 +942,7 @@ void sipe_ucs_free(struct sipe_core_private *sipe_private)
 
 	/* UCS stack is shutting down: reject all new requests */
 	ucs->shutting_down = TRUE;
+	sipe_schedule_cancel(sipe_private, SFB_UCS_EWS_TIMEOUT);
 
 	entry = ucs->transactions;
 	while (entry) {

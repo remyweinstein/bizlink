@@ -98,6 +98,11 @@ jobs:
   windows:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    env:
+      # Optional: an Authenticode certificate (.pfx, base64) and its password.
+      # Without them BizLink.exe is unsigned: "unknown publisher", SmartScreen
+      # warns and Defender may block a fresh build.
+      HAS_SIGNING: ${{ secrets.BIZLINK_WIN_SIGN_PFX != '' }}
     steps:
       - uses: actions/checkout@v5
       - uses: msys2/setup-msys2@v2
@@ -126,11 +131,21 @@ jobs:
             mingw-w64-clang-x86_64-qt6-base
             mingw-w64-clang-x86_64-qt6-svg
             mingw-w64-clang-x86_64-qt6-declarative
+            mingw-w64-clang-x86_64-osslsigncode
       - shell: msys2 {0}
+        env:
+          SIGN_PFX: ${{ secrets.BIZLINK_WIN_SIGN_PFX }}
+          BIZLINK_WIN_SIGN_PASSWORD: ${{ secrets.BIZLINK_WIN_SIGN_PASSWORD }}
         run: |
           cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DBIZLINK_GUI=ON -DBIZLINK_GSTREAMER=ON -DCMAKE_C_COMPILER=clang
           cmake --build .build/release --target BizLink
+          if [ "$HAS_SIGNING" = true ]; then
+            export BIZLINK_WIN_SIGN_PFX="$(cygpath -u "$RUNNER_TEMP")/signing.pfx"
+            printf '%s' "$SIGN_PFX" | base64 --decode > "$BIZLINK_WIN_SIGN_PFX"
+            scripts/sign-windows.sh .build/release/gui/BizLink.exe
+            rm -f "$BIZLINK_WIN_SIGN_PFX"
+          fi
           version=$(python -c 'import plistlib; print(plistlib.load(open("gui/apple/Info.plist","rb"))["CFBundleShortVersionString"])')
           python scripts/bundle-windows.py .build/release "$(cygpath -m /clang64)" "$version"
           # the packaged app starts on its own, outside MSYS2

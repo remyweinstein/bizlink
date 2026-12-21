@@ -18,6 +18,12 @@
 #include <mach-o/dyld.h>
 #endif
 
+/* Builds that always keep a redacted sipe.log that testers can send with a
+ * bug report: the Mac client and the Windows client. */
+#if defined(SFB_QT_MAC) || (defined(SFB_QT_MEDIA) && defined(G_OS_WIN32))
+#define SFB_ALWAYS_LOG 1
+#endif
+
 /* ------------------------------------------------------------------ */
 /* queue & events                                                      */
 /* ------------------------------------------------------------------ */
@@ -143,9 +149,10 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	struct sipe_core_public *pub;
 	const gchar *login = (config->login && *config->login) ? config->login : NULL;
 
-#ifdef SFB_QT_MAC
-	/* Like the Swift app: the Mac client always keeps a redacted
-	 * ~/Library/Logs/BizLink/sipe.log that testers can send with a bug report. */
+#ifdef SFB_ALWAYS_LOG
+	/* Like the Swift app: always keep a redacted sipe.log (Mac:
+	 * ~/Library/Logs/BizLink, Windows: %LOCALAPPDATA%\BizLink\Logs)
+	 * that testers can send with a bug report. */
 	global_debug = TRUE;
 #else
 	global_debug = config->debug;
@@ -177,7 +184,7 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	log_cb = cb; log_ctx = ctx;
 	g_free(log_secret);
 	log_secret = g_strdup(config->password);
-#ifdef SFB_QT_MAC
+#ifdef SFB_ALWAYS_LOG
 	if (!log_file) log_file_open();
 #elif !defined(SFB_QT_MEDIA)
 	if (config->debug && !log_file) log_file_open();
@@ -528,11 +535,17 @@ static gchar *redact(const gchar *msg)
 
 static void log_file_open(void)
 {
-#ifndef SFB_PORTABLE
+#if !defined(SFB_PORTABLE) || defined(SFB_ALWAYS_LOG)
 	/* BIZLINK_LOG_DIR keeps tests away from the user's own log */
 	const gchar *override = g_getenv("BIZLINK_LOG_DIR");
+#ifdef G_OS_WIN32
+	/* %LOCALAPPDATA%\BizLink\Logs */
+	gchar *dir = override && *override ? g_strdup(override)
+		: g_build_filename(g_get_user_data_dir(), "BizLink", "Logs", NULL);
+#else
 	gchar *dir = override && *override ? g_strdup(override)
 		: g_build_filename(g_get_home_dir(), "Library", "Logs", "BizLink", NULL);
+#endif
 	g_mkdir_with_parents(dir, 0700);
 	gchar *path = g_build_filename(dir, "sipe.log", NULL);
 	/* A new log once per app launch, the previous one kept as sipe.prev.log.
@@ -546,10 +559,11 @@ static void log_file_open(void)
 	opened_before = TRUE;
 	if (!append) {
 		gchar *prev = g_build_filename(dir, "sipe.prev.log", NULL);
-		(void) rename(path, prev);
+		(void) g_remove(prev);   /* Windows does not rename over a file */
+		(void) g_rename(path, prev);
 		g_free(prev);
 	}
-	int fd = open(path, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0600);
+	int fd = g_open(path, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0600);
 	log_file = fd >= 0 ? fdopen(fd, append ? "a" : "w") : NULL;
 	if (log_file && append)
 		fputs("\n---------------- reconnect ----------------\n", log_file);

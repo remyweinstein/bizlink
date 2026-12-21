@@ -78,6 +78,12 @@ scripts/make-release.sh # dist/BizLink-<版本>-macos-arm64.zip
 只会生成构建产物，不会发布。macOS 压缩包默认使用 ad hoc 签名，未经公证。
 应用程序标识符为 `ru.sfbmac.BizLink`。
 
+如果仓库设置了 `BIZLINK_WIN_SIGN_PFX`（`.pfx` 格式的 Authenticode 证书，base64）和
+`BIZLINK_WIN_SIGN_PASSWORD` 机密，`BizLink.exe` 会被签名；否则不签名。本地构建时，
+`scripts/sign-windows.sh` 使用相同的变量签名（`BIZLINK_WIN_SIGN_PFX` 为 `.pfx` 的路径），
+需要 `osslsigncode`。公司自有 CA 颁发、并通过组策略在电脑上受信任的证书可以在公司内消除
+“未知发布者”；SmartScreen 和智能应用控制只信任公共 CA。
+
 在 macOS 上，客户端默认使用 Network.framework 以及原生的通话、文件、视频和 Exchange 模块。
 `-DBIZLINK_APPLE_MEDIA=OFF` 会切换到使用 GIO TLS 的基础版本；该版本和命令行客户端的
 TLS 设置见下文。
@@ -151,6 +157,9 @@ ctest --test-dir .build/desktop --output-on-failure
   链接支持情况因平台而异。
 - 每个单人会话的最近 200 条消息和 500 条通话记录以未加密的本地 JSON 按配置文件保存在
   `AppDataLocation/History` 中。草稿和群聊仅保存在内存中。诊断日志可能包含对方的姓名和地址。
+- 在 macOS 和 Windows 上，客户端始终写入用于问题报告的协议日志（已去除密码和令牌）：
+  `~/Library/Logs/BizLink/sipe.log` 和 `%LOCALAPPDATA%\BizLink\Logs\sipe.log`。
+  上一次启动的日志保存为 `sipe.prev.log`。
 
 测试还会检查：以明文 SIP 而非 TLS 应答时拒绝连接、示例 Exchange XML 的处理以及界面场景。
 `BIZLINK_TEST_CODECS` 选项会增加使用合成音频和视频的检查。真实设备、企业 Exchange、
@@ -293,4 +302,4 @@ TLS 使用系统信任存储进行验证。如果服务器证书来自内部 CA�
 - 不支持 Kerberos/SSO。
 - 屏幕共享的 RDP 通道无法经由 Edge 连接（libnice 不中继 ICE-TCP）；屏幕以视频流传输。
 - macOS 压缩包仅适用于 Apple Silicon，Ubuntu 软件包仅适用于 x86_64。
-- macOS 和 Windows 版本未经公证，也未使用开发者证书签名。
+- 除非设置了签名机密（见“构建”），macOS 和 Windows 版本未经公证，也未使用开发者证书签名。

@@ -480,6 +480,8 @@ void sfb_backend_ews_found(struct sipe_core_public *sipe_public, const gchar *ew
 
 /* SfbMac: EWS URL and mailbox address from our own contact card ("exchange" photo).
  * Fills in what Exchange autodiscover could not find. */
+void sfb_ucs_ews_hint(struct sipe_core_private *sipe_private, const gchar *ews_url);
+
 void sfb_calendar_ews_hint(struct sipe_core_private *sipe_private,
 			   const gchar *ews_url, const gchar *email);
 void sfb_calendar_ews_hint(struct sipe_core_private *sipe_private,
@@ -491,6 +493,8 @@ void sfb_calendar_ews_hint(struct sipe_core_private *sipe_private,
 	if (tail) *tail = '\0';
 
 	sfb_backend_ews_found(SIPE_CORE_PUBLIC, url, email);
+	/* and for the contact list stored in Exchange (UCS) */
+	sfb_ucs_ews_hint(sipe_private, url);
 
 	sipe_cal_calendar_init(sipe_private);
 	cal = sipe_private->calendar;
