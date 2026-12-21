@@ -46,12 +46,14 @@ Item {
         }
         function onStateChanged() { page.queuedQuestions=[]; dialog.close() }
     }
+    // Behind the list and the chat alike (the rail stays on top of it).
+    Wallpaper { anchors.fill:parent }
     SplitView {
         anchors.fill:parent
-        handle:Rectangle { objectName:"paneDivider"; implicitWidth:1; color:win.line }
+        handle:Rectangle { objectName:"paneDivider"; implicitWidth:win.wallpaperOn?6:1; color:win.wallpaperOn?"transparent":win.line }
         Sidebar { SplitView.minimumWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:page.width-390 }
         Rectangle {
-            SplitView.fillWidth:true; color:win.canvas
+            SplitView.fillWidth:true; color:win.wallpaperOn?"transparent":win.canvas
             ColumnLayout {
                 anchors.fill:parent; spacing:0
                 RowLayout {
@@ -61,11 +63,18 @@ Item {
                 }
                 Item {
                     Layout.fillWidth:true; Layout.fillHeight:true
+                    // Over the wallpaper a contact, a meeting or "choose…" sit on a half see-through card.
+                    readonly property int cardInset:win.wallpaperOn?10:0
+                    Rectangle {
+                        objectName:"detailsCard"; visible:win.wallpaperOn && !conversation.visible
+                        anchors.fill:parent; anchors.margins:parent.cardInset
+                        radius:16; color:win.glass; border.width:1; border.color:win.glassEdge
+                    }
                     Chat { id:conversation; anchors.fill:parent; visible:!!biz.selected && !page.details && !page.showMeeting && !page.showCall && !page.showProfile }
-                    MeetingCard { anchors.fill:parent; visible:page.showMeeting }
-                    ContactCard { anchors.fill:parent; visible:page.showProfile }
+                    MeetingCard { anchors.fill:parent; anchors.margins:parent.cardInset; visible:page.showMeeting }
+                    ContactCard { anchors.fill:parent; anchors.margins:parent.cardInset; visible:page.showProfile }
                     Flickable {
-                        anchors.fill:parent; visible:!conversation.visible && !page.showProfile && !page.showMeeting
+                        anchors.fill:parent; anchors.margins:parent.cardInset; visible:!conversation.visible && !page.showProfile && !page.showMeeting
                         id:cardView; clip:true; ScrollBar.vertical:ScrollBar {}  contentWidth:width; contentHeight:Math.max(height,card.implicitHeight+40)
                         Column {
                             id:card; width:cardView.width-48; x:24; y:Math.max(20,(cardView.height-implicitHeight)/2); spacing:12

@@ -241,6 +241,13 @@ void process_incoming_info(struct sipe_core_private *sipe_private,
 				sipe_backend_user_feedback_typing_stop(SIPE_CORE_PUBLIC,
 								       from);
 			}
+			/* SfbMac patch: a BizLink read receipt (sipe-user.c) */
+			{
+				const gchar *last = sipe_xml_attribute(sipe_xml_child(xn_keyboard_activity, "bizlinkRead"),
+								       "last");
+				if (last)
+					sipe_backend_user_read(SIPE_CORE_PUBLIC, from, last);
+			}
 			sipe_xml_free(xn_keyboard_activity);
 		}
 

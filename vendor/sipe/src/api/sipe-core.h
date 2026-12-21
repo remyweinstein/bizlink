@@ -607,6 +607,11 @@ void sipe_core_im_close(struct sipe_core_public *sipe_public,
 void sipe_core_user_feedback_typing(struct sipe_core_public *sipe_public,
 				    const gchar *to,
 				    gboolean typing);
+/* SfbMac patch: BizLink read receipt, see sipe-user.c */
+void sipe_core_user_read_receipt(struct sipe_core_public *sipe_public,
+				 const gchar *to,
+				 gboolean typing,
+				 const gchar *last);
 
 void sipe_core_user_ask_cb(gpointer key, gboolean accepted);
 

@@ -21,14 +21,25 @@ Flickable {
         biz.contact("open",uri,"")
         biz.media(kind,uri)
     }
-    Rectangle {
-        id:header; width:profile.width; height:identity.y+Math.max(identity.height,portrait.height)+22
+    // On a card over the wallpaper: rounded top corners (a rounded piece and a square one
+    // under it, so it works without per-corner radii) and a little see-through.
+    readonly property real shade:win.wallpaperOn?0.86:1
+    component Band:Rectangle {
         gradient:Gradient {
             orientation:Gradient.Horizontal
-            GradientStop { position:0; color:"#292929" }
-            GradientStop { position:0.5; color:"#4d4d4d" }
-            GradientStop { position:1; color:"#333333" }
+            GradientStop { position:0; color:Qt.rgba(0.16,0.16,0.16,profile.shade) }
+            GradientStop { position:0.5; color:Qt.rgba(0.30,0.30,0.30,profile.shade) }
+            GradientStop { position:1; color:Qt.rgba(0.20,0.20,0.20,profile.shade) }
         }
+    }
+    Item {
+        id:header; width:profile.width; height:identity.y+Math.max(identity.height,portrait.height)+22
+        readonly property int corner:win.wallpaperOn?16:0
+        Item {
+            width:parent.width; height:header.corner; clip:true; visible:header.corner>0
+            Band { width:parent.width; height:header.corner*2; radius:header.corner }
+        }
+        Band { width:parent.width; y:header.corner; height:parent.height-header.corner }
         Avatar {
             id:portrait; width:Math.min(140,profile.width*.24); height:width; person:profile.p; presence:false
             anchors.right:parent.right; anchors.rightMargin:profile.inset; y:identity.y

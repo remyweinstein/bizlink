@@ -15,7 +15,7 @@ ApplicationWindow {
     readonly property color line: dark ? "#414144" : "#d3d3d3"
     palette.text: ink; palette.buttonText: ink; palette.windowText: ink
     palette.window: panel; palette.base: paper; palette.button: panel; palette.highlight: blue
-    function activity(n) { return [qsTr("Unknown"),qsTr("Available"),qsTr("Available"),qsTr("Away"),qsTr("Busy"),qsTr("Busy"),qsTr("Do not disturb"),qsTr("Be right back"),qsTr("Away"),qsTr("Away"),qsTr("Offline"),qsTr("Offline"),qsTr("On the phone"),qsTr("In a conference"),qsTr("In a meeting"),qsTr("Out of office"),qsTr("Do not disturb"),qsTr("Do not disturb · presenting")][n] || qsTr("Unknown") }
+    function activity(n) { return [qsTr("Unknown"),qsTr("Available"),qsTr("Available"),qsTr("Away"),qsTr("Busy"),qsTr("Busy"),qsTr("Do not disturb"),qsTr("Be right back"),qsTr("Away"),qsTr("Away"),qsTr("Offline"),qsTr("Offline"),qsTr("On the phone"),qsTr("In a conference"),qsTr("In a meeting"),qsTr("Out of office"),qsTr("Do not disturb"),qsTr("Do not disturb")][n] || qsTr("Unknown") }
     // Call log kinds are stored as ids; older history has the Russian words (data).
     function callKindId(kind) {
         return {"\u0418\u0441\u0445\u043e\u0434\u044f\u0449\u0438\u0439":"outgoing","\u0412\u0445\u043e\u0434\u044f\u0449\u0438\u0439":"incoming","\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043d\u044b\u0439":"missed"}[kind]||kind
@@ -36,6 +36,10 @@ ApplicationWindow {
     readonly property var chatColors: Themes.colors(Themes.find(biz.settings.chatTheme || ""), dark)
     readonly property color mine: chatColors ? chatColors.mine : dark ? "#0b73df" : "#398aff"
     readonly property color theirs: chatColors ? chatColors.theirs : dark ? "#39393d" : "#dfdede"
+    // A colour theme or own picture: the wallpaper fills the window and the panels float over it, half see-through.
+    readonly property bool wallpaperOn: !!Themes.find(biz.settings.chatTheme || "") || (biz.settings.wallpaper === "custom" && !!biz.settings.wallpaperUrl)
+    readonly property color glass: dark ? Qt.rgba(0.13, 0.13, 0.14, 0.64) : Qt.rgba(1, 1, 1, 0.6)
+    readonly property color glassEdge: dark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(1, 1, 1, 0.55)
     readonly property int messageFont: Math.max(11, Math.min(20, Number(biz.settings.messageFont) || 13))
     function openSettings() { settingsDialog.open() }
     SettingsDialog { id: settingsDialog }
@@ -159,6 +163,12 @@ ApplicationWindow {
                 enabled: win.signedIn
                 onTriggered: biz.logout()
             }
+            MenuSeparator {}
+            Action {
+                objectName: "quitAction"; text: qsTr("Quit BizLink")
+                shortcut: StandardKey.Quit
+                onTriggered: { win.quitting = true; win.close() }
+            }
         }
         Menu {
             title: qsTr("View")
@@ -211,7 +221,15 @@ ApplicationWindow {
     color: panel
     font.pixelSize: 13
     font.letterSpacing: -0.25
+    // Set when the application quits (menu, tray, system logout), not by the close button.
+    property bool quitting: false
     onClosing: function(close) {
+        // Settings → Window: the close button can keep BizLink running, minimized.
+        if (!quitting && !exitAfterLogout && biz.settings.closeAction === "minimize") {
+            close.accepted = false
+            win.showMinimized()
+            return
+        }
         if (biz.state === "online" && !biz.demo) {
             close.accepted = false
             exitAfterLogout = true

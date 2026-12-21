@@ -22,9 +22,12 @@ public:
         connect(&client,&Client::stateChanged,this,[this]{targets.clear();});
     }
     bool available() const { return service.isValid(); }
-    void send(QString title,QString body,QString target) {
+    // systemSound off: BizLink plays its own sound (or none), the notification stays quiet.
+    void send(QString title,QString body,QString target,bool systemSound=true) {
+        QVariantMap hints;
+        if (!systemSound) hints["suppress-sound"]=true;
         auto call=service.asyncCall("Notify",QString("BizLink"),uint(0),QString("mail-unread"),
-            title,body.toHtmlEscaped(),QStringList{"default",QCoreApplication::translate("Client","Open")},QVariantMap{},int(-1));
+            title,body.toHtmlEscaped(),QStringList{"default",QCoreApplication::translate("Client","Open")},hints,int(-1));
         auto watcher=new QDBusPendingCallWatcher(call,this);
         connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,watcher,target,account=client.account()]{
             QDBusPendingReply<uint> reply=*watcher;

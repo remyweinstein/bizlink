@@ -75,6 +75,14 @@ public:
     Q_INVOKABLE void openFile(QString path);
     Q_INVOKABLE QString dataSize(qint64 bytes) const;
     Q_INVOKABLE void chooseWallpaper();
+    // Sounds for "notifySound" and "ringtone": the built-in ones, the system's, a file.
+    Q_INVOKABLE QVariantList soundChoices(QString kind) const;
+    Q_INVOKABLE void chooseSound(QString kind);
+    Q_INVOKABLE void previewSound(QString kind, QString id);
+    Q_INVOKABLE QString soundName(QString id) const;
+    // Where received files go: the setting, or Downloads/BizLink.
+    Q_INVOKABLE QString downloadFolder() const;
+    Q_INVOKABLE void chooseDownloadFolder();
     bool useWallpaper(const QString &image);
     void activateNotification(QString target);
     Q_INVOKABLE void reveal(QString path);
@@ -91,6 +99,8 @@ public:
     static QString nativeText(const QString &text);
     // "Not delivered: the person is offline", as the core says it or older history kept it.
     static bool undeliveredOffline(const QString &text);
+    // Bold, italic, underline and strikethrough of an incoming HTML message as *…*, _…_, __…__ and ~…~.
+    static QString markedText(const QString &html, const QString &plain);
 public Q_SLOTS:
     void power(bool sleeping);
     void updateIdle(double seconds);
@@ -109,12 +119,23 @@ Q_SIGNALS:
     void selectedChanged();
     void messagesChanged();
     void draftChanged(QString id);
+    // Play a sound of a kind ("notifySound", "ringtone") once, from Settings.
+    void soundRequested(QString kind, QString id);
 private:
     friend class UiTest;
     void checkReminders(qint64 timestamp);
+    // My messages to a person count as read. With a mark from BizLink on their side
+    // (a read receipt), up to the message it names; without one, the person answered
+    // or is typing: every delivered message so far.
+    void markRead(const QString &id, const QString &receipt = {});
+    // A BizLink on the other side learns what I have seen of the person's messages.
+    void sendReceipt(const QString &id);
+    // The same mark on both sides for the same message text.
+    static QString readMark(const QString &text);
+    QString typingTo;
     void attachment(QString id, bool incoming, QString name, QString path, qint64 size);
     struct Person {
-        QString name, draft, photo, conferenceKey;
+        QString name, draft, photo, conferenceKey, receiptSent;
         QVariantMap fields;
         QSet<QString> members;
         void *chat = nullptr;

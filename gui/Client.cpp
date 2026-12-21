@@ -6,9 +6,11 @@
 #include <QDateTime>
 #include <QRegularExpression>
 #include <algorithm>
+#include <array>
 #include <QSettings>
 #include <QCoreApplication>
 #include <QFileInfo>
+#include <QCryptographicHash>
 #ifdef SFB_QT_MAC
 #include "apple/Bridge.h"
 #elif defined(SFB_QT_MEDIA)
@@ -247,7 +249,7 @@ void Client::select(QString id)
     if (!peers.contains(id) || active == id) return;
     typing(false);
     active = id;
-    if (focused) peers[id].unread = 0;
+    if (focused) { peers[id].unread = 0; sendReceipt(id); }
     Q_EMIT selectedChanged();
     Q_EMIT peopleChanged();
     Q_EMIT messagesChanged();
@@ -266,10 +268,151 @@ void Client::append(const QString &id, QString text, bool mine, QString time, QS
     if (!mine && !notice && (active != id || !focused) && !readingCallChats.values().contains(id)) {
         p.unread++;
         if (!offlineDemo && !attachment) Q_EMIT notification(p.name.isEmpty() ? id : p.name, text, id);
-    }
+    } else if (!mine && !notice) sendReceipt(id);
     saveSoon();
     Q_EMIT messagesChanged();
     if (!refresh.isActive()) refresh.start(30);
+}
+
+QString Client::readMark(const QString &text)
+{
+    QString compact = text;
+    compact.remove(QRegularExpression(R"([\s\x{2028}\x{2029}])"));
+    return QString::fromLatin1(QCryptographicHash::hash(compact.toUtf8(), QCryptographicHash::Sha1).toHex().left(12));
+}
+
+void Client::markRead(const QString &id, const QString &receipt)
+{
+    auto person = peers.find(id);
+    if (person == peers.end() || person->multi) return;
+    auto &items = person->items;
+    auto last = items.size() - 1;
+    if (!receipt.isEmpty()) {
+        // The newest of my messages with that text; an unknown mark reads everything.
+        for (auto i = last; i >= 0; --i) {
+            const auto m = items.at(i).toMap();
+            if (m.value("mine").toBool() && !m.value("notice").toBool() && readMark(m.value("text").toString()) == receipt) { last = i; break; }
+        }
+    }
+    bool changed = false;
+    for (auto i = last; i >= 0; --i) {
+        auto m = items.at(i).toMap();
+        if (!m.value("mine").toBool() || m.value("notice").toBool()) continue;
+        if (m.value("read").toBool() && (receipt.isEmpty() || m.value("receiptRead").toBool())) break;
+        const auto state = m.value("receipt").toString();
+        if (receipt.isEmpty() ? state != "ok" : (state != "ok" && state != "pending" && state != "unknown")) continue;
+        m["read"] = true;
+        if (!receipt.isEmpty()) { m["receiptRead"] = true; m["receipt"] = "ok"; }
+        items[i] = m;
+        changed = true;
+    }
+    if (!changed) return;
+    saveSoon();
+    Q_EMIT messagesChanged();
+}
+
+void Client::sendReceipt(const QString &id)
+{
+    if (!client || mode != "online" || offlineDemo) return;
+    auto person = peers.find(id);
+    if (person == peers.end() || person->multi || id.contains(";opaque=app:conf:audio-video:", Qt::CaseInsensitive)) return;
+    for (auto i = person->items.size() - 1; i >= 0; --i) {
+        const auto m = person->items.at(i).toMap();
+        if (m.value("mine").toBool() || m.value("notice").toBool() || m.contains("fileName")) continue;
+        const auto mark = readMark(m.value("text").toString());
+        if (mark == person->receiptSent) return;
+        person->receiptSent = mark;
+        sfb_read_receipt(client, id.toUtf8().constData(), typingTo == id, mark.toUtf8().constData());
+        return;
+    }
+}
+
+// SIPE hands over the message as HTML: Skype for Business puts bold and italic
+// in <b>, <i>, <u>, <s> or a span style. Keep them as the marks the chat draws.
+QString Client::markedText(const QString &html, const QString &plain)
+{
+    static const QRegularExpression styled(R"((<\s*(b|strong|i|em|u|s|strike|del)\b)|font-weight\s*:\s*(bold|[6-9]00)|font-style\s*:\s*italic|text-decoration[^;"]*(underline|line-through))",
+                                           QRegularExpression::CaseInsensitiveOption);
+    if (html.isEmpty() || !html.contains(styled)) return plain;
+    struct Run { QString text; bool bold, italic, underline, strike; };
+    QList<Run> runs;
+    QList<std::array<int,4>> stack;   // bold, italic, underline, strike added by each open element
+    int bold = 0, italic = 0, underline = 0, strike = 0;
+    static const QRegularExpression tag(R"(<\s*(/?)\s*([a-zA-Z0-9]+)([^>]*)>)");
+    static const QRegularExpression weight(R"(font-weight\s*:\s*(bold|[6-9]00))", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression slant(R"(font-style\s*:\s*italic)", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression lined(R"(text-decoration[^;"]*underline)", QRegularExpression::CaseInsensitiveOption);
+    static const QRegularExpression crossed(R"(text-decoration[^;"]*line-through)", QRegularExpression::CaseInsensitiveOption);
+    static const QStringList voids{"br","img","hr","meta","link","input"};
+    const auto add = [&](QString text) {
+        if (text.isEmpty()) return;
+        if (!runs.isEmpty() && runs.last().bold == (bold > 0) && runs.last().italic == (italic > 0)
+            && runs.last().underline == (underline > 0) && runs.last().strike == (strike > 0)) runs.last().text += text;
+        else runs.append({text, bold > 0, italic > 0, underline > 0, strike > 0});
+    };
+    const auto decoded = [](const QString &text) {
+        static const QRegularExpression entity(R"(&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);)");
+        static const QHash<QString,QString> named{{"amp","&"},{"lt","<"},{"gt",">"},{"quot","\""},{"apos","'"},{"nbsp"," "}};
+        QString out;
+        qsizetype last = 0;
+        auto found = entity.globalMatch(text);
+        while (found.hasNext()) {
+            const auto e = found.next();
+            out += text.mid(last, e.capturedStart() - last);
+            last = e.capturedEnd();
+            const auto name = e.captured(1);
+            bool ok = false;
+            const uint code = name.startsWith("#x", Qt::CaseInsensitive) ? name.mid(2).toUInt(&ok, 16)
+                            : name.startsWith('#') ? name.mid(1).toUInt(&ok) : 0;
+            if (ok && code) out += QString::fromUcs4(reinterpret_cast<const char32_t *>(&code), 1);
+            else out += named.value(name.toLower(), e.captured(0));
+        }
+        out += text.mid(last);
+        out.remove('\r');
+        return out;
+    };
+    qsizetype at = 0;
+    auto match = tag.globalMatch(html);
+    while (match.hasNext()) {
+        const auto m = match.next();
+        add(decoded(html.mid(at, m.capturedStart() - at)));
+        at = m.capturedEnd();
+        const auto name = m.captured(2).toLower();
+        const bool closing = !m.captured(1).isEmpty();
+        if (name == "br" || (closing && (name == "p" || name == "div"))) { add("\n"); continue; }
+        if (voids.contains(name) || m.captured(3).trimmed().endsWith('/')) continue;
+        if (closing) {
+            if (stack.isEmpty()) continue;
+            const auto top = stack.takeLast();
+            bold -= top[0]; italic -= top[1]; underline -= top[2]; strike -= top[3];
+        } else {
+            const auto attributes = m.captured(3);
+            const int b = name == "b" || name == "strong" || attributes.contains(weight) ? 1 : 0;
+            const int i = name == "i" || name == "em" || attributes.contains(slant) ? 1 : 0;
+            const int u = name == "u" || attributes.contains(lined) ? 1 : 0;
+            const int x = name == "s" || name == "strike" || name == "del" || attributes.contains(crossed) ? 1 : 0;
+            stack.append({b, i, u, x});
+            bold += b; italic += i; underline += u; strike += x;
+        }
+    }
+    add(decoded(html.mid(at)));
+    QString out;
+    for (const auto &run : runs) {
+        const QString mark = QString(run.bold ? "*" : "") + (run.strike ? "~" : "") + (run.underline ? "__" : "") + (run.italic ? "_" : "");
+        QString reversed = mark;
+        std::reverse(reversed.begin(), reversed.end());
+        const auto lines = run.text.split('\n');
+        for (int n = 0; n < lines.size(); ++n) {
+            if (n) out += '\n';
+            const auto &line = lines.at(n);
+            const auto core = line.trimmed();
+            if (mark.isEmpty() || core.isEmpty()) { out += line; continue; }
+            const auto lead = line.indexOf(core);
+            out += line.left(lead) + mark + core + reversed + line.mid(lead + core.size());
+        }
+    }
+    while (out.endsWith('\n')) out.chop(1);
+    return out.trimmed().isEmpty() ? plain : out;
 }
 
 void Client::resend(QString id, qint64 date)
@@ -383,7 +526,11 @@ void Client::handle(const sfb_event &e)
         break;
     }
     case SFB_EV_BUDDY_STATUS: peers[id].status = int(e.n1); peers[id].lastActive=e.n2; break;
-    case SFB_EV_IM: peers[id].typing = false; append(id, b, false); break;
+    case SFB_EV_IM:
+        peers[id].typing = false;
+        markRead(id);
+        append(id, markedText(QString::fromUtf8(e.c), b), false);
+        break;
     case SFB_EV_MESSAGE_INFO:
     case SFB_EV_MESSAGE_ERROR:
     case SFB_EV_IM_ACCEPTED: {

@@ -681,6 +681,10 @@ void sipe_backend_user_feedback_typing(struct sipe_core_public *sipe_public,
 				       const gchar *from);
 void sipe_backend_user_feedback_typing_stop(struct sipe_core_public *sipe_public,
 					    const gchar *from);
+/* SfbMac patch: a BizLink peer has read our messages up to the one marked "last" */
+void sipe_backend_user_read(struct sipe_core_public *sipe_public,
+			    const gchar *from,
+			    const gchar *last);
 
 /**
  * Present a query that is to be accepted or declined by the user

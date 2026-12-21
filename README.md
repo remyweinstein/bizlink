@@ -10,13 +10,22 @@ Licensed under GPLv2+ (see `LICENSE`).
 ## Features
 
 - One-to-one and group chats, history, drafts, pasted pictures, file transfer
+- Bold, italic, underline and strikethrough from a menu over the selected text
+  (sent as `*bold*`, `_italic_`, `__underline__`, `~strikethrough~`)
+- Delivered and read marks: real read receipts between BizLink users; with the
+  official client a message counts as read once the person answers or types
+- A folder of your choice for received files
 - Contacts, groups, address book search, contact cards
-- Presence: your own status and note, contact statuses including "On the phone",
-  "In a conference" and "Do not disturb · presenting"
+- Presence: your own status and note, contact statuses including "On the phone"
+  and "In a conference"
 - Audio and video calls, screen sharing (VbSS), joining meetings by link
 - Exchange (EWS) meetings for the coming week, with reminders
-- Notifications, unread count on the Dock icon (macOS)
-- Light and dark appearance, colour themes and chat wallpapers
+- Notifications, unread count on the Dock icon and a mark on it while the
+  connection is lost (macOS); a grey tray icon on Windows and Ubuntu
+- Your own sounds for new messages and incoming calls
+- The close button quits or keeps BizLink running, minimized
+- Light and dark appearance, colour themes and wallpapers behind the whole
+  window, with see-through panels over them
 - Checking for and installing updates from GitHub releases
 - Interface in English, Russian and Chinese: the system language by default,
   changed in Settings → Language

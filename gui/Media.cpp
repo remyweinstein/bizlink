@@ -578,9 +578,9 @@ void Client::handleMedia(const sfb_event &e)
                 if (FilePolicy::acceptsAutomatically(!peers.value(id).groups.isEmpty(),e.n2)) {
                     auto name=QFileInfo(f["name"].toString()).fileName().left(120);
                     name.replace(QRegularExpression(R"rx([^- ._()\x{0430}-\x{044f}\x{0410}-\x{042f}\x{0451}\x{0401}a-zA-Z0-9])rx"),"_");
-                    auto dir=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
-                    if (!dir.isEmpty() && QDir(dir).mkpath("BizLink")) {
-                        auto dest=dir+"/BizLink/"+QUuid::createUuid().toString(QUuid::Id128).left(12)+"-"+name;
+                    const auto dir=downloadFolder();
+                    if (!dir.isEmpty() && QDir().mkpath(dir)) {
+                        auto dest=dir+"/"+QUuid::createUuid().toString(QUuid::Id128).left(12)+"-"+name;
                         sfb_ft_accept(client,e.ptr,dest.toUtf8());
                         f["state"]=SFB_FT_PROGRESS;
                     }
@@ -704,7 +704,7 @@ void Client::file(QString action,QString key,QUrl path)
         auto ptr=reinterpret_cast<void*>(key.toULongLong(nullptr,16));
         if (action=="accept") {
             auto name=QFileInfo(transfers.value(key)["name"].toString()).fileName();
-            auto dest=QFileDialog::getSaveFileName(nullptr,tr("Save the file"),QDir::home().filePath(name));
+            auto dest=QFileDialog::getSaveFileName(nullptr,tr("Save the file"),QDir(downloadFolder()).exists()?QDir(downloadFolder()).filePath(name):QDir::home().filePath(name));
             if (QFileInfo::exists(dest)) { warn(tr("The file already exists. Choose another name.")); return; }
             if (!dest.isEmpty() && generation==epoch.load() && transfers.contains(key)) sfb_ft_accept(client,ptr,dest.toUtf8());
         } else if (action=="decline") sfb_ft_decline(client,ptr);

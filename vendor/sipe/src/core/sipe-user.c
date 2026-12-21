@@ -107,9 +107,12 @@ static gboolean process_info_typing_response(struct sipe_core_private *sipe_priv
 	return(TRUE);
 }
 
-void sipe_core_user_feedback_typing(struct sipe_core_public *sipe_public,
-				    const gchar *to,
-				    gboolean typing)
+/* SfbMac patch: BizLink sends its read receipts inside the keyboard activity
+ * notice, with the real typing status: other clients read only <status>. */
+static void send_keyboard_activity(struct sipe_core_public *sipe_public,
+				   const gchar *to,
+				   gboolean typing,
+				   const gchar *last)
 {
 	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
 	struct sip_session *session = sipe_session_find_im(sipe_private, to);
@@ -122,18 +125,43 @@ void sipe_core_user_feedback_typing(struct sipe_core_public *sipe_public,
 			(dialog && dialog->is_established) ? "YES" : "NO"); */
 
 	if (session && dialog && dialog->is_established) {
-		gchar *body = g_strdup_printf("<?xml version=\"1.0\"?>"
-					      "<KeyboardActivity>"
-					      " <status status=\"%s\" />"
-					      "</KeyboardActivity>",
-					      typing ? "type" : "idle");
+		gchar *read = NULL;
+		gchar *body;
+		if (last) {
+			gchar *escaped = g_markup_escape_text(last, -1);
+			read = g_strdup_printf(" <bizlinkRead last=\"%s\" />", escaped);
+			g_free(escaped);
+		}
+		body = g_strdup_printf("<?xml version=\"1.0\"?>"
+				       "<KeyboardActivity>"
+				       " <status status=\"%s\" />"
+				       "%s"
+				       "</KeyboardActivity>",
+				       typing ? "type" : "idle",
+				       read ? read : "");
 		sip_transport_info(sipe_private,
 				   "Content-Type: application/xml\r\n",
 				   body,
 				   dialog,
 				   process_info_typing_response);
 		g_free(body);
+		g_free(read);
 	}
+}
+
+void sipe_core_user_feedback_typing(struct sipe_core_public *sipe_public,
+				    const gchar *to,
+				    gboolean typing)
+{
+	send_keyboard_activity(sipe_public, to, typing, NULL);
+}
+
+void sipe_core_user_read_receipt(struct sipe_core_public *sipe_public,
+				 const gchar *to,
+				 gboolean typing,
+				 const gchar *last)
+{
+	send_keyboard_activity(sipe_public, to, typing, last ? last : "");
 }
 
 struct sipe_user_ask_ctx {

@@ -324,6 +324,12 @@ void sfb_typing(sfb_client *c, const char *who, bool typing)
 	ASYNC({ sipe_core_user_feedback_typing(c->public, uri, typing); g_free(uri); });
 }
 
+void sfb_read_receipt(sfb_client *c, const char *who, bool typing, const char *last)
+{
+	gchar *uri = normalize_uri(who), *mark = g_strdup(last);
+	ASYNC({ sipe_core_user_read_receipt(c->public, uri, typing, mark); g_free(uri); g_free(mark); });
+}
+
 void sfb_buddy_add(sfb_client *c, const char *uri_in, const char *group_in)
 {
 	gchar *uri = normalize_uri(uri_in);
@@ -716,6 +722,15 @@ void sipe_backend_user_feedback_typing(struct sipe_core_public *sipe_public, con
 void sipe_backend_user_feedback_typing_stop(struct sipe_core_public *sipe_public, const gchar *from)
 {
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_TYPING, from, NULL, NULL, NULL, 0, 0, NULL);
+}
+
+void sipe_backend_user_read(struct sipe_core_public *sipe_public, const gchar *from, const gchar *last)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_READ, from, last, NULL, NULL, 0, 0, NULL);
+#else
+	(void) sipe_public; (void) from; (void) last;
+#endif
 }
 
 void sipe_backend_notify_message_error(struct sipe_core_public *sipe_public,

@@ -470,6 +470,80 @@ private Q_SLOTS:
         QVERIFY(!FilePolicy::acceptsAutomatically(false,1));
     }
 
+    void readMarksAndFormatting()
+    {
+        Client client;
+        client.mode="online";
+        const QString id="bob@example.org";
+        client.peers[id].name="Bob";
+        client.append(id,"Первое",true,{},"ok");
+        client.append(id,"Второе",true,{},"pending");
+        // Typing counts as having read what was delivered; the pending one waits.
+        sfb_event typing{};
+        typing.kind=SFB_EV_TYPING; typing.a="sip:bob@example.org"; typing.n1=1;
+        client.handle(typing);
+        QVERIFY(client.messagesFor(id).at(0).toMap()["read"].toBool());
+        QVERIFY(!client.messagesFor(id).at(1).toMap()["read"].toBool());
+        auto rows=client.peers[id].items;
+        auto second=rows[1].toMap(); second["receipt"]="ok"; client.peers[id].items[1]=second;
+        // An answer: the rest is read too, and its bold and italic come as marks.
+        sfb_event im{};
+        im.kind=SFB_EV_IM; im.a="sip:bob@example.org"; im.b="Да, отлично";
+        im.c="<span style=\"font-family:Segoe UI\">Да, <span style=\"font-weight:bold\">отлично</span> <i>и быстро </i>&amp; так</span>";
+        client.handle(im);
+        QVERIFY(client.messagesFor(id).at(1).toMap()["read"].toBool());
+        QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Да, *отлично* _и быстро_ & так"));
+        QCOMPARE(Client::markedText("<b>Жирно</b><br><b><i>оба</i></b>","x"),QString("*Жирно*\n*_оба_*"));
+        QCOMPARE(Client::markedText("<u>под</u> <s>было</s> <span style=\"text-decoration: underline line-through\">всё</span>","x"),
+                 QString("__под__ ~было~ ~__всё__~"));
+        QCOMPARE(Client::markedText("<span style=\"color:red\">просто</span>","просто"),QString("просто"));
+        // A read receipt from BizLink: read up to the message it names, the newer one waits.
+        client.append(id,"Третье\nсообщение",true,{},"pending");
+        client.append(id,"Четвёртое",true,{},"ok");
+        QCOMPARE(Client::readMark("Третье\r\n сообщение"),Client::readMark("Третье\nсообщение"));
+        const auto mark=Client::readMark("Третье сообщение").toUtf8();
+        sfb_event read{};
+        read.kind=SFB_EV_READ; read.a="sip:bob@example.org"; read.b=mark.constData();
+        client.handle(read);
+        const auto after=client.messagesFor(id);
+        QVERIFY(after.at(after.size()-2).toMap()["receiptRead"].toBool());
+        QCOMPARE(after.at(after.size()-2).toMap()["receipt"].toString(),QString("ok"));
+        QVERIFY(!after.last().toMap()["read"].toBool());
+        QVERIFY(after.at(1).toMap()["receiptRead"].toBool());
+        // Group chats have no receipts to mark.
+        client.peers["chat:1"].multi=true;
+        client.append("chat:1","Всем",true,{},"ok");
+        client.markRead("chat:1");
+        QVERIFY(!client.messagesFor("chat:1").last().toMap()["read"].toBool());
+    }
+
+    void soundAndFolderSettings()
+    {
+        Client client;
+        QSettings().remove("downloadDir");
+        QVERIFY(client.downloadFolder().endsWith("/BizLink"));
+        client.setting("downloadDir","/tmp/Полученные");
+        QCOMPARE(client.downloadFolder(),QString("/tmp/Полученные"));
+        client.setting("downloadDir","");
+        QVERIFY(client.downloadFolder().endsWith("/BizLink"));
+        QStringList ids;
+        for (const auto &row:client.soundChoices("ringtone")) ids << row.toMap()["id"].toString();
+        QCOMPARE(ids.mid(0,3),QStringList({"classic","melody","phone"}));
+        QCOMPARE(ids.last(),QString("none"));
+        ids.clear();
+        client.setting("notifySound","file:/tmp/мой звук.wav");
+        for (const auto &row:client.soundChoices("notifySound")) ids << row.toMap()["id"].toString();
+        QCOMPARE(ids.first(),QString("system"));
+        QVERIFY(ids.contains("file:/tmp/мой звук.wav"));
+        QCOMPARE(client.soundName("file:/tmp/мой звук.wav"),QString("мой звук"));
+        QCOMPARE(client.soundName("chime"),QString("Колокольчик"));
+        QSignalSpy played(&client,&Client::soundRequested);
+        client.previewSound("ringtone","melody");
+        client.previewSound("other","melody");
+        QCOMPARE(played.size(),1);
+        QSettings().remove("notifySound");
+    }
+
     void notificationsAndFiles()
     {
         QTemporaryDir dir;
@@ -892,6 +966,19 @@ private Q_SLOTS:
         QVERIFY(input && item("messageText5"));
         QCOMPARE(input->property("font").value<QFont>().letterSpacing(),-0.25);
         QCOMPARE(item("messageText5")->property("font").value<QFont>().letterSpacing(),-0.25);
+#ifdef Q_OS_MACOS
+        input->setProperty("text", "первая\nвторая строка");
+        input->forceActiveFocus();
+        input->setProperty("cursorPosition", 17);
+        QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier);
+        QCOMPARE(input->property("text").toString(), QString("первая\nока"));
+        input->setProperty("cursorPosition", 7);
+        QTest::keyClick(window, Qt::Key_Backspace, Qt::ControlModifier);
+        QCOMPARE(input->property("text").toString(), QString("перваяока"));
+        input->setProperty("cursorPosition", 3);
+        QTest::keyClick(window, Qt::Key_Delete, Qt::ControlModifier);
+        QCOMPARE(input->property("text").toString(), QString("пер"));
+#endif
         input->setProperty("text", "Черновик");
         client.select("ira@example.org");
         QCOMPARE(input->property("text").toString(), QString());
@@ -1373,6 +1460,13 @@ private Q_SLOTS:
             QTRY_COMPARE(item("updateAction")->property("text").toString(),QString("Скачать"));
             QVERIFY(item("updateNotes")->isVisible());
             capture("settings-update");
+            // Sounds, the folder for files, the close button.
+            QVERIFY(item("downloadFolder")->property("text").toString().endsWith("/BizLink"));
+            QCOMPARE(item("notifySoundChoice")->property("text").toString(),QString("Системный звук  ▾"));
+            QCOMPARE(item("ringtoneChoice")->property("text").toString(),QString("Классический  ▾"));
+            QVERIFY(item("closeAction_quit")->property("checked").toBool());
+            client.setting("closeAction","minimize");
+            QTRY_VERIFY(item("closeAction_minimize")->property("checked").toBool());
             click(item("closeSettings"));
             QTRY_VERIFY(item("updateBanner")->isVisible());
             capture("update-banner");
@@ -1380,6 +1474,80 @@ private Q_SLOTS:
             QTRY_VERIFY(!item("updateBanner")->isVisible());
             client.setting("messageFont",13);
             capture("themed-chat-reset");
+            // A colour theme: the wallpaper behind the whole window, the panels see-through over it.
+            client.setting("chatTheme","forest");
+            QTRY_VERIFY(item("listPanel")->property("radius").toInt()>0);
+            QVERIFY(item("headerCard")->isVisible() && item("composerCard")->isVisible());
+            QVERIFY(!item("threadWallpaper")->isVisible());
+            capture("glass");
+            item("tab3")->setProperty("checked",true);
+            QMetaObject::invokeMethod(item("tab3"),"clicked");
+            QTRY_VERIFY(item("detailsCard") && item("detailsCard")->isVisible());
+            capture("glass-contacts");
+            QMetaObject::invokeMethod(item("tab0"),"clicked");
+            QTRY_VERIFY(!item("detailsCard")->isVisible());
+            client.setting("look","dark");
+            QTRY_VERIFY(window->property("dark").toBool());
+            capture("glass-dark");
+            client.setting("look","light");
+            client.setting("chatTheme","");
+            QTRY_COMPARE(item("listPanel")->property("radius").toInt(),0);
+            QVERIFY(!item("headerCard")->isVisible());
+            // The close button keeps BizLink running.
+            QVERIFY(!window->close());
+            QVERIFY(window->isVisible());
+            client.setting("closeAction","quit");
+            // Styles: a menu over the selection, marks around it, drawn without them.
+            auto editor=item("compose");
+            editor->setProperty("text","жирный текст");
+            editor->forceActiveFocus();
+            QVERIFY(!item("formatBar") || !item("formatBar")->isVisible());
+            QMetaObject::invokeMethod(editor,"select",Q_ARG(int,0),Q_ARG(int,6));
+            QTRY_VERIFY(item("boldStyle") && item("boldStyle")->isVisible());
+            QTest::keyClick(window,Qt::Key_B,Qt::ControlModifier);
+            QCOMPARE(editor->property("text").toString(),QString("*жирный* текст"));
+            QTRY_VERIFY(item("boldStyle")->property("active").toBool());
+            click(item("underlineStyle"));
+            QCOMPARE(editor->property("text").toString(),QString("*__жирный__* текст"));
+            capture("format-bar");
+            QVERIFY(editor->hasActiveFocus());
+            click(item("strikeStyle"));
+            QCOMPARE(editor->property("text").toString(),QString("*~__жирный__~* текст"));
+            click(item("boldStyle"));
+            QCOMPARE(editor->property("text").toString(),QString("~__жирный__~ текст"));
+            click(item("clearStyle"));
+            QCOMPARE(editor->property("text").toString(),QString("жирный текст"));
+            editor->setProperty("text","*а* и _б_ в");
+            QMetaObject::invokeMethod(editor,"select",Q_ARG(int,0),Q_ARG(int,9));
+            QTRY_VERIFY(item("clearStyle")->isVisible());
+            click(item("clearStyle"));
+            QCOMPARE(editor->property("text").toString(),QString("а и б в"));
+            QMetaObject::invokeMethod(editor,"select",Q_ARG(int,4),Q_ARG(int,5));
+            QTest::keyClick(window,Qt::Key_I,Qt::ControlModifier);
+            QCOMPARE(editor->property("text").toString(),QString("а и _б_ в"));
+            QMetaObject::invokeMethod(editor,"deselect");
+            QTRY_VERIFY(!item("formatBar") || !item("formatBar")->isVisible());
+            editor->setProperty("text","");
+            client.append(client.selected(),"*важно* и _тихо_, __под__ ~было~, а file_name_x и 2*3*4 как есть",false);
+            QTRY_VERIFY(item("messageText"+QString::number(client.messages().size()-1)));
+            {
+                auto shown=item("messageText"+QString::number(client.messages().size()-1));
+                const auto rich=shown->property("text").toString();
+                QVERIFY2(rich.contains("font-weight:700;\">важно</span>") && rich.contains("font-style:italic;\">тихо</span>"),qPrintable(rich));
+                QVERIFY(rich.contains("file_name_x") && rich.contains("2*3*4"));
+                QVERIFY2(rich.contains("text-decoration: underline;\">под</span>") && rich.contains("text-decoration: line-through;\">было</span>"),qPrintable(rich));
+            }
+            // My delivered message: one tick; after an answer, two.
+            client.append(client.selected(),"Проверка",true,{},"ok");
+            QTRY_VERIFY(item("time"+QString::number(client.messages().size()-1)));
+            {
+                const auto last=QString::number(client.messages().size()-1);
+                QTRY_VERIFY(item("ticks"+last) && item("ticks"+last)->isVisible());
+                QCOMPARE(item("ticks"+last)->property("name").toString(),QString("tick1"));
+                client.markRead(client.selected());
+                QTRY_COMPARE(item("ticks"+last)->property("name").toString(),QString("ticks"));
+                capture("read-ticks");
+            }
         }
         QVERIFY(!item("logoutButton"));
         // Help menu: About shows the version, the protocol log has moved here from the sidebar.

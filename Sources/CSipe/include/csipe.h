@@ -62,6 +62,7 @@ typedef enum {
 	SFB_EV_EWS,              /* a = Exchange Web Services URL, b = mailbox (primary SMTP) */
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 	SFB_EV_IM_ACCEPTED,      /* a = peer, b = SIP method, n1 = response code */
+	SFB_EV_READ,             /* a = peer (BizLink), b = mark of the last message of ours it has read */
 #endif
 } sfb_event_kind;
 
@@ -119,6 +120,9 @@ void sfb_set_status(sfb_client *c, unsigned activity, const char *note);
 void sfb_im_send(sfb_client *c, const char *who, const char *plain_text);
 void sfb_im_close(sfb_client *c, const char *who);
 void sfb_typing(sfb_client *c, const char *who, bool typing);
+/* Tell a peer what we have read: "last" marks its newest message we saw.
+ * Rides on a typing notice (with the real typing state), which other clients read as such. */
+void sfb_read_receipt(sfb_client *c, const char *who, bool typing, const char *last);
 
 void sfb_buddy_add(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_remove(sfb_client *c, const char *uri, const char *group);

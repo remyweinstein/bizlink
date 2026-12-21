@@ -1,9 +1,10 @@
 import QtQuick
+import QtQml.Models
 import QtQuick.Controls
 import QtQuick.Layouts
 import "Themes.js" as Themes
 
-// Settings: message font size, chat wallpaper, colour theme and light/dark look.
+// Settings: message font size, chat wallpaper, sounds, files, the close button, colour theme and light/dark look.
 Popup {
     id:dialog
     objectName:"settingsDialog"
@@ -41,6 +42,48 @@ Popup {
         contentItem:Caption {
             leftPadding:choice.indicator.width+choice.spacing
             text:choice.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
+        }
+    }
+    // A sound setting: the current sound in a menu of choices, a file of one's own, a listen button.
+    component SoundRow:RowLayout {
+        id:soundRow
+        required property string kind
+        required property string title
+        required property string fallback
+        readonly property string chosen:biz.settings[kind]||fallback
+        Layout.fillWidth:true; spacing:8
+        Caption { text:soundRow.title; font.pixelSize:13; Layout.fillWidth:true }
+        ActionButton {
+            id:soundButton
+            objectName:soundRow.kind+"Choice"
+            Layout.maximumWidth:200
+            text:biz.soundName(soundRow.chosen)+"  ▾"
+            // Read anew each time it opens: a chosen file joins the list.
+            property var choices:[]
+            onClicked:{ choices=biz.soundChoices(soundRow.kind); soundMenu.popup(soundButton,0,soundButton.height+4) }
+            BizMenu {
+                id:soundMenu
+                objectName:soundRow.kind+"Menu"
+                Instantiator {
+                    model:soundButton.choices
+                    MenuCommand {
+                        required property var modelData
+                        objectName:soundRow.kind+"_"+modelData.id
+                        symbol:modelData.id===soundRow.chosen?"✓":" "
+                        text:modelData.title
+                        onTriggered:{ biz.setting(soundRow.kind,modelData.id); biz.previewSound(soundRow.kind,modelData.id) }
+                    }
+                    onObjectAdded:(index,object)=>soundMenu.insertItem(index,object)
+                    onObjectRemoved:(index,object)=>soundMenu.removeItem(object)
+                }
+                MenuSeparator {}
+                MenuCommand { symbol:" "; text:qsTr("Choose a file…"); onTriggered:biz.chooseSound(soundRow.kind) }
+            }
+        }
+        IconButton {
+            objectName:soundRow.kind+"Play"; glyph:"play"; iconSize:13; tip:qsTr("Listen")
+            enabled:soundRow.chosen!=="none"
+            onClicked:biz.previewSound(soundRow.kind,soundRow.chosen)
         }
     }
     component Heading:Caption { font.pixelSize:12; color:win.sub; Layout.leftMargin:6; Layout.topMargin:6 }
@@ -234,6 +277,43 @@ Popup {
                     contentItem:Caption {
                         leftPadding:autoUpdates.indicator.width+autoUpdates.spacing
                         text:autoUpdates.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
+                    }
+                }
+            }
+            Heading { text:qsTr("Sounds") }
+            Section {
+                SoundRow { kind:"notifySound"; title:qsTr("New message"); fallback:"system" }
+                Rectangle { Layout.fillWidth:true; height:1; color:win.line }
+                SoundRow { kind:"ringtone"; title:qsTr("Incoming call"); fallback:"classic" }
+            }
+            Heading { text:qsTr("Files") }
+            Section {
+                RowLayout {
+                    Layout.fillWidth:true; spacing:10
+                    Glyph { Layout.preferredWidth:22; Layout.preferredHeight:22; name:"folder"; tint:win.sub }
+                    ColumnLayout {
+                        spacing:1; Layout.fillWidth:true; Layout.minimumWidth:0
+                        Caption { text:qsTr("Folder for received files"); font.pixelSize:13 }
+                        Caption {
+                            objectName:"downloadFolder"; Layout.fillWidth:true; elide:Text.ElideMiddle; font.pixelSize:11; color:win.sub
+                            text:{ biz.settings; return biz.downloadFolder() }
+                        }
+                    }
+                    ActionButton { objectName:"resetDownloadFolder"; visible:!!biz.settings.downloadDir; text:qsTr("Default"); onClicked:biz.setting("downloadDir","") }
+                    ActionButton { objectName:"chooseDownloadFolder"; text:qsTr("Choose…"); onClicked:biz.chooseDownloadFolder() }
+                }
+            }
+            Heading { text:qsTr("Close button") }
+            Section {
+                Repeater {
+                    model:[{id:"quit",title:qsTr("Quit BizLink")},
+                           {id:"minimize",title:qsTr("Minimize the window, stay online")}]
+                    Option {
+                        required property var modelData
+                        objectName:"closeAction_"+modelData.id
+                        text:modelData.title
+                        checked:(biz.settings.closeAction||"quit")===modelData.id
+                        onClicked:biz.setting("closeAction",modelData.id)
                     }
                 }
             }

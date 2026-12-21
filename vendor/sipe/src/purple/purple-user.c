@@ -155,3 +155,10 @@ void sipe_backend_user_ask_choice(struct sipe_core_public *sipe_public,
   tab-width: 8
   End:
 */
+
+/* SfbMac patch: BizLink read receipts are not shown in Pidgin. */
+void sipe_backend_user_read(SIPE_UNUSED_PARAMETER struct sipe_core_public *sipe_public,
+			    SIPE_UNUSED_PARAMETER const gchar *from,
+			    SIPE_UNUSED_PARAMETER const gchar *last)
+{
+}

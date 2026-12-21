@@ -212,6 +212,68 @@ void Client::chooseWallpaper()
     if (!image.isEmpty() && !useWallpaper(image)) warn(tr("Could not open the wallpaper picture."));
 }
 
+QVariantList Client::soundChoices(QString kind) const
+{
+    const bool ring=kind=="ringtone";
+    QVariantList rows;
+    const auto add=[&](const QString &id){ rows.append(QVariantMap{{"id",id},{"title",soundName(id)}}); };
+    if (ring) { add("classic"); add("melody"); add("phone"); }
+    else { add("system"); add("chime"); add("drop"); add("ping"); }
+#ifdef Q_OS_MACOS
+    // The alert sounds of macOS, under their own names.
+    for (const auto &name:QDir("/System/Library/Sounds").entryList({"*.aiff"},QDir::Files,QDir::Name))
+        add("file:/System/Library/Sounds/"+name);
+#endif
+    const auto chosen=QSettings().value(kind).toString();
+    if (chosen.startsWith("file:") && !rows.contains(QVariantMap{{"id",chosen},{"title",soundName(chosen)}})) add(chosen);
+    add("none");
+    return rows;
+}
+
+QString Client::soundName(QString id) const
+{
+    if (id.startsWith("file:")) return QFileInfo(id.mid(5)).completeBaseName();
+    static const QMap<QString,const char*> names{
+        {"system",QT_TR_NOOP("System sound")},{"none",QT_TR_NOOP("No sound")},
+        {"chime",QT_TR_NOOP("Chime")},{"drop",QT_TR_NOOP("Drop")},{"ping",QT_TR_NOOP("Ping")},
+        {"classic",QT_TR_NOOP("Classic")},{"melody",QT_TR_NOOP("Melody")},{"phone",QT_TR_NOOP("Telephone")}};
+    return names.contains(id)?tr(names.value(id)):id;
+}
+
+void Client::chooseSound(QString kind)
+{
+    if (kind!="notifySound" && kind!="ringtone") return;
+    const auto current=QSettings().value(kind).toString();
+    const auto start=current.startsWith("file:")?QFileInfo(current.mid(5)).absolutePath()
+        :QStandardPaths::writableLocation(QStandardPaths::MusicLocation);
+    const auto path=QFileDialog::getOpenFileName(nullptr,kind=="ringtone"?tr("Ringtone"):tr("Notification sound"),start,
+        tr("Sounds")+" (*.wav *.aiff *.aif *.mp3 *.m4a *.caf *.ogg *.oga *.flac)");
+    if (path.isEmpty()) return;
+    setting(kind,"file:"+path);
+    Q_EMIT soundRequested(kind,"file:"+path);
+}
+
+void Client::previewSound(QString kind, QString id)
+{
+    if (kind=="notifySound" || kind=="ringtone") Q_EMIT soundRequested(kind,id);
+}
+
+QString Client::downloadFolder() const
+{
+    const auto chosen=QSettings().value("downloadDir").toString();
+    if (!chosen.isEmpty()) return chosen;
+    const auto downloads=QStandardPaths::writableLocation(QStandardPaths::DownloadLocation);
+    return downloads.isEmpty()?QString():downloads+"/BizLink";
+}
+
+void Client::chooseDownloadFolder()
+{
+    const auto folder=QFileDialog::getExistingDirectory(nullptr,tr("Folder for received files"),downloadFolder());
+    if (folder.isEmpty()) return;
+    if (!QFileInfo(folder).isWritable()) { warn(tr("BizLink cannot write to this folder.")); return; }
+    setting("downloadDir",folder);
+}
+
 // Keeps a copy of the picture, so the wallpaper survives the original being moved.
 bool Client::useWallpaper(const QString &image)
 {
@@ -302,6 +364,7 @@ void Client::activeWindow(bool visible)
         peers[active].unread=0;
         if (!refresh.isActive()) refresh.start(0);
     }
+    if (visible && peers.contains(active)) sendReceipt(active);
 }
 
 void Client::setCallChatReading(const QString &call,const QString &peer,bool reading)
@@ -316,6 +379,7 @@ void Client::setCallChatReading(const QString &call,const QString &peer,bool rea
         person->unread=0;
         if (!refresh.isActive()) refresh.start(0);
     }
+    sendReceipt(peer);
 }
 
 int Client::badgeCount() const
@@ -332,6 +396,8 @@ int Client::badgeCount() const
 void Client::typing(bool on,QString recipient)
 {
     if (recipient.isEmpty()) recipient=active;
+    if (on) typingTo=recipient;
+    else if (typingTo==recipient) typingTo.clear();
     if (client && mode=="online" && !recipient.isEmpty() && !peers.value(recipient).multi)
         sfb_typing(client,recipient.toUtf8(),on);
 }
@@ -458,7 +524,13 @@ void Client::handleExtra(const sfb_event &e)
     switch (e.kind) {
     case SFB_EV_NOTIFY_ERROR: warn(a+" · "+b); return;
     case SFB_EV_LOG: recordLog(a); return;
-    case SFB_EV_TYPING: peers[id].typing=e.n1; break;
+    case SFB_EV_READ:
+        if (peers.contains(id)) markRead(id,b.isEmpty()?QStringLiteral("-"):b);
+        return;
+    case SFB_EV_TYPING:
+        peers[id].typing=e.n1;
+        if (e.n1) markRead(id);
+        break;
     case SFB_EV_BUDDY_INFO:
         peers[id].fields[b]=c;
         if (id==user && b=="display_name") ownName=c;
@@ -527,7 +599,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     case SFB_EV_CHAT_MESSAGE:
         if (id!=user && peers.contains(room)) {
-            append(room,b,false);
+            append(room,markedText(c,b),false);
             auto &items=peers[room].items;
             auto msg=items.last().toMap(); msg["author"]=peers.value(id).name.isEmpty()?id:peers.value(id).name;
             items.last()=msg; Q_EMIT messagesChanged();

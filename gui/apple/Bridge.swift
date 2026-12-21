@@ -135,16 +135,61 @@ public func dockBadge(_ count: Int32) {
 }
 
 @MainActor private var callSound: NSSound?
+@MainActor private var alertSound: NSSound?
+
+// A WAV in memory, or a sound file the user chose.
+private func loadSound(_ wav: UnsafePointer<CChar>?, _ size: Int32, _ path: UnsafePointer<CChar>?) -> NSSound? {
+    if let path { return NSSound(contentsOfFile: String(cString: path), byReference: true) }
+    guard let wav, size > 0 else { return nil }
+    return NSSound(data: Data(bytes: wav, count: Int(size)))
+}
 
 @_cdecl("apple_call_sound") @MainActor
-public func setCallSound(_ wav: UnsafePointer<CChar>?, _ size: Int32) {
+public func setCallSound(_ wav: UnsafePointer<CChar>?, _ size: Int32, _ path: UnsafePointer<CChar>?) {
     callSound?.stop()
     callSound = nil
-    guard let wav, size > 0 else { return }
-    let sound = NSSound(data: Data(bytes:wav, count:Int(size)))
-    sound?.loops = true
-    sound?.play()
+    guard let sound = loadSound(wav, size, path) else { return }
+    sound.loops = true
+    sound.play()
     callSound = sound
+}
+
+// Kept until the next one, so it is not released while it plays.
+@_cdecl("apple_alert_sound") @MainActor
+public func playAlertSound(_ wav: UnsafePointer<CChar>?, _ size: Int32, _ path: UnsafePointer<CChar>?) {
+    alertSound?.stop()
+    alertSound = loadSound(wav, size, path)
+    alertSound?.play()
+}
+
+// While the connection is lost, the Dock icon carries a grey mark with a crossed-out
+// network symbol in its lower left corner, away from the unread badge.
+private final class OfflineDockView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        NSApp.applicationIconImage?.draw(in: bounds)
+        let side = bounds.width * 0.4
+        let mark = NSRect(x: bounds.width * 0.04, y: bounds.height * 0.04, width: side, height: side)
+        NSColor.white.setFill()
+        NSBezierPath(ovalIn: mark).fill()
+        NSColor.systemGray.setFill()
+        NSBezierPath(ovalIn: mark.insetBy(dx: side * 0.07, dy: side * 0.07)).fill()
+        let config = NSImage.SymbolConfiguration(pointSize: side * 0.42, weight: .bold)
+            .applying(.init(paletteColors: [.white]))
+        if let symbol = NSImage(systemSymbolName: "wifi.slash", accessibilityDescription: nil)?
+            .withSymbolConfiguration(config) {
+            let size = symbol.size
+            symbol.draw(in: NSRect(x: mark.midX - size.width / 2, y: mark.midY - size.height / 2,
+                                   width: size.width, height: size.height))
+        }
+    }
+}
+
+@_cdecl("apple_dock_offline") @MainActor
+public func dockOffline(_ offline: Bool) {
+    let tile = NSApp.dockTile
+    guard (tile.contentView != nil) != offline else { return }
+    tile.contentView = offline ? OfflineDockView(frame: NSRect(origin: .zero, size: tile.size)) : nil
+    tile.display()
 }
 
 @_cdecl("apple_mic") @MainActor
@@ -431,11 +476,13 @@ public func installAlerts() {
 @MainActor private var badgeHintShown = false
 
 @_cdecl("apple_notify") @MainActor
-public func notify(_ title: UnsafePointer<CChar>, _ body: UnsafePointer<CChar>, _ target: UnsafePointer<CChar>) {
+public func notify(_ title: UnsafePointer<CChar>, _ body: UnsafePointer<CChar>, _ target: UnsafePointer<CChar>,
+                   _ systemSound: Bool) {
     let content = UNMutableNotificationContent()
     content.title = String(cString: title)
     content.body = String(cString: body)
-    content.sound = .default
+    // Otherwise BizLink plays the sound chosen in Settings itself, or none.
+    content.sound = systemSound ? .default : nil
     content.userInfo = ["target": String(cString: target), "session": alertSession]
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: UUID().uuidString,
                                                                  content: content, trigger: nil))

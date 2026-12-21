@@ -17,7 +17,7 @@ ColumnLayout {
     }
     Rectangle {
         Layout.fillWidth:true; implicitHeight:header.y+header.height+24
-        color:win.dark?win.panel:"#f8f8f8"
+        color:win.wallpaperOn?"transparent":win.dark?win.panel:"#f8f8f8"
         Column {
             id:header; x:24; y:win.titleInset+27; width:parent.width-48; spacing:6
             Caption { text:meeting.timeLabel(); font.bold:true }
@@ -33,7 +33,7 @@ ColumnLayout {
             }
         }
     }
-    Rectangle { Layout.fillWidth:true; height:1; color:win.line }
+    Rectangle { Layout.fillWidth:true; Layout.leftMargin:win.wallpaperOn?16:0; Layout.rightMargin:Layout.leftMargin; height:1; color:win.line }
     Flickable {
         id:view; Layout.fillWidth:true; Layout.fillHeight:true; clip:true; contentWidth:width; contentHeight:body.height+48
         ScrollBar.vertical:ScrollBar {}

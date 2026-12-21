@@ -46,11 +46,15 @@ Item {
         clock:"M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M12 7 V12 L9 14",
         minus:"M4 12 H20",
         down: "M6 9 L12 15 L18 9",
+        play: "M7 4 L20 12 L7 20 Z",
+        tick1: "M5 12.5 L9.5 17 L19 7.5",
+        ticks: "M1 12.5 L5.5 17 L15 7.5 M10.5 16 L11.5 17 L21.5 7",
+        folder: "M2 6 Q2 4 4 4 H9 L11 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z",
         lock: "M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 M7 10 V7 A5 5 0 0 1 17 7 V10 M12 14 V17"
     })
     readonly property var symbols:({
         hangup:"phone.down.fill",mic:"mic.fill",muted:"mic.slash.fill",cameraOff:"video.slash.fill",cameraOn:"video.fill",
-        tick:"checkmark",clock:"clock",minus:"minus",
+        tick:"checkmark",play:"play.fill",folder:"folder",clock:"clock",minus:"minus",
         moon:"moon",sun:"sun.max",settings:"slider.horizontal.3",logout:"rectangle.portrait.and.arrow.right",
         bubbles:"bubble.left.and.text.bubble.right.fill",calendar:"calendar",handset:"phone.fill",
         book:"person.crop.square.filled.and.at.rectangle",team:"person.3",group:"person.3.fill",add:"person.badge.plus",
@@ -69,7 +73,7 @@ Item {
     readonly property string vectorPath: name==="muted" ? paths.mic+" M2 2 L22 22"
         : name==="cameraOff" ? paths.video+" M2 2 L22 22"
         : name==="cameraOn" ? paths.video : paths[name] || ""
-    readonly property bool filled: ["logo","bubbles","handset","hangup","send","group"].includes(name)
+    readonly property bool filled: ["logo","bubbles","handset","hangup","send","group","play"].includes(name)
     readonly property int rasterEdge: Math.ceil(Math.min(width, height) * Screen.devicePixelRatio * 2)
     Image {
         anchors.fill: parent

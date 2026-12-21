@@ -52,6 +52,19 @@ DropArea {
         drop.accept(Qt.CopyAction)
         biz.file("send",dropZone.peerId,drop.urls[0])
     }
+// Over the window's wallpaper the header and the composer float as half see-through cards.
+readonly property bool glass:win.wallpaperOn && !inCallWindow
+Rectangle {
+    objectName:"headerCard"; visible:dropZone.glass && header.visible
+    x:10; width:dropZone.width-20; y:header.y-9; height:header.height+18
+    radius:16; color:win.glass; border.width:1; border.color:win.glassEdge
+}
+Rectangle {
+    objectName:"composerCard"; visible:dropZone.glass && composer.visible
+    readonly property real first:(quoteBar.visible?quoteBar.y:composer.y)-6
+    x:10; width:dropZone.width-20; y:first; height:composer.y+composer.height+6-first
+    radius:18; color:win.glass; border.width:1; border.color:win.glassEdge
+}
 ColumnLayout {
     anchors.fill:parent
     id:chat
@@ -83,8 +96,10 @@ ColumnLayout {
         function onDraftChanged(id) { if (id===dropZone.peerId) dropZone.syncDraft() }
     }
     RowLayout {
+        id:header
         visible:!dropZone.inCallWindow
-        Layout.fillWidth:true; Layout.leftMargin:width<500?14:32; Layout.rightMargin:20; Layout.topMargin:win.titleInset+10; Layout.bottomMargin:12; spacing:7
+        Layout.fillWidth:true; Layout.leftMargin:dropZone.glass?26:width<500?14:32; Layout.rightMargin:dropZone.glass?24:20
+        Layout.topMargin:dropZone.glass?Math.max(19,win.titleInset+10):win.titleInset+10; Layout.bottomMargin:dropZone.glass?19:12; spacing:7
         Avatar { person:chat.person; Layout.preferredHeight:40; Layout.preferredWidth:40; Layout.rightMargin:3 }
         ColumnLayout {
             Layout.fillWidth:true; spacing:2
@@ -113,7 +128,7 @@ ColumnLayout {
         onActivated:{ chat.searching=true; query.forceActiveFocus() }
     }
     Field { id:query; visible:chat.searching; Layout.fillWidth:true; Layout.margins:12; placeholderText:qsTr("Search the conversation"); Keys.onEscapePressed:{ chat.searching=false; clear() } }
-    Rectangle { Layout.fillWidth:true; Layout.leftMargin:24; Layout.rightMargin:24; height:1; color:win.line }
+    Rectangle { visible:!dropZone.glass; Layout.fillWidth:true; Layout.leftMargin:24; Layout.rightMargin:24; height:1; color:win.line }
     Item {
     Layout.fillWidth:true; Layout.fillHeight:true
     ListView {
@@ -132,7 +147,8 @@ ColumnLayout {
         onCountChanged:Qt.callLater(end)
         onWidthChanged:Qt.callLater(end)
         onHeightChanged:if(atYEnd || compose.activeFocus) Qt.callLater(end)
-        Wallpaper { parent:thread; anchors.fill:parent; z:-1 }
+        // In the main window the wallpaper is behind the whole window; a call window has its own.
+        Wallpaper { parent:thread; anchors.fill:parent; z:-1; objectName:"threadWallpaper"; visible:(!!theme || custom) && !dropZone.glass }
         delegate:Item {
             id:row
             width:thread.width
@@ -184,7 +200,7 @@ ColumnLayout {
                         font.letterSpacing: win.font.letterSpacing
                         id:body; objectName:"messageText"+index; visible:!row.attachment && !!text; width:parent.width; height:Math.max(16,contentHeight)
                         readonly property string plain:row.attachment?"":Emoji.render(bubble.parts.body)
-                        readonly property bool linked:Links.has(plain)
+                        readonly property bool linked:Links.has(plain) || Links.formatted(plain)
                         readOnly:true; selectByMouse:true; textFormat:linked?TextEdit.RichText:TextEdit.PlainText
                         color:bubble.ink; font.pixelSize:win.messageFont; wrapMode:TextEdit.Wrap
                         text:linked?Links.html(plain,row.m.mine?"white":win.blue):plain
@@ -228,13 +244,31 @@ ColumnLayout {
                     MenuCommand { visible:!!row.m.file; height:visible?24:0; text:qsTr("Copy the path"); onTriggered:biz.copy(row.m.file) }
                 }
             }
-            Caption {
+            // The time, and for my delivered messages a tick: two ticks one inside the other once read.
+            Row {
                 visible:!row.m.notice; y:bubble.y+bubble.height+3; x:row.m.mine?bubble.x+bubble.width-width:bubble.x
-                font.pixelSize:10; color:row.m.receipt==="failed"?"#ff3b30":win.chatColors?win.sub:win.muted
+                spacing:3
+                readonly property color ink:row.m.receipt==="failed"?"#ff3b30":win.chatColors?win.sub:win.muted
                 HoverHandler { id:overTime }
-                ToolTip.delay:550; ToolTip.visible:overTime.hovered && row.m.receipt==="ok"
-                ToolTip.text:qsTr("Confirmed by the SIP server")
-                text:row.m.time+({pending:"  …",unknown:"  ?"}[row.m.receipt]||"")
+                Caption {
+                    objectName:"time"+index
+                    font.pixelSize:10; color:parent.ink
+                    text:row.m.time+({pending:"  …",unknown:"  ?"}[row.m.receipt]||"")
+                }
+                Glyph {
+                    objectName:"ticks"+index
+                    visible:row.m.mine && row.m.receipt==="ok"
+                    // Level with the middle of the digits, which sit above the line's centre.
+                    anchors.verticalCenter:parent.verticalCenter; anchors.verticalCenterOffset:-2
+                    name:row.m.read?"ticks":"tick1"
+                    width:16; height:16; weight:2
+                    tint:row.m.read?win.blue:parent.ink
+                }
+                ToolTip.delay:550; ToolTip.visible:overTime.hovered && row.m.mine && row.m.receipt==="ok"
+                // From BizLink a read receipt; Skype for Business has none: an answer or typing after the message counts.
+                ToolTip.text:row.m.receiptRead?qsTr("Read")
+                    :row.m.read?qsTr("Read: %1 answered or started typing after it").arg(chat.person.title||"")
+                    :qsTr("Delivered: confirmed by the SIP server")
             }
             // Not delivered: a red mark beside the message, the reason on hover.
             readonly property bool failed:!row.m.notice && row.m.mine && row.m.receipt==="failed"
@@ -281,10 +315,11 @@ ColumnLayout {
         }
     }
     }
-    Rectangle { Layout.fillWidth:true; height:1; color:win.line }
+    Rectangle { visible:!dropZone.glass; Layout.fillWidth:true; height:1; color:win.line }
     RowLayout {
+        id:quoteBar
         objectName:"quoteBar"; visible:!!chat.quote; Layout.fillWidth:true; Layout.fillHeight:false; Layout.preferredHeight:32
-        Layout.leftMargin:12; Layout.rightMargin:12; Layout.topMargin:8; spacing:8
+        Layout.leftMargin:dropZone.glass?24:12; Layout.rightMargin:dropZone.glass?22:12; Layout.topMargin:dropZone.glass?14:8; spacing:8
         Rectangle { Layout.preferredWidth:3; Layout.preferredHeight:32; color:win.blue }
         Column {
             Layout.fillWidth:true; spacing:1
@@ -300,8 +335,10 @@ ColumnLayout {
         IconButton { objectName:"cancelQuote"; glyph:"close"; iconSize:14; tip:qsTr("Remove the quote"); onClicked:chat.quote=null }
     }
     RowLayout {
+        id:composer
         visible:!chat.person.audioConference
-        Layout.fillWidth:true; Layout.leftMargin:6; Layout.rightMargin:10; Layout.topMargin:3; Layout.bottomMargin:3; spacing:0
+        Layout.fillWidth:true; Layout.leftMargin:dropZone.glass?18:6; Layout.rightMargin:dropZone.glass?20:10
+        Layout.topMargin:dropZone.glass?(quoteBar.visible?3:14):3; Layout.bottomMargin:dropZone.glass?14:3; spacing:0
         IconButton { glyph:"paper"; iconSize:15; implicitWidth:26; tip:qsTr("Send a file"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.file("send",dropZone.peerId,"") }
         IconButton {
             glyph:"smile"; iconSize:15; implicitWidth:22; tip:qsTr("Emoji"); onClicked:emoji.open()
@@ -333,8 +370,119 @@ ColumnLayout {
                 }
                 Timer { id:typing; interval:4000; onTriggered:biz.typing(false,dropZone.peerId) }
                 Keys.onPressed:event=>{
+                    if(event.matches(StandardKey.Bold)) { event.accepted=true; toggleStyle("bold"); return }
+                    if(event.matches(StandardKey.Italic)) { event.accepted=true; toggleStyle("italic"); return }
+                    if(event.matches(StandardKey.Underline)) { event.accepted=true; toggleStyle("underline"); return }
+                    if(event.key===Qt.Key_X && (event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)) { event.accepted=true; toggleStyle("strike"); return }
                     if((event.key===Qt.Key_Return || event.key===Qt.Key_Enter) && !(event.modifiers & Qt.ShiftModifier)) { event.accepted=true; chat.send() }
                     if(event.matches(StandardKey.Paste) && biz.data.media && !chat.person.multi) event.accepted=biz.pasteImage(dropZone.peerId)
+                    // macOS: Cmd+Backspace deletes to the start of the line, Cmd+Delete to its end (Cmd arrives as ControlModifier)
+                    if(Qt.platform.os==="osx" && (event.modifiers & Qt.ControlModifier) && (event.key===Qt.Key_Backspace || event.key===Qt.Key_Delete)) {
+                        event.accepted=true
+                        deleteToLineEdge(event.key===Qt.Key_Backspace)
+                    }
+                }
+                // Styles are marks in the text: *bold* ~strikethrough~ __underline__ _italic_.
+                readonly property var noStyles:({bold:false,italic:false,underline:false,strike:false})
+                // The selection without its edge spaces, and the marks right around it.
+                function marksAround() {
+                    const plain=text
+                    let from=selectionStart, to=selectionEnd
+                    while (from<to && /\s/.test(plain[from])) ++from
+                    while (to>from && /\s/.test(plain[to-1])) --to
+                    let a=from, b=to
+                    while (a>0 && "*_~".includes(plain[a-1])) --a
+                    while (b<plain.length && "*_~".includes(plain[b])) ++b
+                    const parse=run=>{
+                        const lines=(run.match(/_/g)||[]).length
+                        return {bold:run.includes("*"),italic:lines%2===1,underline:lines>=2,strike:run.includes("~")}
+                    }
+                    const before=parse(plain.slice(a,from)), after=parse(plain.slice(to,b))
+                    const same=JSON.stringify(before)===JSON.stringify(after)
+                    return {from:from,to:to,start:same?a:from,end:same?b:to,styles:same?before:noStyles}
+                }
+                function setStyles(next,clean) {
+                    const m=marksAround()
+                    if (m.from===m.to) return
+                    const open=(next.bold?"*":"")+(next.strike?"~":"")+(next.underline?"__":"")+(next.italic?"_":"")
+                    const close=open.split("").reverse().join("")
+                    let inner=text.slice(m.from,m.to)
+                    if (clean) inner=Links.plain(inner)
+                    remove(m.start,m.end)
+                    insert(m.start,open+inner+close)
+                    select(m.start+open.length,m.start+open.length+inner.length)
+                    forceActiveFocus()
+                }
+                function toggleStyle(name) {
+                    const m=marksAround()
+                    if (m.from===m.to) {
+                        // Nothing selected: a pair of marks to type between.
+                        const mark={bold:"*",italic:"_",underline:"__",strike:"~"}[name]
+                        const at=cursorPosition
+                        insert(at,mark+mark)
+                        cursorPosition=at+mark.length
+                        return
+                    }
+                    const next=Object.assign({},m.styles)
+                    next[name]=!next[name]
+                    setStyles(next,false)
+                }
+                function clearStyles() { setStyles(noStyles,true) }
+                // Over a selection: the styles, on or off, and taking them all off.
+                Popup {
+                    id:formatBar; objectName:"formatBar"
+                    readonly property bool wanted:compose.activeFocus && compose.selectionStart!==compose.selectionEnd
+                    readonly property var styles:{ compose.text; return wanted?compose.marksAround().styles:compose.noStyles }
+                    readonly property rect edge:{ compose.text; return compose.positionToRectangle(compose.selectionStart) }
+                    readonly property string modifier:Qt.platform.os==="osx"?"⌘":"Ctrl+"
+                    onWantedChanged:wanted?open():close()
+                    focus:false; closePolicy:Popup.NoAutoClose
+                    x:Math.max(-40,Math.min(edge.x-24,compose.width-width))
+                    y:edge.y-height-10
+                    padding:5
+                    background:Rectangle {
+                        radius:14; color:win.dark?"#f2343435":"#f8fbfbfb"
+                        border.width:1; border.color:win.dark?"#55ffffff":"#26000000"
+                    }
+                    component StyleButton:AbstractButton {
+                        id:styleButton
+                        property string tip
+                        property bool active:false
+                        property bool bold:false
+                        property bool italic:false
+                        property bool underline:false
+                        property bool strike:false
+                        implicitWidth:34; implicitHeight:30
+                        hoverEnabled:true; focusPolicy:Qt.NoFocus
+                        Accessible.name:tip
+                        ToolTip.visible:hovered; ToolTip.text:tip; ToolTip.delay:450
+                        contentItem:Text {
+                            text:styleButton.text; color:styleButton.active?win.blue:win.ink
+                            font.pixelSize:16; font.bold:styleButton.bold; font.italic:styleButton.italic
+                            font.underline:styleButton.underline; font.strikeout:styleButton.strike
+                            horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter
+                        }
+                        background:Rectangle {
+                            radius:8
+                            color:styleButton.active?(win.dark?"#330a84ff":"#1f007aff"):styleButton.hovered?"#20888888":"transparent"
+                        }
+                    }
+                    contentItem:Row {
+                        spacing:2
+                        StyleButton { objectName:"boldStyle"; text:"B"; bold:true; active:formatBar.styles.bold; tip:qsTr("Bold")+" · "+formatBar.modifier+"B"; onClicked:compose.toggleStyle("bold") }
+                        StyleButton { objectName:"italicStyle"; text:"I"; italic:true; active:formatBar.styles.italic; tip:qsTr("Italic")+" · "+formatBar.modifier+"I"; onClicked:compose.toggleStyle("italic") }
+                        StyleButton { objectName:"underlineStyle"; text:"U"; underline:true; active:formatBar.styles.underline; tip:qsTr("Underline")+" · "+formatBar.modifier+"U"; onClicked:compose.toggleStyle("underline") }
+                        StyleButton { objectName:"strikeStyle"; text:"S"; strike:true; active:formatBar.styles.strike; tip:qsTr("Strikethrough")+" · "+formatBar.modifier+(Qt.platform.os==="osx"?"⇧X":"Shift+X"); onClicked:compose.toggleStyle("strike") }
+                        Rectangle { width:1; height:20; anchors.verticalCenter:parent.verticalCenter; color:win.line }
+                        StyleButton { objectName:"clearStyle"; text:"Tₓ"; tip:qsTr("Remove formatting"); onClicked:compose.clearStyles() }
+                    }
+                }
+                function deleteToLineEdge(back) {
+                    if(selectionStart!==selectionEnd) { remove(selectionStart,selectionEnd); return }
+                    const pos=cursorPosition, r=positionToRectangle(pos), y=r.y+r.height/2
+                    let edge=back ? positionAt(0,y) : positionAt(width,y)
+                    if(edge===pos) edge=back ? Math.max(0,pos-1) : Math.min(length,pos+1)   // at the edge already: join with the neighbouring line
+                    if(edge!==pos) remove(Math.min(pos,edge),Math.max(pos,edge))
                 }
             }
         }

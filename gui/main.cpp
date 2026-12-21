@@ -20,6 +20,18 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QQuickStyle>
+#include <QMenu>
+
+// Notes on the window that the application is quitting, before its windows are closed.
+class QuitWatch final : public QObject {
+    QObject *window;
+public:
+    explicit QuitWatch(QObject *w) : window(w) {}
+    bool eventFilter(QObject *target, QEvent *event) override {
+        if (target==qApp && event->type()==QEvent::Quit) window->setProperty("quitting",true);
+        return false;
+    }
+};
 
 int main(int argc, char **argv)
 {
@@ -64,6 +76,8 @@ int main(int argc, char **argv)
     const auto syncCallSounds=[&]{ callSounds.setTone(client.callTone()); };
     QObject::connect(&client,&Client::peopleChanged,&app,syncCallSounds);
     QObject::connect(&client,&Client::stateChanged,&app,syncCallSounds);
+    QObject::connect(&client,&Client::settingsChanged,&app,[&]{ callSounds.settingsChanged(); });
+    QObject::connect(&client,&Client::soundRequested,&app,[&](QString kind,QString id){ callSounds.preview(kind,id); });
     qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
     qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
     Updates updates; // outlives the QML engine that uses it
@@ -93,6 +107,10 @@ int main(int argc, char **argv)
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
     auto window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    // Quitting (the Quit menu command, logging out of the system) closes the window
+    // too: it must not stop at "the close button minimizes".
+    QuitWatch quitWatch(window);
+    app.installEventFilter(&quitWatch);
 #ifdef SFB_QT_MAC
     apple_window(reinterpret_cast<void*>(window->winId()));
 #endif
@@ -106,8 +124,9 @@ int main(int argc, char **argv)
         apple_badge(client.badgeCount());
         if (!client.demo() && client.state()=="online") apple_alerts();
     });
-    QObject::connect(&client,&Client::notification,window,[](QString title,QString body,QString target){
-        apple_notify(title.toUtf8(),body.left(512).toUtf8(),target.toUtf8());
+    QObject::connect(&client,&Client::stateChanged,window,[&]{ apple_dock_offline(client.state()=="retry"); });
+    QObject::connect(&client,&Client::notification,window,[&](QString title,QString body,QString target){
+        apple_notify(title.toUtf8(),body.left(512).toUtf8(),target.toUtf8(),!callSounds.alert());
     });
 #else
 #ifdef Q_OS_LINUX
@@ -115,11 +134,28 @@ int main(int argc, char **argv)
 #endif
     QSystemTrayIcon tray(app.windowIcon());
     QString last;
+    QMenu trayMenu;
+    QObject::connect(trayMenu.addAction(QCoreApplication::translate("Client","Open BizLink")),&QAction::triggered,
+                     window,[&]{ Q_EMIT client.raiseWindow(); });
+    QObject::connect(trayMenu.addAction(QCoreApplication::translate("Client","Quit BizLink")),&QAction::triggered,
+                     window,[window]{ window->setProperty("quitting",true); window->close(); });
+    tray.setContextMenu(&trayMenu);
+    tray.setToolTip("BizLink");
     if (QSystemTrayIcon::isSystemTrayAvailable()) tray.show();
-    QObject::connect(&client,&Client::stateChanged,&tray,[&]{ last.clear(); });
+    QObject::connect(&tray,&QSystemTrayIcon::activated,window,[&](QSystemTrayIcon::ActivationReason reason){
+        if (reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) Q_EMIT client.raiseWindow();
+    });
+    QObject::connect(&client,&Client::stateChanged,&tray,[&]{
+        last.clear();
+        // Without a connection the tray icon turns grey and says so.
+        const bool offline=client.state()=="retry";
+        tray.setIcon(offline?QIcon(app.windowIcon().pixmap(64,QIcon::Disabled)):app.windowIcon());
+        tray.setToolTip(offline?QCoreApplication::translate("Client","BizLink · no connection, reconnecting…"):QStringLiteral("BizLink"));
+    });
     QObject::connect(&client,&Client::notification,&tray,[&](QString title,QString body,QString target){
+        callSounds.alert();
 #ifdef Q_OS_LINUX
-        if (desktop.available()) { desktop.send(title,body.left(512),target); return; }
+        if (desktop.available()) { desktop.send(title,body.left(512),target,CallSounds::systemAlertSound()); return; }
 #endif
         last=target;
         tray.showMessage(title,body.left(512),QSystemTrayIcon::Information);
