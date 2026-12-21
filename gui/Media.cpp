@@ -46,6 +46,7 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("No access to the microphone"),
         QT_TR_NOOP("No access to screen recording. Allow BizLink in System Settings → Privacy & Security → Screen & System Audio Recording."),
         QT_TR_NOOP("Allow notifications for BizLink in the macOS settings."),
+        QT_TR_NOOP("Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon."),
         QT_TR_NOOP("Exchange did not accept the login or password"),
         QT_TR_NOOP("Could not read the Exchange answer"),
         QT_TR_NOOP("Exchange answered with error %1"),

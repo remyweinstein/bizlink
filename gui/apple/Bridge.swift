@@ -411,9 +411,24 @@ public func installAlerts() {
             DispatchQueue.main.async {
                 changes.append(["error":"Allow notifications for BizLink in the macOS settings."])
             }
+            return
+        }
+        // Once an app has asked for notifications, the Dock draws its badge only while
+        // "Badge application icon" is on for it in System Settings → Notifications:
+        // with it off, dockTile.badgeLabel is set and nothing is shown.
+        UNUserNotificationCenter.current().getNotificationSettings { settings in
+            guard settings.badgeSetting == .disabled else { return }
+            DispatchQueue.main.async {
+                guard !badgeHintShown else { return }
+                badgeHintShown = true
+                changes.append(["error":"Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon."])
+            }
         }
     }
 }
+
+// Said once a launch: apple_alerts runs again after every reconnection.
+@MainActor private var badgeHintShown = false
 
 @_cdecl("apple_notify") @MainActor
 public func notify(_ title: UnsafePointer<CChar>, _ body: UnsafePointer<CChar>, _ target: UnsafePointer<CChar>) {

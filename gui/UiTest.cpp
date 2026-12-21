@@ -89,6 +89,9 @@ private Q_SLOTS:
             QCOMPARE(Client::nativeText("Meeting audio is unavailable · text\n(error 3110)"),
                      QString("Звук собрания недоступен · text\n(ошибка 3110)"));
             QCOMPARE(Client::nativeText("TLS error (5)"),QString("Ошибка TLS (5)"));
+            // The hint apple_alerts gives when macOS hides the Dock badge.
+            QVERIFY(Client::nativeText("Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon.")
+                    .startsWith("Наклейки BizLink выключены"));
             QCOMPARE(Client::nativeText("something else"),QString("something else"));
         }
         qputenv("BIZLINK_LANGUAGE","zh_CN");
@@ -476,13 +479,18 @@ private Q_SLOTS:
         const QString id="test@example.org";
         QSignalSpy alerts(&client,&Client::notification);
         QSignalSpy opened(&client,&Client::openMeeting);
+        // main.cpp sets the Dock badge to badgeCount() on peopleChanged.
+        QSignalSpy people(&client,&Client::peopleChanged);
         client.append(id,"Привет",false);
         QCOMPARE(alerts.size(),1);
         QCOMPARE(client.badgeCount(),1);
+        QTRY_VERIFY_WITH_TIMEOUT(!people.isEmpty(),1000);
+        people.clear();
         client.activateNotification(alerts.first().last().toString());
         QCOMPARE(client.selected(),id);
         client.activeWindow(true);
         QCOMPARE(client.badgeCount(),0);
+        QTRY_VERIFY_WITH_TIMEOUT(!people.isEmpty(),1000);
         client.append(id,"В открытом чате",false);
         QCOMPARE(alerts.size(),1);
         client.activeWindow(false);

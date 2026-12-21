@@ -54,6 +54,7 @@
  "Away": "Нет на месте",
  "B": "Б",
  "Background of the colour theme": "Фон из цветовой темы",
+ "Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon.": "Наклейки BizLink выключены: включите «Наклейки на значке приложения» в Системных настройках → Уведомления → BizLink, чтобы видеть число непрочитанных на значке в Dock.",
  "Be right back": "Скоро вернусь",
  "BizLink will download %1 from GitHub, verify its checksum and replace the current version %2.": "BizLink скачает %1 с GitHub, проверит контрольную сумму и заменит текущую версию %2.",
  "Built-in display": "Встроенный дисплей",
