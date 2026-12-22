@@ -63,6 +63,7 @@ typedef enum {
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 	SFB_EV_IM_ACCEPTED,      /* a = peer, b = SIP method, n1 = response code */
 	SFB_EV_READ,             /* a = peer (BizLink), b = mark of the last message of ours it has read */
+	SFB_EV_CLIENT,           /* a = peer, n1 = 1 writes or calls from BizLink / 0 from another client */
 #endif
 } sfb_event_kind;
 
@@ -127,8 +128,13 @@ void sfb_read_receipt(sfb_client *c, const char *who, bool typing, const char *l
 void sfb_buddy_add(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_remove(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_get_info(sfb_client *c, const char *uri);
+/* Ask the person's client for its name, unnoticed by them; SFB_EV_CLIENT if it answers. */
+void sfb_buddy_probe(sfb_client *c, const char *uri);
 /* Write a line to the debug log (~/Library/Logs/BizLink/sipe.log), from the UI layer. */
 void sfb_log(const char *text);
+/* The protocol log (sipe.log and the lines in SFB_EV_LOG) on or off, also while signed in
+ * (sfb_config.debug sets the initial state). */
+void sfb_set_debug(int on);
 
 /* Company directory, free text (beginning of name, surname, e-mail, login,
  * company), as the SfB search box. Token as for sfb_search. */

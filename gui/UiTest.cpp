@@ -510,6 +510,16 @@ private Q_SLOTS:
         QCOMPARE(after.at(after.size()-2).toMap()["receipt"].toString(),QString("ok"));
         QVERIFY(!after.last().toMap()["read"].toBool());
         QVERIFY(after.at(1).toMap()["receiptRead"].toBool());
+        // The client the person writes from: BizLink until another one is seen.
+        const auto badge=[&]{ return client.info(id,client.peers[id]).value("bizlink").toBool(); };
+        QVERIFY(!badge());
+        sfb_event agent{};
+        agent.kind=SFB_EV_CLIENT; agent.a="sip:Bob@example.org"; agent.n1=1;
+        client.handle(agent);
+        QVERIFY(badge());
+        agent.n1=0;
+        client.handle(agent);
+        QVERIFY(!badge());
         // Group chats have no receipts to mark.
         client.peers["chat:1"].multi=true;
         client.append("chat:1","Всем",true,{},"ok");
@@ -593,9 +603,12 @@ private Q_SLOTS:
         QCOMPARE(client.badgeCount(),0);
         QCOMPARE(alerts.size(),3);
         client.setCallChatReading("window",id,false);
+        client.bizlinkUsers={id};
         client.saveHistory();
         QFile saved(client.historyFile);
         QVERIFY(saved.open(QIODevice::ReadOnly));
+        QCOMPARE(QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["bizlink"].toStringList(),QStringList{id});
+        saved.seek(0);
         auto threads=QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["threads"].toMap();
         QCOMPARE(threads[id].toMap()["items"].toList().at(client.messages().size()-2).toMap()["file"].toString(),path);
         UrlReceiver receiver;
@@ -637,7 +650,7 @@ private Q_SLOTS:
         QVERIFY(!client.error().isEmpty());
         QVERIFY(!client.error().contains("local-test-password"));
 #if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
-        // The Mac and Windows clients always write a redacted protocol log for bug reports.
+        // The Mac and Windows clients write a redacted protocol log for bug reports.
         QFile log(QDir(logs.path()).filePath("sipe.log"));
         QVERIFY(log.open(QIODevice::ReadOnly));
         const auto text=log.readAll();
@@ -646,6 +659,22 @@ private Q_SLOTS:
 #ifdef SFB_QT_MAC
         QVERIFY(QFileInfo(log).permissions()==(QFile::ReadOwner|QFile::WriteOwner|QFile::ReadUser|QFile::WriteUser));
 #endif
+        log.close();
+        // Switched off: nothing more is written, not even by a new sign-in. On again while connecting: it continues.
+        const auto size=[&log]{ return QFileInfo(log.fileName()).size(); };
+        const auto before=size();
+        client.setting("protocolLog",false);
+        client.login("test@example.org",{},"local-test-password","127.0.0.1",QString::number(server.serverPort()));
+        QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),5000);
+        auto second=server.nextPendingConnection();
+        QTRY_VERIFY_WITH_TIMEOUT(second->bytesAvailable()>0,5000);
+        QCOMPARE(size(),before);
+        client.setting("protocolLog",true);
+        second->write("SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n");
+        second->disconnectFromHost();
+        QTRY_COMPARE_WITH_TIMEOUT(client.state(),QString("login"),7000);
+        QVERIFY(size()>before);
+        QSettings().remove("protocolLog");
 #endif
     }
 
@@ -900,6 +929,9 @@ private Q_SLOTS:
         QCOMPARE(client.messages().size(), 6);
         window->resize(1348,848);
         QTRY_VERIFY(item("preview4") && item("preview4")->isVisible());
+        // People who use BizLink have its badge by the name.
+        QVERIFY(item("bizlinkBadge0") && item("bizlinkBadge0")->isVisible());
+        QVERIFY(item("bizlinkBadge1") && !item("bizlinkBadge1")->isVisible());
         capture("chats");
         {
             // Not delivered: a red mark, and "send again" next to "quote" on hover.
@@ -1469,6 +1501,26 @@ private Q_SLOTS:
             QVERIFY(item("closeAction_quit")->property("checked").toBool());
             client.setting("closeAction","minimize");
             QTRY_VERIFY(item("closeAction_minimize")->property("checked").toBool());
+            // The protocol log is switched here, not on the sign-in screen.
+            auto protocolLog=item("protocolLog");
+            QVERIFY(protocolLog);
+            const bool logging=client.settings().value("protocolLog").toBool();
+#if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
+            QVERIFY(logging);   // on by default
+#endif
+            QCOMPARE(protocolLog->property("checked").toBool(),logging);
+            auto page=protocolLog->parentItem();
+            while (page && !page->inherits("QQuickFlickable")) page=page->parentItem();
+            QVERIFY(page);
+            page->setProperty("contentY",page->property("contentHeight").toDouble()-page->height());
+            QTest::qWait(50);
+            capture("settings-log");
+            click(protocolLog);
+            QTRY_COMPARE(client.settings().value("protocolLog").toBool(),!logging);
+            click(protocolLog);
+            QTRY_COMPARE(client.settings().value("protocolLog").toBool(),logging);
+            page->setProperty("contentY",0);
+            QTest::qWait(50);
             click(item("closeSettings"));
             QTRY_VERIFY(item("updateBanner")->isVisible());
             capture("update-banner");

@@ -1,0 +1,79 @@
+# Using BizLink
+
+[Русский](usage.ru.md) · **English** · [中文](usage.zh-CN.md) · [README](../README.md)
+
+Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
+
+- In demo mode, contacts, replies, calls and meetings are simulated locally.
+  On the sign-in screen, open it from the right-click menu on the logo or with
+  Ctrl+D (⌘D on a Mac). To connect, start the client without `--demo` and
+  enter your SIP address and password. Under "Advanced" you can set the domain
+  login, the server, the TLS port and the authentication method. An empty
+  server field turns on auto-discovery.
+- When "remember password" is on, Qt keeps its own entry in Keychain,
+  Windows Credential Manager or Secret Service. Signing out explicitly turns
+  off automatic sign-in.
+- Click a contact to see the card, double-click to chat. Ctrl+F or ⌘F searches
+  the list, Ctrl+Shift+F or ⌘⇧F searches messages; search is also in the
+  right-click menu on a contact's name. Click your status to change it.
+  The Theme and Sign out buttons are at the bottom of the left pane; Theme
+  switches light and dark, and its right-click menu has "Like the system".
+  Appearance and sign-out are also available by clicking your own name.
+  Enter sends a message, Shift+Enter adds a line. Hover over the send time to
+  see the SIP confirmation; a message that timed out gets a "?" mark and is
+  not resent automatically. The Help menu has About BizLink with the version,
+  the protocol log, the update check and the list of all versions.
+- A contact in a call shows as "On the phone", in a conference as "In a
+  conference". While you share your screen, the client publishes the
+  presenting status at the Do not disturb level; your previous status comes
+  back when sharing ends.
+- While connected, the client notifies you about messages outside the visible
+  active chat, received files, and meetings five minutes before they start.
+  Clicking a notification opens the chat or meeting. On macOS, allow BizLink
+  notifications at the first sign-in. On Windows, the tray icon leads to the
+  last notification.
+- In a one-to-one chat, paste a picture with ⌘V or Ctrl+V and confirm sending.
+  The PNG is kept in the `Sent` folder of the application data; other sent files
+  open from where they are. Clicking a thumbnail enlarges the picture, clicking
+  the name opens the document or, for other file types, its folder. The context
+  menu offers the folder and copying the path.
+- Files are always accepted automatically. Files from contacts from 1 byte to
+  100 MiB inclusive are saved to `BizLink` in the Downloads folder; otherwise
+  the client asks first. Received files are never opened automatically.
+- The Meetings tab shows the next seven days. The client also matches the names
+  of audio conferences in the call log and chats against the calendar for the
+  previous seven days. The EWS address must use HTTPS and match the SIP domain
+  or a subdomain of it. Links in invitation text depend on the platform.
+- A small BizLink badge by a name in the chats and contacts marks a person whose
+  last message or call came from BizLink. It appears after the first exchange;
+  when you open an online contact you have not talked to, BizLink also asks their
+  client with a silent SIP OPTIONS request, if the server passes it on.
+- The last 200 messages of each one-to-one conversation and 500 calls are kept
+  in unencrypted local JSON, per profile, in `AppDataLocation/History`. Drafts
+  and group chats are kept in memory. The diagnostic log may contain the names
+  and addresses of the people you talk to.
+- On macOS and Windows the client writes a protocol log for bug reports,
+  with passwords and tokens removed: `~/Library/Logs/BizLink/sipe.log` and
+  `%LOCALAPPDATA%\BizLink\Logs\sipe.log`. The previous launch is kept as
+  `sipe.prev.log`. Settings → Protocol log switches it off.
+
+## Certificates
+
+TLS is checked against the system trust store. If the server certificate comes
+from an internal CA, install the organization's root certificate in Keychain
+Access and mark it as trusted.
+
+## Updates
+
+The client checks the [latest release](../../../releases/latest) 15 seconds
+after start and then every 12 hours. The automatic check can be turned off
+in Settings → Updates; to check by hand, use Help → Check for updates…
+A strip at the bottom of the left pane tells you about a new version.
+
+The Install… button asks "Install version X and restart?". After you agree,
+the client downloads the file for its system, checks its SHA-256 against the
+checksum GitHub publishes, replaces the application and restarts. On macOS it
+replaces `BizLink.app`, on Windows the `BizLink` folder, and on Ubuntu it
+installs the package with `pkexec apt-get` (the system asks for your password).
+Without write access to the application folder, it offers to download the
+file instead. Version 0.6.5 and earlier cannot update themselves.

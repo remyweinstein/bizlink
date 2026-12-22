@@ -1529,6 +1529,84 @@ guint sip_transport_port(struct sipe_core_private *sipe_private)
 	return sipe_private->transport->server_port;
 }
 
+/* SfbMac: implemented by the backend, tells the UI which client a person uses */
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, gboolean bizlink);
+
+/* SfbMac: conversation messages carry the User-Agent of the person's client.
+ * Servers and unknown clients say nothing about the person: ignored. */
+static void sfb_peer_agent(struct sipe_core_private *sipe_private,
+			   struct sipmsg *msg)
+{
+	static const gchar * const methods[] = { "INVITE", "MESSAGE", "INFO", "ACK", "BYE", "OPTIONS", NULL };
+	const gchar *agent = sipmsg_find_header(msg, "User-Agent");
+	const gchar *cseq  = sipmsg_find_header(msg, "CSeq");
+	const gchar *method = cseq ? strchr(cseq, ' ') : NULL;
+	gboolean bizlink;
+	gchar *uri;
+	guint i;
+
+	if (!agent || !method || (msg->response && (msg->response / 100 != 2)))
+		return;
+	for (i = 0; methods[i] && !sipe_strequal(methods[i], method + 1); i++);
+	if (!methods[i])
+		return;
+
+	bizlink = strstr(agent, "BizLink") != NULL;
+	if (!bizlink && !strstr(agent, "UCCAPI/") && !strstr(agent, "UCCP/") && !strstr(agent, "UCWA/"))
+		return;
+
+	uri = msg->response ? sipmsg_parse_to_address(msg) : sipmsg_parse_from_address(msg);
+	if (uri && !strstr(uri, "opaque="))
+		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, bizlink);
+	g_free(uri);
+}
+
+/* No answer in time: forget the request before transaction_watchdog_cb takes it
+ * for a dead connection. A late answer is still read by sfb_peer_agent. */
+#define SFB_PROBE_SECONDS 10
+
+static gboolean sfb_peer_probe_answer(SIPE_UNUSED_PARAMETER struct sipe_core_private *sipe_private,
+				      struct sipmsg *msg,
+				      struct transaction *trans)
+{
+	const gchar *agent = sipmsg_find_header(msg, "User-Agent");
+	SIPE_DEBUG_INFO("sfb_peer_probe: %s answered %d, client '%s'",
+			trans->msg->target, msg->response, agent ? agent : "not named");
+	return TRUE;
+}
+
+static gboolean sfb_peer_probe_timeout(SIPE_UNUSED_PARAMETER struct sipe_core_private *sipe_private,
+				       struct sipmsg *msg,
+				       SIPE_UNUSED_PARAMETER struct transaction *trans)
+{
+	SIPE_DEBUG_INFO("sfb_peer_probe: no answer from %s", msg->target);
+	return TRUE;
+}
+
+/* SfbMac: ask a person's client for its name without them noticing (OPTIONS) */
+void sfb_peer_probe(struct sipe_core_public *sipe_public, const gchar *uri);
+void sfb_peer_probe(struct sipe_core_public *sipe_public, const gchar *uri)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	gchar *contact, *headers;
+
+	if (!sipe_private->transport || !sipe_private->transport->reregister_set)
+		return; /* not signed in */
+
+	contact = get_contact(sipe_private);
+	headers = g_strdup_printf("Accept: application/sdp\r\n%s%s%s",
+				  contact ? "Contact: " : "",
+				  contact ? contact : "",
+				  contact ? "\r\n" : "");
+	sip_transport_request_timeout(sipe_private, "OPTIONS", uri, uri,
+				      headers, NULL, NULL,
+				      sfb_peer_probe_answer,
+				      SFB_PROBE_SECONDS,
+				      sfb_peer_probe_timeout);
+	g_free(headers);
+	g_free(contact);
+}
+
 static void process_input_message(struct sipe_core_private *sipe_private,
 				  struct sipmsg *msg)
 {
@@ -1555,6 +1633,8 @@ static void process_input_message(struct sipe_core_private *sipe_private,
 			}
 		}
 	}
+
+	sfb_peer_agent(sipe_private, msg);
 
 	if (msg->response == 0) { /* request */
 		if (sipe_strequal(method, "MESSAGE")) {

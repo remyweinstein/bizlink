@@ -4,7 +4,7 @@ set -eu
 cd "$(dirname "$0")/.."
 client=.build/portable/sfb-cli
 if [[ ! -x "$client" ]]; then
-    echo 'Сначала соберите sfb-cli через CMake (см. README.md).' >&2
+    echo 'Сначала соберите sfb-cli через CMake (см. docs/building.ru.md).' >&2
     exit 1
 fi
 if [[ ${1:-} == --demo || ${1:-} == --help || ${1:-} == -h ]]; then

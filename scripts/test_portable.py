@@ -7,7 +7,7 @@ client, scenario = sys.argv[1:]
 accept = scenario != "reject"
 message = scenario == "message"
 flags = ["--accept", "--message"] if message else ["--" + scenario]
-monitor = ["--watch", "1"] if message else []
+monitor = ["--watch", "1", "--probe", "quiet@example.org"] if message else []
 expected_code, expected_text = (0, "CONNECTED sip:test@example.org") if accept else (3, "ERROR ")
 server = Path(__file__).with_name("fake_sip_server.py")
 with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subprocess.PIPE,
@@ -25,5 +25,7 @@ with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subproc
             or (not message and "NTLM response" not in output)
             or (message and ("IM sip:sender@example.org Local message" not in run.stdout
                              or "incoming=1" not in run.stdout
+                             or "CLIENT sip:sender@example.org BizLink" not in run.stdout
+                             or "CLIENT sip:quiet@example.org BizLink" not in run.stdout
                              or "MESSAGE acknowledged" not in output))):
         sys.exit(f"Unexpected SIP exchange ({run.returncode})\n{output}{run.stdout}{run.stderr}")

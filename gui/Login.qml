@@ -11,7 +11,7 @@ Rectangle {
         z:1
         anchors.top:parent.top; anchors.topMargin:win.titleInset+8
         anchors.right:parent.right; anchors.rightMargin:12
-        visible:!!biz.settings.debug && biz.log.length>0
+        visible:!!biz.settings.protocolLog && biz.log.length>0
         glyph:"log"; tip:qsTr("Protocol log"); onClicked:win.openJournal()
     }
 
@@ -102,7 +102,7 @@ Rectangle {
         anchors.fill:parent
         contentWidth:availableWidth
         readonly property int logoOffset:Math.max(24,Math.min(54,view.height-685))
-        contentHeight:Math.max(view.height,logoOffset+156+37*(more.checked?10:4)+104)
+        contentHeight:Math.max(view.height,logoOffset+156+37*(more.checked?9:4)+104)
         clip:true
         Item {
             width:scroll.availableWidth; height:scroll.contentHeight
@@ -168,7 +168,6 @@ Rectangle {
                             currentIndex:[2,5,6].indexOf(Number(biz.settings.auth||2))
                             onActivated:biz.setting("auth",[2,5,6][currentIndex])
                         }
-                        Toggle { text:qsTr("Detailed protocol log"); checked:!!biz.settings.debug; onToggled:biz.setting("debug",checked) }
                     }
                 }
             }

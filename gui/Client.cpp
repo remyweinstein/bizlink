@@ -107,6 +107,8 @@ void Client::reset(bool keepLog)
     active.clear();
     user.clear();
     peers.clear();
+    bizlinkUsers.clear();
+    probed.clear();
     readingCallChats.clear();
     callChats.clear();
     callRooms.clear();
@@ -163,7 +165,7 @@ void Client::login(QString id, QString loginName, QString password, QString host
     auto sip = id.toUtf8(), name = loginName.trimmed().toUtf8(), secret = password.toUtf8();
     auto server = host.toUtf8(), service = port.toUtf8();
     sfb_config cfg{sip.constData(), name.constData(), secret.constData(), server.constData(),
-                   service.constData(), SFB_TRANSPORT_TLS, settings().value("auth", 2).toInt(), nullptr, settings().value("debug").toBool()};
+                   service.constData(), SFB_TRANSPORT_TLS, settings().value("auth", 2).toInt(), nullptr, settings().value("protocolLog").toBool()};
     const char *reason = nullptr;
     client = sfb_client_new(&cfg, event, this, &reason);
     OPENSSL_cleanse(secret.data(), secret.size());
@@ -197,7 +199,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
     if (title.isEmpty())
         title=audioConference ? tr("Audio conference") : (p.name.isEmpty() ? id : p.name);
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
-            {"fields",p.fields},{"typing",p.typing},{"multi",p.multi},{"meeting",p.meeting},
+            {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"multi",p.multi},{"meeting",p.meeting},
             {"members",QStringList(p.members.values())},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"hasDraft", !p.draft.isEmpty()},
             {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(last.value("text").toString())) : tr("Draft · %1").arg(p.draft)},
@@ -250,9 +252,22 @@ void Client::select(QString id)
     typing(false);
     active = id;
     if (focused) { peers[id].unread = 0; sendReceipt(id); }
+    probe(id);
     Q_EMIT selectedChanged();
     Q_EMIT peopleChanged();
     Q_EMIT messagesChanged();
+}
+
+// The badge of someone we have not talked to yet: ask their client when they are
+// opened and online. Nothing shows on their side; the server may not pass it on.
+void Client::probe(const QString &id)
+{
+    const auto p=peers.constFind(id);
+    if (!client || mode!="online" || p==peers.cend() || p->multi || id==user || !id.contains('@') || id.contains(';')) return;
+    if (p->status==0 || p->status==10 || p->status==11) return;   // unknown, invisible, offline
+    if (bizlinkUsers.contains(id) || probed.contains(id)) return;
+    probed.insert(id);
+    sfb_buddy_probe(client,id.toUtf8().constData());
 }
 
 void Client::append(const QString &id, QString text, bool mine, QString time, QString receipt, QVariantMap fields)
@@ -597,6 +612,7 @@ void Client::startDemo()
     attachment["size"]=QLocale().formattedDataSize(QFileInfo(":/icon_128x128.png").size(),0,QLocale::DataSizeTraditionalFormat);
     peers[a].items.last()=attachment;
     append(a, tr("Yes, I booked the meeting room by the window ☀️"), false, "10:42");
+    bizlinkUsers={a,"lena@example.org"};
     demoExtras();
     select(a);
     mode = "online";

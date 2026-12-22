@@ -146,6 +146,11 @@ private:
         qint64 order = 0, lastActive = 0;
     };
     QMap<QString, Person> peers;
+    // People whose last message or call came from BizLink, kept with the history.
+    QSet<QString> bizlinkUsers;
+    // Asked for their client in this session (once each).
+    QSet<QString> probed;
+    void probe(const QString &id);
     QMap<QString, QString> readingCallChats;
     // Audio calls waiting for their new conversation to open: person, asked at.
     QList<QPair<QString, qint64>> callChats;

@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "Themes.js" as Themes
 
-// Settings: message font size, chat wallpaper, sounds, files, the close button, colour theme and light/dark look.
+// Settings: message font size, chat wallpaper, sounds, files, the close button, protocol log, colour theme and light/dark look.
 Popup {
     id:dialog
     objectName:"settingsDialog"
@@ -42,6 +42,21 @@ Popup {
         contentItem:Caption {
             leftPadding:choice.indicator.width+choice.spacing
             text:choice.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
+        }
+    }
+    component Check:CheckBox {
+        id:check
+        padding:2; spacing:10
+        indicator:Rectangle {
+            x:check.leftPadding; y:check.topPadding+(check.availableHeight-height)/2
+            width:18; height:18; radius:5
+            color:check.checked?win.blue:"transparent"
+            border.width:2; border.color:check.checked?win.blue:win.line
+            Glyph { anchors.centerIn:parent; width:12; height:12; name:"tick"; tint:"white"; visible:check.checked }
+        }
+        contentItem:Caption {
+            leftPadding:check.indicator.width+check.spacing
+            text:check.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
         }
     }
     // A sound setting: the current sound in a menu of choices, a file of one's own, a listen button.
@@ -261,23 +276,11 @@ Popup {
                     Rectangle { width:parent.width*updates.progress; height:parent.height; radius:2; color:win.blue }
                 }
                 Rectangle { Layout.fillWidth:true; height:1; color:win.line }
-                CheckBox {
-                    id:autoUpdates; objectName:"autoUpdates"
+                Check {
+                    objectName:"autoUpdates"
                     text:qsTr("Check for updates automatically")
-                    padding:2; spacing:10
                     checked:updates.automatic
                     onToggled:updates.automatic=checked
-                    indicator:Rectangle {
-                        x:autoUpdates.leftPadding; y:autoUpdates.topPadding+(autoUpdates.availableHeight-height)/2
-                        width:18; height:18; radius:5
-                        color:autoUpdates.checked?win.blue:"transparent"
-                        border.width:2; border.color:autoUpdates.checked?win.blue:win.line
-                        Glyph { anchors.centerIn:parent; width:12; height:12; name:"tick"; tint:"white"; visible:autoUpdates.checked }
-                    }
-                    contentItem:Caption {
-                        leftPadding:autoUpdates.indicator.width+autoUpdates.spacing
-                        text:autoUpdates.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
-                    }
                 }
             }
             Heading { text:qsTr("Sounds") }
@@ -315,6 +318,22 @@ Popup {
                         checked:(biz.settings.closeAction||"quit")===modelData.id
                         onClicked:biz.setting("closeAction",modelData.id)
                     }
+                }
+            }
+            Heading { text:qsTr("Protocol log") }
+            Section {
+                Check {
+                    objectName:"protocolLog"
+                    text:qsTr("Keep a protocol log")
+                    checked:!!biz.settings.protocolLog
+                    onToggled:biz.setting("protocolLog",checked)
+                }
+                Caption {
+                    Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.sub
+                    readonly property string file:Qt.platform.os==="osx"?"~/Library/Logs/BizLink/sipe.log"
+                        :Qt.platform.os==="windows"?"%LOCALAPPDATA%\\BizLink\\Logs\\sipe.log":""
+                    text:qsTr("The exchange with the server, without passwords, for bug reports. Shown in Help → Protocol log.")
+                        +(file?"\n"+qsTr("File: %1").arg(file):"")
                 }
             }
         }

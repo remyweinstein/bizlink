@@ -40,6 +40,7 @@ if message:
         "To: <sip:test@example.org>;tag=test\r\n"
         "Call-ID: local-im@example.org\r\n"
         "CSeq: 1 MESSAGE\r\n"
+        "User-Agent: BizLink 0.2 Sipe/1.25.0 (win-x86_64)\r\n"
         "Content-Type: text/plain; charset=UTF-8\r\n"
         f"Content-Length: {len(body)}\r\n\r\n"
     ).encode() + body)
@@ -54,6 +55,7 @@ if message:
             "To: <sip:test@example.org>;tag=gone\r\n"
             "Call-ID: stale-dialog@example.org\r\n"
             "CSeq: 11 INFO\r\n"
+            "User-Agent: RTCC/6.0.0.0\r\n"
             "Content-Type: application/xml\r\n"
             f"Content-Length: {len(info)}\r\n\r\n"
         ).encode() + info)
@@ -103,6 +105,15 @@ if message:
         if not chunk:
             break
         buf += chunk
+        # "Which client do you use": answered as the person's client would.
+        start = buf.find(b"OPTIONS sip:quiet@example.org")
+        end = buf.find(b"\r\n\r\n", start)
+        if start >= 0 and end >= 0:
+            lines = buf[start:end].decode().split("\r\n")[1:]
+            buf = buf[:start] + buf[end + 4:]
+            keep = [line for line in lines if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq")]
+            conn.sendall(("SIP/2.0 200 OK\r\n" + "\r\n".join(keep) +
+                          "\r\nUser-Agent: BizLink 0.2 Sipe/1.25.0 (win-x86_64)\r\nContent-Length: 0\r\n\r\n").encode())
     if "--readonly" in sys.argv:
         if b"private-draft" in buf or any(line.startswith((b"MESSAGE ", b"INVITE ", b"INFO "))
                                          for line in buf.splitlines()):

@@ -51,6 +51,9 @@ static void event(void *ctx, const sfb_event *ev)
 		s->messages++;
 		if (!s->summary) display("IM", ev->a, ev->b);
 		break;
+	case SFB_EV_CLIENT:
+		if (!s->summary) display("CLIENT", ev->a, ev->n1 ? "BizLink" : "other");
+		break;
 	default:
 		break;
 	}
@@ -74,8 +77,10 @@ int main(int argc, char **argv)
 {
 	gint watch = 0;
 	gboolean summary = FALSE, from_stdin = FALSE;
+	gchar *probe = NULL;
 	GOptionEntry options[] = {
 		{"watch", 0, 0, G_OPTION_ARG_INT, &watch, "Monitor events after sign-in", "SECONDS"},
+		{"probe", 0, 0, G_OPTION_ARG_STRING, &probe, "Ask which client a person uses (with --watch)", "URI"},
 		{"summary", 0, 0, G_OPTION_ARG_NONE, &summary, "Only show connection and counts", NULL},
 		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Read password from a pipe", NULL},
 		{NULL}
@@ -98,6 +103,7 @@ int main(int argc, char **argv)
 	iterate(&s, 20000, 4);
 	if (s.status == 4) g_printerr("TIMEOUT\n");
 	if (!s.status && watch) {
+		if (probe) sfb_buddy_probe(client, probe);
 		iterate(&s, watch * 1000, 0);
 		GHashTableIter iter;
 		gpointer uri;
@@ -113,6 +119,7 @@ int main(int argc, char **argv)
 		}
 	}
 	sfb_client_free(client);
+	g_free(probe);
 	g_hash_table_destroy(s.contacts);
 	g_hash_table_destroy(s.presence);
 	return s.status;

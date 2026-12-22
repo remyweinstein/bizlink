@@ -96,7 +96,7 @@ ApplicationWindow {
             }
             ScrollView {
                 width: parent.width; height: parent.height - 34
-                TextArea { text: biz.log.join("\n"); readOnly: true; textFormat: TextEdit.PlainText; selectByMouse: true; color: win.ink; wrapMode: TextEdit.Wrap }
+                TextArea { text: journal.visible ? biz.log.join("\n") : ""; readOnly: true; textFormat: TextEdit.PlainText; selectByMouse: true; color: win.ink; wrapMode: TextEdit.Wrap }
             }
         }
     }

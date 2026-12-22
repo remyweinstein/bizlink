@@ -18,10 +18,11 @@
 #include <mach-o/dyld.h>
 #endif
 
-/* Builds that always keep a redacted sipe.log that testers can send with a
- * bug report: the Mac client and the Windows client. */
-#if defined(SFB_QT_MAC) || (defined(SFB_QT_MEDIA) && defined(G_OS_WIN32))
-#define SFB_ALWAYS_LOG 1
+/* Builds with a redacted sipe.log that testers can send with a bug report:
+ * macOS (~/Library/Logs/BizLink) and the Windows client
+ * (%LOCALAPPDATA%\BizLink\Logs). */
+#if !defined(SFB_PORTABLE) || (defined(SFB_QT_MEDIA) && defined(G_OS_WIN32))
+#define SFB_LOG_FILE 1
 #endif
 
 /* ------------------------------------------------------------------ */
@@ -29,13 +30,14 @@
 /* ------------------------------------------------------------------ */
 
 static gboolean global_debug = FALSE;
-static gboolean ui_debug = FALSE;  /* core debug lines also go to the UI journal */
 static sfb_event_cb log_cb;   /* debug output carries no client: global sink */
 static void *log_ctx;
 static sfb_client *ask_client; /* ask_close carries no client */
 static gchar *log_secret;      /* the password, removed literally from any log line */
 static FILE *log_file;
+static GMutex log_lock;        /* log_file: media threads log too */
 static void log_file_open(void);
+static void log_file_close(void);
 
 #ifdef SFB_PORTABLE
 /* The CLI owns the default GLib context. All calls run on its thread. */
@@ -149,15 +151,7 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	struct sipe_core_public *pub;
 	const gchar *login = (config->login && *config->login) ? config->login : NULL;
 
-#ifdef SFB_ALWAYS_LOG
-	/* Like the Swift app: always keep a redacted sipe.log (Mac:
-	 * ~/Library/Logs/BizLink, Windows: %LOCALAPPDATA%\BizLink\Logs)
-	 * that testers can send with a bug report. */
-	global_debug = TRUE;
-#else
 	global_debug = config->debug;
-#endif
-	ui_debug = config->debug;
 	pub = sipe_core_allocate(config->signin,
 				 FALSE, /* SSO: not yet (needs GSSAPI) */
 				 login,
@@ -184,11 +178,7 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	log_cb = cb; log_ctx = ctx;
 	g_free(log_secret);
 	log_secret = g_strdup(config->password);
-#ifdef SFB_ALWAYS_LOG
-	if (!log_file) log_file_open();
-#elif !defined(SFB_QT_MEDIA)
-	if (config->debug && !log_file) log_file_open();
-#endif
+	if (config->debug) log_file_open();
 	return c;
 }
 
@@ -247,7 +237,7 @@ void sfb_client_free(sfb_client *c)
 			log_ctx = NULL;
 			g_clear_pointer(&log_secret, g_free);
 		}
-		if (log_file) { fclose(log_file); log_file = NULL; }
+		log_file_close();
 		if (ask_client == c) ask_client = NULL;
         sipe_core_deallocate(c->public);
 #ifdef SFB_QT_MEDIA
@@ -365,6 +355,13 @@ void sfb_buddy_get_info(sfb_client *c, const char *uri_in)
 {
 	gchar *uri = normalize_uri(uri_in);
 	ASYNC({ sipe_core_buddy_get_info(c->public, uri); g_free(uri); });
+}
+
+void sfb_peer_probe(struct sipe_core_public *sipe_public, const gchar *uri); /* sip-transport.c */
+void sfb_buddy_probe(sfb_client *c, const char *uri_in)
+{
+	gchar *uri = normalize_uri(uri_in);
+	ASYNC({ sfb_peer_probe(c->public, uri); g_free(uri); });
 }
 
 int64_t sfb_search(sfb_client *c, const char *given_name, const char *surname,
@@ -533,9 +530,23 @@ static gchar *redact(const gchar *msg)
 	return d;
 }
 
+static void log_file_close(void)
+{
+	g_mutex_lock(&log_lock);
+	if (log_file) fclose(log_file);
+	log_file = NULL;
+	g_mutex_unlock(&log_lock);
+}
+
+/* Does nothing when the log is open already. */
 static void log_file_open(void)
 {
-#if !defined(SFB_PORTABLE) || defined(SFB_ALWAYS_LOG)
+#ifdef SFB_LOG_FILE
+	g_mutex_lock(&log_lock);
+	if (log_file) {
+		g_mutex_unlock(&log_lock);
+		return;
+	}
 	/* BIZLINK_LOG_DIR keeps tests away from the user's own log */
 	const gchar *override = g_getenv("BIZLINK_LOG_DIR");
 #ifdef G_OS_WIN32
@@ -569,7 +580,21 @@ static void log_file_open(void)
 		fputs("\n---------------- reconnect ----------------\n", log_file);
 	g_free(path);
 	g_free(dir);
+	g_mutex_unlock(&log_lock);
 #endif
+}
+
+static void set_debug(gboolean on)
+{
+	global_debug = on;
+	if (!on) log_file_close();
+	else if (log_cb) log_file_open();   /* signed in; otherwise the sign-in opens it */
+}
+
+void sfb_set_debug(int on)
+{
+	const gboolean value = on != 0;
+	SFB_ASYNC({ set_debug(value); });
 }
 
 void sipe_backend_debug_literal(sipe_debug_level level, const gchar *msg);
@@ -582,6 +607,7 @@ void sipe_backend_debug_literal(sipe_debug_level level, const gchar *msg)
 {
 	if (level < SIPE_DEBUG_LEVEL_INFO || global_debug) {
 		gchar *safe = redact(msg ? msg : "");
+		g_mutex_lock(&log_lock);
 		if (log_file) {
 			GDateTime *now = g_date_time_new_now_local();
 			gchar *ts = g_date_time_format(now, "%H:%M:%S.%f");
@@ -590,11 +616,17 @@ void sipe_backend_debug_literal(sipe_debug_level level, const gchar *msg)
 			g_free(ts);
 			g_date_time_unref(now);
 		}
-		const gboolean shown = level < SIPE_DEBUG_LEVEL_INFO || ui_debug;
-		if (log_cb && shown) {
+		g_mutex_unlock(&log_lock);
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+		/* no client (shutting down): only errors go to stderr */
+		const gboolean print = level < SIPE_DEBUG_LEVEL_INFO;
+#else
+		const gboolean print = TRUE;
+#endif
+		if (log_cb) {
 			sfb_event ev = { SFB_EV_LOG, safe, NULL, NULL, NULL, level, 0, NULL };
 			log_cb(log_ctx, &ev);
-		} else if (!log_cb && shown) {
+		} else if (print) {
 			g_printerr("[sipe %d] %s\n", level, safe);
 		}
 		g_free(safe);
@@ -736,6 +768,16 @@ void sipe_backend_user_feedback_typing(struct sipe_core_public *sipe_public, con
 void sipe_backend_user_feedback_typing_stop(struct sipe_core_public *sipe_public, const gchar *from)
 {
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_TYPING, from, NULL, NULL, NULL, 0, 0, NULL);
+}
+
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, gboolean bizlink);
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, gboolean bizlink)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_CLIENT, uri, NULL, NULL, NULL, bizlink ? 1 : 0, 0, NULL);
+#else
+	(void) sipe_public; (void) uri; (void) bizlink;
+#endif
 }
 
 void sipe_backend_user_read(struct sipe_core_public *sipe_public, const gchar *from, const gchar *last)

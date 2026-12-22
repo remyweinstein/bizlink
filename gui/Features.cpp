@@ -93,6 +93,13 @@ QVariantMap Client::settings() const
 #if defined(SFB_QT_MAC) || defined(Q_OS_WIN) || defined(HAVE_SECRET)
     map["keychain"]=true;
 #endif
+    // The protocol log is on until switched off where it goes to a file for bug
+    // reports; elsewhere the older "debug" setting is the default.
+#if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
+    map["protocolLog"]=prefs.value("protocolLog",true);
+#else
+    map["protocolLog"]=prefs.value("protocolLog",prefs.value("debug",false));
+#endif
     return map;
 }
 
@@ -106,6 +113,7 @@ void Client::setting(QString key, QVariant value)
         prefs.remove("auto");
     }
     prefs.setValue(key,value);
+    if (key=="protocolLog") sfb_set_debug(value.toBool());   // at once, not from the next sign-in
     Q_EMIT settingsChanged();
 }
 
@@ -434,7 +442,10 @@ void Client::contact(QString action,QString id,QString groupName)
     } else if (action=="open") {
         select(id);
         Q_EMIT showChat();
-    } else if (action=="info" && client) sfb_buddy_get_info(client,id.toUtf8());
+    } else if (action=="info" && client) {
+        sfb_buddy_get_info(client,id.toUtf8());
+        probe(id);
+    }
     Q_EMIT peopleChanged();
 }
 
@@ -527,6 +538,11 @@ void Client::handleExtra(const sfb_event &e)
     case SFB_EV_READ:
         if (peers.contains(id)) markRead(id,b.isEmpty()?QStringLiteral("-"):b);
         return;
+    case SFB_EV_CLIENT:
+        if (id==user || bizlinkUsers.contains(id)==(e.n1!=0)) return;
+        if (e.n1) bizlinkUsers.insert(id); else bizlinkUsers.remove(id);
+        saveSoon();
+        break;
     case SFB_EV_TYPING:
         peers[id].typing=e.n1;
         if (e.n1) markRead(id);
@@ -647,7 +663,7 @@ void Client::saveHistory()
     QSaveFile file(historyFile);
     if (!file.open(QIODevice::WriteOnly)) { warn(tr("Could not open the history.")); return; }
     file.setPermissions(QFile::ReadOwner|QFile::WriteOwner);
-    file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",threads},{"calls",recentCalls},{"conferenceTitles",titles}}).toJson(QJsonDocument::Compact));
+    file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",threads},{"calls",recentCalls},{"conferenceTitles",titles},{"bizlink",QStringList(bizlinkUsers.values())}}).toJson(QJsonDocument::Compact));
     if (!file.commit()) warn(tr("Could not save the history."));
 }
 
@@ -728,6 +744,7 @@ void Client::loadHistory()
     if (!data.isObject()) { historyFile.clear(); warn(tr("The history file is damaged. Overwriting it is off.")); return; }
     auto root=data.toVariant().toMap();
     recentCalls=root.value("calls").toList();
+    for (const auto &id:root.value("bizlink").toStringList()) bizlinkUsers.insert(id);
     const auto titles=root.value("conferenceTitles").toMap();
     for (auto it=titles.cbegin();it!=titles.cend();++it)
         conferenceTopics.insert(it.key(),it.value().toString());
