@@ -6,12 +6,23 @@ srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 srv.bind(("127.0.0.1", port)); srv.listen(1)
 print("listening", srv.getsockname()[1], flush=True)
 conn, _ = srv.accept()
+
+
+def receive():
+    """b"" when the client is gone. Windows resets a connection that is closed
+    with something unread; elsewhere it just ends."""
+    try:
+        return conn.recv(65536)
+    except ConnectionResetError:
+        return b""
+
+
 n = 0
 buf = b""
 # The message fixture has no NTLM signing context. Accept the first REGISTER.
 message = "--message" in sys.argv
 while n < (1 if message else 2):
-    data = conn.recv(65536)
+    data = receive()
     if not data: break
     buf += data
     if b"\r\n\r\n" not in buf: continue
@@ -66,7 +77,7 @@ if message:
         invites = 0
         while True:
             while b"\r\n\r\n" not in buf:
-                chunk = conn.recv(65536)
+                chunk = receive()
                 if not chunk:
                     break
                 buf += chunk
@@ -78,7 +89,7 @@ if message:
                       (line.split(":", 1) for line in lines[1:] if ":" in line)}
             size = int(fields.get("content-length", 0))
             while len(buf) < size:
-                chunk = conn.recv(65536)
+                chunk = receive()
                 if not chunk:
                     sys.exit("Truncated SIP body")
                 buf += chunk
@@ -102,7 +113,7 @@ if message:
         conn.close()
         sys.exit(0)
     while True:
-        chunk = conn.recv(65536)
+        chunk = receive()
         if not chunk:
             break
         buf += chunk

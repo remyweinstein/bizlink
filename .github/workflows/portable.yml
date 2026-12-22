@@ -28,7 +28,7 @@ jobs:
             qml6-module-qtqml-workerscript
       - if: runner.os == 'macOS'
         run: |
-          brew install ninja pkgconf glib openssl@3 libxml2 libnice libsrtp qt
+          brew install ninja pkgconf glib openssl@3 libxml2 libnice srtp qt
           echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig" >> "$GITHUB_ENV"
       - run: cmake -G Ninja -S . -B .build/portable -DBIZLINK_GUI=ON $MEDIA_FLAGS
       - run: cmake --build .build/portable
