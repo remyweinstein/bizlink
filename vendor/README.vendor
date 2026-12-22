@@ -109,3 +109,12 @@ Qt desktop:
   A refusal leaves the direct call as it was. sipe_media_handle_going_offline() no
   longer changes the table of calls while walking it.
 - sipe-conf.c (SfbMac): a declined conference invitation is reported to the user.
+- sipe-im.c / sipe-user.c / sipe-incoming.c / sip-transport.c / sipe-session.h (SfbMac): the fate of a
+  message is told only by the answer to its own INVITE or MESSAGE, and names it by number
+  (sfb_core_im_send(), queued_message.id). Upstream called every unanswered message undelivered when the
+  other side ended the conversation (BYE), refused a typing notice (408/480/481) or a minute passed, though
+  it could have been delivered; and sent it a second time when the other side opened the conversation anew.
+  Now it keeps waiting for its answer, 408, 487 and no answer in 60 s mean "unknown", and a late answer is
+  still taken (a timeout callback returning FALSE keeps the transaction). An answer to our INVITE after the
+  other side's own INVITE no longer changes the conversation in use.
+  Checked by scripts/test_message_fate.py.

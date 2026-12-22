@@ -238,6 +238,24 @@ static gchar *find_tag(const gchar *hdr)
 	return tag;
 }
 
+gboolean sipe_dialog_is_answered(const struct sip_dialog *dialog,
+				 const struct sipmsg *msg)
+{
+	const gchar *callid = sipmsg_find_call_id_header(msg);
+	const gchar *from = sipmsg_find_header(msg, "From");
+	gchar *ourtag;
+	gboolean same;
+
+	if (!dialog || !callid || !from)
+		return(FALSE);
+
+	ourtag = find_tag(from);
+	same = sipe_strcase_equal(dialog->callid, callid) &&
+	       sipe_strcase_equal(dialog->ourtag, ourtag);
+	g_free(ourtag);
+	return(same);
+}
+
 void sipe_dialog_parse(struct sip_dialog *dialog,
 		       const struct sipmsg *msg,
 		       gboolean outgoing)

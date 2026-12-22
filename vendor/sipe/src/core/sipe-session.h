@@ -105,6 +105,8 @@ struct queued_message {
 	 */
 	gchar *content_type;
 	guint cseq;
+	/** SfbMac patch: the number the UI knows the message by, 0 = none */
+	gint64 id;
 };
 
 /**

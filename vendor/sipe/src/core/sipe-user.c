@@ -60,18 +60,21 @@ void sipe_user_present_error(struct sipe_core_private *sipe_private,
 					  message);
 }
 
+/* SfbMac patch: implemented by the backend, names the message by its number */
+void sfb_im_undelivered(struct sipe_core_public *pub, const gchar *peer,
+			const gchar *text, gint64 id);
+
 void sipe_user_present_message_undelivered(struct sipe_core_private *sipe_private,
 					   struct sip_session *session,
 					   int sip_error,
 					   int sip_warning,
 					   const gchar *who,
-					   const gchar *message)
+					   gint64 id)
 {
 	/* SfbMac: one short line (translated by the GUI); the undelivered text itself is not
 	 * repeated (it is still in the chat, right above). */
 	const char *label;
 	gchar *text;
-	(void)message;
 	if (sip_error == 606 && sip_warning == 309) { /* Message contents not allowed by policy */
 		label = "The message was not delivered: it contains a link or other content blocked by the administrator";
 	} else if (sip_error == 500 || sip_error == 503 || sip_error == 504 || sip_error == 603) {
@@ -84,7 +87,10 @@ void sipe_user_present_message_undelivered(struct sipe_core_private *sipe_privat
 		label = "The message for %s was not delivered: the person is offline";
 	}
 	text = strstr(label, "%s") ? g_strdup_printf(label, who ? who : "") : g_strdup(label);
-	sipe_user_present_error(sipe_private, session, text);
+	if (session->chat_session)
+		sipe_user_present_error(sipe_private, session, text);
+	else
+		sfb_im_undelivered(SIPE_CORE_PUBLIC, session->with, text, id);
 	g_free(text);
 }
 
@@ -99,9 +105,9 @@ static gboolean process_info_typing_response(struct sipe_core_private *sipe_priv
 		gchar *with = sipmsg_parse_to_address(msg);
 		struct sip_session *session = sipe_session_find_im(sipe_private, with);
 		struct sip_dialog *dialog = sipe_dialog_find(session, with);
-		if (dialog)
-			sipe_im_cancel_dangling(sipe_private, session, dialog, with,
-						sipe_im_cancel_unconfirmed);
+		/* SfbMac patch: only the conversation the notice was sent in */
+		if (sipe_dialog_is_answered(dialog, msg))
+			sipe_im_cancel_dangling(sipe_private, session, dialog, with);
 		g_free(with);
 	}	
 	return(TRUE);

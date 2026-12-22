@@ -6,6 +6,9 @@ typedef struct {
 	gboolean summary;
 	GHashTable *contacts, *presence;
 	guint messages, lists;
+	sfb_client *client;
+	const gchar *obey;	/* tests: the person whose messages are commands */
+	GPtrArray *said;	/* texts sent, the number of a message is its place + 1 */
 } Session;
 
 /* Quote untrusted text, including terminal escape sequences. */
@@ -18,6 +21,25 @@ static void display(const char *kind, const char *who, const char *value)
 	g_print("%s %s %s\n", kind, a, b);
 	g_free(a);
 	g_free(b);
+}
+
+extern guint sfb_im_answer_seconds;
+
+/* For the tests, by the server's order: "say one two" sends two messages, "type" a typing notice. */
+static void obey(Session *s, const char *order)
+{
+	gchar **words = g_strsplit(order, " ", 0);
+	if (!g_strcmp0(words[0], "type")) sfb_typing(s->client, s->obey, true);
+	for (guint i = 1; words[0] && words[i]; i++) {
+		g_ptr_array_add(s->said, g_strdup(words[i]));
+		sfb_im_send(s->client, s->obey, words[i], s->said->len);
+	}
+	g_strfreev(words);
+}
+
+static void fate(Session *s, const char *kind, const sfb_event *ev)
+{
+	display(kind, ev->a, ev->n2 > 0 && ev->n2 <= s->said->len ? g_ptr_array_index(s->said, ev->n2 - 1) : "?");
 }
 
 static void event(void *ctx, const sfb_event *ev)
@@ -50,6 +72,16 @@ static void event(void *ctx, const sfb_event *ev)
 	case SFB_EV_IM:
 		s->messages++;
 		if (!s->summary) display("IM", ev->a, ev->b);
+		if (s->obey && ev->b) obey(s, ev->b);
+		break;
+	case SFB_EV_IM_ACCEPTED:
+		if (s->obey) fate(s, "ACCEPTED", ev);
+		break;
+	case SFB_EV_IM_UNCONFIRMED:
+		if (s->obey) fate(s, "UNCONFIRMED", ev);
+		break;
+	case SFB_EV_MESSAGE_ERROR:
+		if (s->obey) fate(s, "UNDELIVERED", ev);
 		break;
 	case SFB_EV_CLIENT:
 		if (!s->summary) display("CLIENT", ev->a, ev->n1 == 1 ? "BizLink" : ev->n1 == 2 ? "SkyWork" : ev->n1 == 3 ? "Skype" : "other");
@@ -94,12 +126,13 @@ int main(int argc, char **argv)
 {
 	gint watch = 0;
 	gboolean summary = FALSE, from_stdin = FALSE;
-	gchar *probe = NULL, *poll = NULL, *react = NULL;
+	gchar *probe = NULL, *poll = NULL, *react = NULL, *obeyed = NULL;
 	GOptionEntry options[] = {
 		{"watch", 0, 0, G_OPTION_ARG_INT, &watch, "Monitor events after sign-in", "SECONDS"},
 		{"poll", 0, 0, G_OPTION_ARG_STRING, &poll, "Ask for the status of people outside the contact list (with --watch)", "URI[,URI]"},
 		{"probe", 0, 0, G_OPTION_ARG_STRING, &probe, "Ask which client people use (with --watch)", "URI[,URI]"},
 		{"react", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &react, "For the tests: send a reaction (with --watch)", "URI"},
+		{"obey", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &obeyed, "For the tests: send what this person asks for (with --watch)", "URI"},
 		{"summary", 0, 0, G_OPTION_ARG_NONE, &summary, "Only show connection and counts", NULL},
 		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Read password from a pipe", NULL},
 		{NULL}
@@ -112,12 +145,14 @@ int main(int argc, char **argv)
 		g_printerr("Use --help for options. Watch duration must be 0..86400 seconds.\n");
 		return 2;
 	}
-	Session s = {.status = 4, .summary = summary};
+	Session s = {.status = 4, .summary = summary, .obey = obeyed, .said = g_ptr_array_new_with_free_func(g_free)};
+	if (obeyed) sfb_im_answer_seconds = 1;
 	sfb_client *client = NULL;
 	int result = sign_in_client(argv, argc, from_stdin, event, &s, &client);
 	if (result) return result;
 	s.contacts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	s.presence = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
+	s.client = client;
 	sfb_client_connect(client);
 	iterate(&s, 20000, 4);
 	if (s.status == 4) g_printerr("TIMEOUT\n");
@@ -153,6 +188,8 @@ int main(int argc, char **argv)
 	g_free(probe);
 	g_free(poll);
 	g_free(react);
+	g_free(obeyed);
+	g_ptr_array_free(s.said, TRUE);
 	g_hash_table_destroy(s.contacts);
 	g_hash_table_destroy(s.presence);
 	return s.status;

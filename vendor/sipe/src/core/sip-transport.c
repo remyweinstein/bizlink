@@ -678,8 +678,9 @@ static void transaction_timeout_cb(struct sipe_core_private *sipe_private,
 				   gpointer data)
 {
 	struct transaction *trans = data;
-	(trans->timeout_callback)(sipe_private, trans->msg, trans);
-	transactions_remove(sipe_private, trans);
+	/* SfbMac patch: FALSE keeps the transaction, a late answer is still taken */
+	if ((trans->timeout_callback)(sipe_private, trans->msg, trans))
+		transactions_remove(sipe_private, trans);
 }
 
 struct transaction *sip_transport_request_timeout(struct sipe_core_private *sipe_private,

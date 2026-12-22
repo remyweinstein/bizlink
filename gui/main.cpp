@@ -7,6 +7,9 @@
 #endif
 #include <QQuickWindow>
 #include "Client.h"
+#ifdef Q_OS_LINUX
+#include "ShareOverlay.h"
+#endif
 #include "Updates.h"
 #include "I18n.h"
 #include <QJsonDocument>
@@ -73,6 +76,9 @@ int main(int argc, char **argv)
     Languages languages; // before anything that makes text, outlives the QML engine
     QQuickStyle::setStyle("Basic");
     preferColorEmoji();
+#ifdef Q_OS_LINUX
+    if (ShareOverlay::isHelper(argc,argv)) return ShareOverlay::runHelper();
+#endif
     CallSounds callSounds;
     Client client;
     const auto syncCallSounds=[&]{ callSounds.setTone(client.callTone()); };

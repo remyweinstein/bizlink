@@ -8,6 +8,8 @@
 #include "FilePolicy.h"
 #include "Updates.h"
 #include "I18n.h"
+#include "ShareOverlay.h"
+#include <QAbstractButton>
 #include <QJsonArray>
 #include <QCryptographicHash>
 #include <QProcess>
@@ -57,6 +59,83 @@ private Q_SLOTS:
         QQuickStyle::setStyle("Basic");
         preferColorEmoji();
         language=std::make_unique<Languages>();
+    }
+
+    // The frame and the drawing panel of Windows and Linux.
+    void shareOverlay()
+    {
+        const auto find=[](const char *name)->QWidget* {
+            for (auto top:QApplication::topLevelWidgets()) {
+                if (top->objectName()==name) return top;
+                if (auto child=top->findChild<QWidget*>(name)) return child;
+            }
+            return nullptr;
+        };
+        const auto visible=[]{
+            QList<QWidget*> list;
+            for (auto top:QApplication::topLevelWidgets()) if (top->isVisible()) list.append(top);
+            return list;
+        };
+        int stops=0;
+        const auto screen=QGuiApplication::primaryScreen()->geometry();
+        {
+            ShareOverlay overlay(ShareOverlay::Primary,{},[&]{ ++stops; });
+            QCOMPARE(visible().size(),5); // four sides and the panel, no canvas yet
+            auto draw=qobject_cast<QAbstractButton*>(find("drawButton"));
+            auto undo=find("undoButton"), clear=find("clearButton");
+            QVERIFY(draw && undo && clear);
+            QVERIFY(!undo->isEnabled());
+            QTest::mouseClick(find("pen3"),Qt::LeftButton);
+            QVERIFY(draw->isChecked());
+            QCOMPARE(visible().size(),6);
+            QWidget *canvas=nullptr;
+            for (auto top:visible()) if (top->geometry()==screen) canvas=top;
+            QVERIFY(canvas);
+            const auto pixel=[&](QPoint at){
+                QImage image(canvas->size(),QImage::Format_ARGB32_Premultiplied);
+                image.fill(Qt::transparent);
+                canvas->render(&image,{},{},QWidget::RenderFlags{});
+                return image.pixelColor(at);
+            };
+            const auto stroke=[&](int y){
+                QTest::mousePress(canvas,Qt::LeftButton,{},QPoint(100,y));
+                QTest::mouseMove(canvas,QPoint(200,y));
+                QMouseEvent move(QEvent::MouseMove,QPointF(300,y),canvas->mapToGlobal(QPointF(300,y)),Qt::NoButton,Qt::LeftButton,{});
+                QApplication::sendEvent(canvas,&move);
+                QTest::mouseRelease(canvas,Qt::LeftButton,{},QPoint(300,y));
+            };
+            stroke(200); stroke(300);
+            QCOMPARE(pixel({250,200}),QColor(0x00,0x7a,0xff));
+            QCOMPARE(pixel({250,300}),QColor(0x00,0x7a,0xff));
+            QVERIFY(undo->isEnabled());
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(find("sharePanel")->grab().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/share-panel.png"));
+            QTest::keyClick(canvas,Qt::Key_Z,Qt::ControlModifier);
+            QVERIFY(pixel({250,300}).alpha()<=1);
+            QTest::keyClick(canvas,Qt::Key_Escape);
+            QVERIFY(!draw->isChecked());
+            QVERIFY(canvas->isVisible()); // the drawing stays, clicks go to the windows below
+#ifndef Q_OS_WIN
+            QVERIFY(canvas->windowHandle()->flags().testFlag(Qt::WindowTransparentForInput));
+#endif
+            QCOMPARE(pixel({250,300}).alpha(),0);
+            QTest::mouseClick(draw,Qt::LeftButton);
+            QVERIFY(draw->isChecked());
+            QTest::mouseClick(canvas,Qt::RightButton);
+            QVERIFY(!draw->isChecked());
+            QTest::mouseClick(clear,Qt::LeftButton);
+            QVERIFY(!canvas->isVisible());
+            QVERIFY(!undo->isEnabled());
+            QTest::mouseClick(find("stopButton"),Qt::LeftButton);
+            QTest::mouseClick(find("stopButton"),Qt::LeftButton);
+            QCOMPARE(stops,0);
+            QTRY_COMPARE(stops,1);
+        }
+        QVERIFY(visible().isEmpty());
+        // A single window is shown: nothing to frame or to draw on.
+        ShareOverlay window(ShareOverlay::Window,{},[]{});
+        QCOMPARE(visible().size(),1);
+        QVERIFY(!find("drawButton") && find("stopButton"));
     }
 
     void translations()
@@ -424,6 +503,8 @@ private Q_SLOTS:
         sfb_event error{};
         error.kind=SFB_EV_MESSAGE_ERROR; error.a="sip:bob@example.org";
         error.b="The message for sip:bob@example.org was not delivered: the person is offline";
+        const auto number=[&](int i){ return client.peers[id].items.at(i).toMap()["date"].toLongLong(); };
+        error.n2=number(0);
         client.handle(error);
         // No line about it in the chat: the message itself is marked.
         QCOMPARE(client.messagesFor(id).size(),1);
@@ -433,6 +514,7 @@ private Q_SLOTS:
         // Other reasons still get their line.
         client.append(id,"Ещё",true,{},"pending");
         error.b="The message for sip:bob@example.org was not delivered: the service is unavailable";
+        error.n2=number(1);
         client.handle(error);
         QCOMPARE(client.messagesFor(id).size(),3);
         QCOMPARE(client.messagesFor(id).last().toMap()["receipt"].toString(),QString("error"));
@@ -444,6 +526,51 @@ private Q_SLOTS:
         QCOMPARE(rows.at(0).toMap()["text"].toString(),QString("Ещё"));
         QCOMPARE(rows.at(2).toMap()["text"].toString(),QString("Привет"));
         QCOMPARE(rows.at(2).toMap()["receipt"].toString(),QString("ok"));
+    }
+
+    // Each answer marks the message it names, not the oldest one waiting.
+    void messageFates()
+    {
+        Client client;
+        client.mode="online";
+        const QString id="bob@example.org";
+        client.peers[id].name="Bob";
+        for (int i=0;i<3;++i) {
+            client.append(id,"Да",true,{},"pending");
+            auto m=client.peers[id].items[i].toMap(); m["date"]=1001+i; client.peers[id].items[i]=m;
+        }
+        const auto fate=[&](int i){ return client.messagesFor(id).at(i).toMap()["receipt"].toString(); };
+        const auto tell=[&](sfb_event_kind kind,int number,const char *text=nullptr){
+            sfb_event event{};
+            event.kind=kind; event.a="sip:Bob@example.org"; event.b=text; event.n2=number;
+            client.handle(event);
+        };
+        const char *offline="The message for Bob was not delivered: the person is offline";
+        tell(SFB_EV_IM_ACCEPTED,1002);                 // the second one is answered first
+        QCOMPARE(fate(0),QString("pending"));
+        QCOMPARE(fate(1),QString("ok"));
+        tell(SFB_EV_MESSAGE_ERROR,1001,offline);
+        QCOMPARE(fate(0),QString("failed"));
+        QCOMPARE(fate(1),QString("ok"));
+        QCOMPARE(fate(2),QString("pending"));
+        // No answer is not a failure, and a late answer still counts.
+        tell(SFB_EV_IM_UNCONFIRMED,1003);
+        QCOMPARE(fate(2),QString("unknown"));
+        QVERIFY(!client.error().isEmpty());
+        client.resend(id,1003);                        // only a failed one can be sent again
+        QCOMPARE(client.messagesFor(id).size(),3);
+        tell(SFB_EV_IM_ACCEPTED,1003);
+        QCOMPARE(fate(2),QString("ok"));
+        QVERIFY(client.error().isEmpty());
+        // What is known stays.
+        tell(SFB_EV_IM_UNCONFIRMED,1003);
+        tell(SFB_EV_MESSAGE_ERROR,1003,offline);
+        QCOMPARE(fate(2),QString("ok"));
+        // An error that is not about a message is a line of its own.
+        client.append(id,"Ещё",true,{},"pending");
+        tell(SFB_EV_MESSAGE_ERROR,0,"Failed to invite Bob");
+        QCOMPARE(fate(3),QString("pending"));
+        QCOMPARE(fate(4),QString("error"));
     }
 
     void conversationsStayInHistory()
@@ -751,12 +878,14 @@ private Q_SLOTS:
             sfb_event fate{};
             fate.kind=SFB_EV_MESSAGE_ERROR; fate.a="sip:bob@example.org";
             fate.b="The message for bob@example.org was not delivered: the person is offline";
+            fate.n2=client.peers[id].items.last().toMap()["date"].toLongLong();
             client.handle(fate);
             QCOMPARE(at(0,"reactionState"),QString("failed"));
             client.react(id,1000,"👍","> Bob:\n> Да\n\n👍");   // again, in place of the failed one
             QCOMPARE(client.peers[id].items.size(),4);
             QCOMPARE(at(0,"reactionState"),QString("sending"));
             fate.kind=SFB_EV_IM_ACCEPTED; fate.b="MESSAGE";
+            fate.n2=client.peers[id].items.last().toMap()["date"].toLongLong();
             client.handle(fate);
             QCOMPARE(at(0,"reactionState"),QString("message"));
             client.peers[id].items.removeLast();

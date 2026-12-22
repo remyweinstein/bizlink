@@ -418,6 +418,18 @@ void gst_session(sfb_client *client)
     if (client) sfb_video_set_sink(client,receive,NULL);
 }
 
+static gst_screen_callback screen_callback;
+static void *screen_context;
+void gst_on_screen(gst_screen_callback callback,void *context)
+{
+    screen_callback=callback;
+    screen_context=context;
+}
+static void screen_shown(struct video *v,int area,int x,int y)
+{
+    if (screen_callback) screen_callback(screen_context,v->call,area,x,y);
+}
+
 static bool send_video(struct video *v,const char *source,bool screen)
 {
     char *desc=g_strdup_printf("%s ! videoconvert ! videoscale ! videorate ! video/x-raw,format=I420,width=%d,height=%d,framerate=15/1 ! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate=900 ! h264parse config-interval=-1 ! video/x-h264,profile=constrained-baseline,stream-format=avc,alignment=au ! appsink name=capture emit-signals=true sync=false",source,screen?1280:640,screen?720:360);
@@ -453,12 +465,20 @@ static void portal_started(GObject *obj,GAsyncResult *result,gpointer ctx)
         gboolean running=FALSE;
         if (list && g_variant_n_children(list)==1) {
             guint node;
-            g_variant_get_child(list,0,"(u*)",&node,NULL);
+            GVariant *about;
+            g_variant_get_child(list,0,"(u@a{sv})",&node,&about);
+            // 1 is a monitor, 2 a window. Without a position it is the main one.
+            guint type=1;
+            int x=0,y=0;
+            g_variant_lookup(about,"source_type","u",&type);
+            gboolean placed=g_variant_lookup(about,"position","(ii)",&x,&y);
+            g_variant_unref(about);
             v->remote=xdp_session_open_pipewire_remote(v->session);
             if (v->remote>=0) {
                 char *source=g_strdup_printf("pipewiresrc fd=%d path=%u do-timestamp=true",v->remote,node);
                 running=send_video(v,source,true);
                 g_free(source);
+                if (running) screen_shown(v,type==2?GST_SCREEN_WINDOW:placed?GST_SCREEN_MONITOR:GST_SCREEN_PRIMARY,x,y);
             }
         }
         if (!running) sfb_call_hangup(current,v->call);
@@ -549,6 +569,7 @@ bool gst_video_control(void *call,int action)
     if (action==1 || v->sender) return true;
 #ifdef _WIN32
     const char *desktop="d3d11screencapturesrc ! d3d11download";
+    const int area=GST_SCREEN_PRIMARY;
 #else
     if (action==3 && g_getenv("WAYLAND_DISPLAY")) {
 #ifdef HAVE_PORTAL
@@ -559,6 +580,9 @@ bool gst_video_control(void *call,int action)
     }
     if (action==3 && !g_getenv("DISPLAY")) return false;
     const char *desktop="ximagesrc use-damage=false";
+    const int area=GST_SCREEN_DESKTOP;
 #endif
-    return send_video(v,action==3?desktop:VIDEO_IN,action==3);
+    if (!send_video(v,action==3?desktop:VIDEO_IN,action==3)) return false;
+    if (action==3) screen_shown(v,area,0,0);
+    return true;
 }

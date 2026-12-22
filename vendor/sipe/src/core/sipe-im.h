@@ -63,50 +63,17 @@ void sipe_im_process_queue(struct sipe_core_private *sipe_private,
 			   struct sip_session *session);
 
 /**
- * Cancel unconfirmed IM messages
- *
- * @param sipe_private SIPE core private data
- * @param session      session for the IM conversation(s)
- * @param callid       Call ID of the conversation
- * @param with         URI of the remote party
- */
-void sipe_im_cancel_unconfirmed(struct sipe_core_private *sipe_private,
-				struct sip_session *session,
-				const gchar *callid,
-				const gchar *with);
-
-/**
- * Re-enqueue unconfirmed IM messages
- *
- * @param sipe_private SIPE core private data
- * @param session      session for the IM conversation(s)
- * @param callid       Call ID of the conversation
- * @param with         URI of the remote party
- */
-void sipe_im_reenqueue_unconfirmed(struct sipe_core_private *sipe_private,
-				   struct sip_session *session,
-				   const gchar *callid,
-				   const gchar *with);
-
-typedef void (*unconfirmed_callback)(struct sipe_core_private *sipe_private,
-				     struct sip_session *session,
-				     const gchar *callid,
-				     const gchar *with);
-
-/**
  * Close dangling IM session
  *
  * @param sipe_private (in) SIPE core data.
  * @param session      (in) pointer to session
  * @param dialog       (in) pointer to dialog
  * @param with         (in) URI of dialog partner
- * @param callback     (in) callback for unconfirmed message
  */
 void sipe_im_cancel_dangling(struct sipe_core_private *sipe_private,
 			     struct sip_session *session,
 			     struct sip_dialog *dialog,
-			     const gchar *with,
-			     unconfirmed_callback callback);
+			     const gchar *with);
 
 /**
  * Sets a topic for IM conversation

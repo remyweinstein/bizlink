@@ -103,8 +103,6 @@ void process_incoming_bye(struct sipe_core_private *sipe_private,
 	    !g_ascii_strcasecmp(from, session->chat_session->id))
 		sipe_chat_set_roster_manager(session, NULL);
 
-	sipe_im_cancel_unconfirmed(sipe_private, session, callid, from);
-
 	/* This what BYE is essentially for - terminating dialog */
 	sipe_dialog_remove_3(session, dialog);
 	sipe_dialog_free(dialog);
@@ -598,8 +596,7 @@ void process_incoming_invite(struct sipe_core_private *sipe_private,
 
 	dialog = sipe_dialog_find(session, from);
 	if (dialog) {
-		sipe_im_cancel_dangling(sipe_private, session, dialog, from,
-					sipe_im_reenqueue_unconfirmed);
+		sipe_im_cancel_dangling(sipe_private, session, dialog, from);
 		/* dialog is no longer valid */
 	} else {
 		just_joined = TRUE;

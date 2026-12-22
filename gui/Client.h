@@ -7,7 +7,12 @@
 #include <QTimer>
 #include <QUrl>
 #include <atomic>
+#include <map>
+#include <memory>
 #include <QVariant>
+#if defined(SFB_QT_MEDIA)
+#include "ShareOverlay.h"
+#endif
 
 class Client final : public QObject {
     Q_OBJECT
@@ -151,6 +156,8 @@ private:
     static bool validReaction(const QString &emoji);
     void reactByMessage(const QString &id, qint64 date, const QString &emoji, const QString &text);
     void deliver(const QString &id, const QString &text, const QVariantMap &fields = {});
+    // What became of the message of mine with this number (its date): "ok", "failed" or "unknown".
+    void settle(const QString &id, qint64 number, const QString &receipt, const QString &failure = {});
     void sendReaction(const QString &id, qint64 date, int attempt = 0);
     void resendReactions(const QString &id);
     void reactionEvent(const QString &id, const QString &target, const QString &emoji, bool confirmed);
@@ -193,7 +200,7 @@ private:
     QString active, user, problem, problemSettings, mode = "login";
     bool offlineDemo = false;
     int ownStatus = 0;
-    qint64 sequence = 0;
+    qint64 sequence = 0, lastSent = 0;
     sfb_client *client = nullptr;
     QTimer pump, deadline, refresh;
     QString ownNote, ownName, profile, loginName, hostName, servicePort, historyFile;
@@ -247,6 +254,11 @@ private:
     void mediaAction(QString action, QString key);
     void video(void *,int);
     void closeMedia();
+#if defined(SFB_QT_MEDIA)
+    // The frame and the drawing panel over the screen being shown, by call.
+    std::map<QString,std::unique_ptr<ShareOverlay::Handle>> overlays;
+    static void screenShown(void *self,void *call,int area,int x,int y);
+#endif
     void requestCalendar(QString id={});
     void setMeetings(QVariantList rows);
     QString conferenceTitle(const QString &key) const;

@@ -600,6 +600,11 @@ void sipe_core_groupchat_join(struct sipe_core_public *sipe_public,
 void sipe_core_im_send(struct sipe_core_public *sipe_public,
 		       const gchar *who,
 		       const gchar *what);
+/* SfbMac patch: with a number that comes back with the fate of the message */
+void sfb_core_im_send(struct sipe_core_public *sipe_public,
+		      const gchar *who,
+		      const gchar *what,
+		      gint64 id);
 void sipe_core_im_close(struct sipe_core_public *sipe_public,
 			const gchar *who);
 

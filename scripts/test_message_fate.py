@@ -1,0 +1,222 @@
+"""What the client says about a sent message against what became of it: sfb-smoke and a loopback-only fake server.
+
+The server orders the client about with messages ("say one two", see --obey in portable/main.c),
+answers in an awkward order and checks the marks and that nothing is sent twice."""
+import base64
+import os
+import re
+import socket
+import subprocess
+import sys
+
+client, scenario = sys.argv[1:]
+BOB = "sip:bob@example.org"
+listener = socket.create_server(("127.0.0.1", 0))
+listener.settimeout(10)
+run = subprocess.Popen([client, "--watch", "3", "--obey", "bob@example.org", "test@example.org", "127.0.0.1",
+                        str(listener.getsockname()[1]), "tcp"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                       encoding="utf-8", env={**os.environ, "CHARSET": "UTF-8"})
+sent = []       # (method, text, Call-ID) of every message that reached the server
+buf = b""
+orders = 0
+
+
+def packet():
+    """The next request or answer of the client: first line, headers, body. None when it is gone."""
+    global buf
+    while True:
+        if b"\r\n\r\n" in buf:
+            head, rest = buf.split(b"\r\n\r\n", 1)
+            lines = head.decode().lstrip("\r\n").split("\r\n")
+            fields = {k.lower(): v.strip() for k, v in (line.split(":", 1) for line in lines[1:] if ":" in line)}
+            size = int(fields.get("content-length", 0))
+            if len(rest) >= size:
+                body, buf = rest[:size].decode(), rest[size:]
+                if lines[0].startswith("MESSAGE "):
+                    sent.append(("MESSAGE", body, fields["call-id"]))
+                elif lines[0].startswith("INVITE ") and "ms-text-format" in fields:
+                    text = re.search(r"ms-body=([^;\s]+)", fields["ms-text-format"])[1]
+                    sent.append(("INVITE", base64.b64decode(text).decode(), fields["call-id"]))
+                return lines[0], fields, body
+        try:
+            data = conn.recv(65536)
+        except (ConnectionResetError, socket.timeout):
+            data = b""
+        if not data:
+            return None
+        buf += data
+
+
+def answer(request, code="200 OK", extra=""):
+    fields = dict(request[1])
+    if "tag=" not in fields["to"]:
+        fields["to"] += ";tag=bob"
+    keep = "".join(f"{k}: {fields[k.lower()]}\r\n" for k in ("Via", "From", "To", "Call-ID", "CSeq"))
+    conn.sendall(f"SIP/2.0 {code}\r\n{keep}Contact: <{BOB}>\r\n{extra}Content-Length: 0\r\n\r\n".encode())
+
+
+def wait(method):
+    """The next request with this method. The rest is answered as usual."""
+    while True:
+        got = packet()
+        if not got:
+            sys.exit(f"No {method}: {sent}\n{run.communicate()}")
+        name = got[0].split()[0]
+        if name == method:
+            return got
+        if name not in ("SIP/2.0", "ACK"):
+            answer(got, extra="Expires: 3600\r\n" if name == "REGISTER" else "")
+
+
+def request(method, call, body="", extra="", tags=("order", "test")):
+    global orders
+    orders += 1
+    conn.sendall((f"{method} sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-{orders}\r\n"
+                  f"From: <{BOB}>;tag={tags[0]}\r\nTo: <sip:test@example.org>{';tag=' + tags[1] if tags[1] else ''}\r\n"
+                  f"Call-ID: {call}\r\nCSeq: {orders} {method}\r\nContact: <{BOB}>\r\n{extra}"
+                  f"Content-Length: {len(body)}\r\n\r\n{body}").encode())
+
+
+def order(text):
+    request("MESSAGE", "orders@example.org", text, "Content-Type: text/plain; charset=UTF-8\r\n")
+
+
+def bob_invites():
+    request("INVITE", "from-bob@example.org",
+            "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=session\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=message 5060 sip null\r\n",
+            "Content-Type: application/sdp\r\n", ("bobs", ""))
+
+
+def open_chat():
+    """A conversation; its first message goes in the INVITE and is accepted there."""
+    order("say one")
+    invite = wait("INVITE")
+    answer(invite, extra="Supported: ms-text-format\r\n")
+    return invite
+
+
+conn, _ = listener.accept()
+conn.settimeout(6)
+register = wait("REGISTER")
+answer(register, extra="Expires: 3600\r\n")
+expected = ["ACCEPTED one"]
+once = ["one", "two"]
+
+if scenario in ("crossed", "crossed-text"):
+    # Both write first: Bob's INVITE comes while ours is open.
+    order("say one two")
+    invite = wait("INVITE")
+    bob_invites()
+    order("say three")      # must not take "one" along: it is in the INVITE
+    for text in ("two", "three"):
+        message = wait("MESSAGE")
+        assert message[2] == text and message[1]["call-id"] == "from-bob@example.org", message
+        answer(message)
+    taken = scenario == "crossed-text"
+    answer(invite, extra="Supported: ms-text-format\r\n" if taken else "")
+    ack = wait("ACK")
+    assert ack[1]["call-id"] == invite[1]["call-id"] and "tag=bob" in ack[1]["to"], ack
+    # What the INVITE did not carry goes into the conversation in use.
+    if not taken:
+        message = wait("MESSAGE")
+        assert message[2] == "one" and message[1]["call-id"] == "from-bob@example.org" and "tag=bobs" in message[1]["to"], message
+        answer(message)
+    expected = ["ACCEPTED one", "ACCEPTED two", "ACCEPTED three"]
+    once = ["one", "two", "three"]
+    if not taken:
+        sent.remove(("INVITE", "one", invite[1]["call-id"]))   # refused there, so sent once more on purpose
+elif scenario == "reopened":
+    # The conversation is dropped and opened again with the same Call-ID: a late
+    # refusal of the old message must not end the new conversation.
+    bob_invites()
+    order("type")
+    info = wait("INFO")
+    order("say one")
+    message = wait("MESSAGE")
+    answer(info, "481 Call Leg/Transaction Does Not Exist")
+    answer(wait("BYE"))
+    order("say two")
+    invite = wait("INVITE")
+    assert invite[1]["call-id"] == message[1]["call-id"], invite
+    answer(message, "481 Call Leg/Transaction Does Not Exist")
+    answer(invite, extra="Supported: ms-text-format\r\n")
+    order("say three")
+    third = wait("MESSAGE")
+    assert third[2] == "three", third
+    answer(third)
+    expected = ["UNDELIVERED one", "ACCEPTED two", "ACCEPTED three"]
+    once.append("three")
+elif scenario == "refused":
+    order("say one")
+    answer(wait("INVITE"), "480 Temporarily Unavailable")
+    order("say two")
+    answer(wait("INVITE"), "408 Request Timeout")
+    expected = ["UNDELIVERED one", "UNCONFIRMED two"]
+else:
+    invite = open_chat()
+    wait_for = "say two"
+    if scenario == "bye":
+        # Bob reads the message and closes the window: the end of the conversation overtakes the answer.
+        order(wait_for)
+        message = wait("MESSAGE")
+        ours = re.search(r"tag=([^;]+)", message[1]["from"])[1]
+        request("BYE", message[1]["call-id"], tags=("bob", ours))
+        answer(message)
+        order("say three")  # a new conversation, nothing repeated
+        answer(wait("INVITE"), extra="Supported: ms-text-format\r\n")
+        expected += ["ACCEPTED two", "ACCEPTED three"]
+        once.append("three")
+    elif scenario == "typing":
+        # A refused typing notice says nothing about the message sent after it.
+        order("type")
+        info = wait("INFO")
+        order(wait_for)
+        message = wait("MESSAGE")
+        answer(info, "481 Call Leg/Transaction Does Not Exist")
+        answer(message)
+        expected += ["ACCEPTED two"]
+    elif scenario == "order":
+        order("say two three")
+        second, third = wait("MESSAGE"), wait("MESSAGE")
+        answer(third)
+        answer(second, "486 Busy Here")
+        expected += ["ACCEPTED three", "UNDELIVERED two"]
+        once.append("three")
+    elif scenario == "replaced":
+        # Bob's client starts the conversation anew before it answers.
+        order(wait_for)
+        message = wait("MESSAGE")
+        bob_invites()
+        answer(message)
+        order("say three")
+        third = wait("MESSAGE")
+        assert third[1]["call-id"] == "from-bob@example.org", third
+        answer(third)
+        expected += ["ACCEPTED two", "ACCEPTED three"]
+        once.append("three")
+    elif scenario == "late":
+        order(wait_for)
+        message = wait("MESSAGE")
+        for line in run.stdout:     # the client has stopped waiting
+            print(line, end="")
+            if line.startswith(("UNCONFIRMED", "UNDELIVERED")):
+                break
+        answer(message)
+        expected = ["ACCEPTED two"]
+    elif scenario == "silent":
+        order(wait_for)
+        wait("MESSAGE")
+        expected += ["UNCONFIRMED two"]
+
+while got := packet():
+    name = got[0].split()[0]
+    if name not in ("SIP/2.0", "ACK", "MESSAGE", "INVITE"):
+        answer(got)
+output, errors = run.communicate(timeout=5)
+fates = [f"{line.split()[0]} {line.split()[-1]}" for line in output.splitlines()
+         if line.startswith(("ACCEPTED", "UNCONFIRMED", "UNDELIVERED"))]
+if scenario == "late" and not line.startswith("UNCONFIRMED"):
+    sys.exit(f"A message without an answer is called undelivered: {line}")
+if run.returncode or sorted(fates) != sorted(expected) or sorted(text for _, text, _ in sent) != sorted(once):
+    sys.exit(f"Expected {expected} and {once} once each\nGot {fates} and {sent}\n({run.returncode}) {output}\n{errors[-4000:]}")
+print(fates)

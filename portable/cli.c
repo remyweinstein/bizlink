@@ -148,6 +148,16 @@ static void event(void *data, const sfb_event *e)
 			prompt(app);
 		}
 		break;
+	case SFB_EV_IM_UNCONFIRMED:
+		p = peer(app, e->a, FALSE);
+		if (p && p == app->pending) {
+			g_printerr("\nСервер не подтвердил отправку. Сообщение могло дойти, повторно оно не отправлено.\n");
+			app->pending = NULL;
+			g_clear_pointer(&app->pending_text, g_free);
+			app->result = 5;
+			prompt(app);
+		}
+		break;
 	case SFB_EV_MESSAGE_ERROR:
 	case SFB_EV_NOTIFY_ERROR: {
 		g_autofree char *reason = clean(e->b);
@@ -255,7 +265,7 @@ static void send_once(App *app, Peer *p, const char *body)
 	app->pending = p;
 	app->pending_text = g_strdup(body);
 	g_print("Ожидаю ответ SIP для %s…\n", p->uri);
-	sfb_im_send(app->client, p->uri, body);
+	sfb_im_send(app->client, p->uri, body, 1);
 }
 
 static void help(void)

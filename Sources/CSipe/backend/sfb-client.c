@@ -302,11 +302,11 @@ void sfb_set_status(sfb_client *c, unsigned activity, const char *note)
 	});
 }
 
-void sfb_im_send(sfb_client *c, const char *who, const char *plain_text)
+void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id)
 {
 	gchar *uri = normalize_uri(who), *html = text_to_html(plain_text);
 	ASYNC({
-		sipe_core_im_send(c->public, uri, html);
+		sfb_core_im_send(c->public, uri, html, id);
 		g_free(uri); g_free(html);
 	});
 }
@@ -742,9 +742,14 @@ void sipe_backend_connection_completed(struct sipe_core_public *sipe_public)
 
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 void sfb_im_accepted(struct sipe_core_public *pub, const gchar *peer,
-                     const gchar *method, int code)
+                     const gchar *method, int code, gint64 id)
 {
-	sfb_emit(sfb_client_of(pub), SFB_EV_IM_ACCEPTED, peer, method, NULL, NULL, code, 0, NULL);
+	sfb_emit(sfb_client_of(pub), SFB_EV_IM_ACCEPTED, peer, method, NULL, NULL, code, id, NULL);
+}
+
+void sfb_im_unconfirmed(struct sipe_core_public *pub, const gchar *peer, gint64 id)
+{
+	sfb_emit(sfb_client_of(pub), SFB_EV_IM_UNCONFIRMED, peer, NULL, NULL, NULL, 0, id, NULL);
 }
 #endif
 
@@ -854,6 +859,12 @@ void sipe_backend_user_reaction(struct sipe_core_public *sipe_public, const gcha
 #else
 	(void) sipe_public; (void) from; (void) message; (void) emoji; (void) confirm;
 #endif
+}
+
+void sfb_im_undelivered(struct sipe_core_public *pub, const gchar *peer,
+			const gchar *text, gint64 id)
+{
+	sfb_emit(sfb_client_of(pub), SFB_EV_MESSAGE_ERROR, peer, text, NULL, NULL, 0, id, NULL);
 }
 
 void sipe_backend_notify_message_error(struct sipe_core_public *sipe_public,

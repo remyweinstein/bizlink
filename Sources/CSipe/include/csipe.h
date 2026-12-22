@@ -44,7 +44,8 @@ typedef enum {
 	SFB_EV_IM,               /* a = from uri, b = plain text, c = html */
 	SFB_EV_IM_TOPIC,         /* a = with, b = topic */
 	SFB_EV_TYPING,           /* a = from uri, n1 = 1 typing / 0 stopped */
-	SFB_EV_MESSAGE_ERROR,    /* a = who, b = text, ptr = chat (or NULL) */
+	SFB_EV_MESSAGE_ERROR,    /* a = who, b = text, ptr = chat (or NULL), n2 = id of the
+	                          * message that was not delivered, 0 = not about a message */
 	SFB_EV_MESSAGE_INFO,     /* a = who, b = text, ptr = chat (or NULL) */
 	SFB_EV_NOTIFY_ERROR,     /* a = title, b = message, n1 = sfb_help: where it is put right */
 	SFB_EV_ASK,              /* ptr = key, a = message, b = accept label, c = decline label */
@@ -64,7 +65,8 @@ typedef enum {
 	SFB_EV_CALL_VIDEO,       /* ptr = call, n1 = 1 video negotiated / 0 video gone */
 	SFB_EV_EWS,              /* a = Exchange Web Services URL, b = mailbox (primary SMTP) */
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
-	SFB_EV_IM_ACCEPTED,      /* a = peer, b = SIP method, n1 = response code */
+	SFB_EV_IM_ACCEPTED,      /* a = peer, b = SIP method, n1 = response code, n2 = id */
+	SFB_EV_IM_UNCONFIRMED,   /* a = peer, n2 = id: no answer, the fate is unknown; a late answer still follows */
 	SFB_EV_READ,             /* a = peer (BizLink), b = mark of the last message of ours it has read */
 	SFB_EV_CLIENT,           /* a = peer, n1 = its client: 1 BizLink, 2 SkyWork Business, 3 Skype for Business, 0 another;
 	                          * n2 = 1 judging by the status only */
@@ -126,7 +128,8 @@ void sfb_client_connect(sfb_client *c);
 void sfb_client_free(sfb_client *c);
 
 void sfb_set_status(sfb_client *c, unsigned activity, const char *note);
-void sfb_im_send(sfb_client *c, const char *who, const char *plain_text);
+/* "id" (not 0) comes back in the events about this message. */
+void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id);
 void sfb_im_close(sfb_client *c, const char *who);
 void sfb_typing(sfb_client *c, const char *who, bool typing);
 /* Tell a peer what we have read: "last" marks its newest message we saw.

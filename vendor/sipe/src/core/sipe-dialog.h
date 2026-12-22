@@ -75,6 +75,13 @@ struct sip_session;
 void sipe_dialog_free(struct sip_dialog *dialog);
 
 /**
+ * SfbMac patch: is this the answer to a request of ours in this dialog?
+ * A conversation opened again keeps the Call-ID, only our tag is new.
+ */
+gboolean sipe_dialog_is_answered(const struct sip_dialog *dialog,
+				 const struct sipmsg *msg);
+
+/**
  * Add a new, empty dialog to a session
  *
  * @param session (in)

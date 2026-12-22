@@ -327,9 +327,10 @@ ColumnLayout {
                     width:16; height:16; weight:2
                     tint:row.m.read?win.blue:parent.ink
                 }
-                ToolTip.delay:550; ToolTip.visible:overTime.hovered && row.m.mine && row.m.receipt==="ok"
+                ToolTip.delay:550; ToolTip.visible:overTime.hovered && row.m.mine && (row.m.receipt==="ok" || row.m.receipt==="unknown")
                 // From BizLink a read receipt; Skype for Business has none: an answer or typing after the message counts.
-                ToolTip.text:row.m.receiptRead?qsTr("Read")
+                ToolTip.text:row.m.receipt==="unknown"?qsTr("No confirmation from the server. The message was not sent again.")
+                    :row.m.receiptRead?qsTr("Read")
                     :row.m.read?qsTr("Read: %1 answered or started typing after it").arg(chat.person.title||"")
                     :qsTr("Delivered: confirmed by the SIP server")
             }

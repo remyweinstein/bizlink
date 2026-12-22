@@ -50,8 +50,12 @@
 
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 void sfb_im_accepted(struct sipe_core_public *pub, const gchar *peer,
-                     const gchar *method, int code);
+                     const gchar *method, int code, gint64 id);
+void sfb_im_unconfirmed(struct sipe_core_public *pub, const gchar *peer, gint64 id);
 #endif
+
+/* SfbMac patch: seconds to wait for the answer to a MESSAGE. The tests shorten it. */
+guint sfb_im_answer_seconds = 60;
 
 /*
  * Hash key template for unconfirmed messages
@@ -78,7 +82,8 @@ static void insert_unconfirmed_message(struct sip_session *session,
 				       struct sip_dialog *dialog,
 				       const gchar *with,
 				       const gchar *body,
-				       const gchar *content_type)
+				       const gchar *content_type,
+				       gint64 id)
 {
 	gchar *key = get_unconfirmed_message_key(dialog->callid, dialog->cseq + 1, with);
 	struct queued_message *message = g_new0(struct queued_message, 1);
@@ -87,6 +92,7 @@ static void insert_unconfirmed_message(struct sip_session *session,
 	if (content_type != NULL)
 		message->content_type = g_strdup(content_type);
 	message->cseq = dialog->cseq + 1;
+	message->id = id;
 
 	g_hash_table_insert(session->unconfirmed_messages, key, message);
 	SIPE_DEBUG_INFO("insert_unconfirmed_message: added %s to list (count=%d)",
@@ -105,6 +111,79 @@ static gboolean remove_unconfirmed_message(struct sip_session *session,
 				key);
 	}
 	return(found);
+}
+
+/*
+ * SfbMac patch: the fate of a message is told only by the answer to its own
+ * request. The end of the conversation (BYE), a refused typing notice or a new
+ * INVITE from the other side say nothing about it: it may have been delivered
+ * with the answer still on the way. Without an answer the fate is unknown, which
+ * is not a failure, and the message is never sent again by itself.
+ */
+static void message_unconfirmed(struct sipe_core_private *sipe_private,
+				struct sip_session *session,
+				gint64 id)
+{
+	if (session->chat_session)
+		sipe_user_present_info(sipe_private, session,
+				       "No confirmation from the server. The message was not sent again.");
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	else
+		sfb_im_unconfirmed(SIPE_CORE_PUBLIC, session->with, id);
+#else
+	(void)id;
+#endif
+}
+
+static void message_refused(struct sipe_core_private *sipe_private,
+			    struct sip_session *session,
+			    struct sipmsg *msg,
+			    const gchar *with,
+			    gint64 id)
+{
+	/* 408: the server did not get an answer from the other side in time.
+	 * 487: the INVITE was given up, its text may have been shown already. */
+	if (msg->response == 408 || msg->response == 487) {
+		message_unconfirmed(sipe_private, session, id);
+	} else {
+		gchar *alias = sipe_buddy_get_alias(sipe_private, with);
+		sipe_user_present_message_undelivered(sipe_private, session,
+						      msg->response,
+						      sipmsg_parse_warning(msg, NULL),
+						      alias ? alias : with, id);
+		g_free(alias);
+	}
+}
+
+static gboolean is_same_message(const struct queued_message *a,
+				const struct queued_message *b)
+{
+	return(a && b && (a->id == b->id) && sipe_strequal(a->body, b->body));
+}
+
+static void unqueue_message(struct sip_session *session,
+			    const struct queued_message *message)
+{
+	GSList *entry;
+	for (entry = session->outgoing_message_queue; entry; entry = entry->next) {
+		struct queued_message *queued = entry->data;
+		if (is_same_message(queued, message)) {
+			session->outgoing_message_queue =
+				g_slist_delete_link(session->outgoing_message_queue, entry);
+			g_free(queued->body);
+			g_free(queued->content_type);
+			g_free(queued);
+			return;
+		}
+	}
+}
+
+static gboolean text_accepted(const struct sipmsg *request,
+			      const struct sip_dialog *dialog)
+{
+	return(sipmsg_find_header(request, "ms-text-format") &&
+	       g_slist_find_custom(dialog->supported, "ms-text-format",
+				   (GCompareFunc)g_ascii_strcasecmp));
 }
 
 static void sipe_refer_notify(struct sipe_core_private *sipe_private,
@@ -140,6 +219,56 @@ static void sipe_refer_notify(struct sipe_core_private *sipe_private,
 	g_free(body);
 }
 
+/* SfbMac patch: the answer to our INVITE after the other side opened the
+ * conversation with its own. It must not touch the conversation in use. */
+static void process_replaced_invite_response(struct sipe_core_private *sipe_private,
+					     struct sip_session *session,
+					     struct sip_dialog *current,
+					     struct sipmsg *msg,
+					     const struct sipmsg *request_msg,
+					     const gchar *callid,
+					     const gchar *with)
+{
+	gchar *key = get_unconfirmed_message_key(callid, sipmsg_parse_cseq(msg), NULL);
+	struct queued_message *message = g_hash_table_lookup(session->unconfirmed_messages, key);
+
+	if (msg->response == 200) {
+		struct sip_dialog *replaced = g_new0(struct sip_dialog, 1);
+		replaced->callid = g_strdup(callid);
+		replaced->with   = g_strdup(with);
+		sipe_dialog_parse(replaced, msg, TRUE);
+		sip_transport_ack(sipe_private, replaced);
+
+		if (message) {
+			if (text_accepted(request_msg, replaced)) {
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+				sfb_im_accepted(SIPE_CORE_PUBLIC, with, "INVITE", msg->response, message->id);
+#endif
+			} else if (current) {
+				/* the text was not taken from the INVITE: a MESSAGE carries it */
+				sipe_session_enqueue_message(session, message->body, message->content_type);
+				((struct queued_message *)g_slist_last(session->outgoing_message_queue)->data)->id = message->id;
+			} else {
+				gchar *alias = sipe_buddy_get_alias(sipe_private, with);
+				sipe_user_present_message_undelivered(sipe_private, session, -1, -1,
+								      alias ? alias : with, message->id);
+				g_free(alias);
+			}
+		}
+		sipe_dialog_free(replaced);
+	} else if (message) {
+		message_refused(sipe_private, session, msg, with, message->id);
+	}
+
+	remove_unconfirmed_message(session, key);
+	/* message is no longer valid */
+	g_free(key);
+
+	/* written while the INVITE was open */
+	if (current && !current->outgoing_invite)
+		sipe_im_process_queue(sipe_private, session);
+}
+
 static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 					struct sipmsg *msg,
 					struct transaction *trans)
@@ -162,6 +291,13 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 	}
 
 	dialog = sipe_dialog_find(session, with);
+	if (!session->chat_session && !sipe_dialog_is_answered(dialog, msg)) {
+		SIPE_DEBUG_INFO_NOFORMAT("process_invite_response: the conversation was replaced meanwhile");
+		process_replaced_invite_response(sipe_private, session, dialog, msg,
+						 request_msg, callid, with);
+		g_free(with);
+		return FALSE;
+	}
 	if (!dialog) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_invite_response: session outgoing dialog is NULL");
 		g_free(with);
@@ -196,7 +332,10 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 			GSList *entry = session->outgoing_message_queue;
 			while (entry) {
 				struct queued_message *queued = entry->data;
-				sipe_user_present_message_undelivered(sipe_private, session, msg->response, warning, alias ? alias : with, queued->body);
+				if (is_same_message(queued, message))
+					message_refused(sipe_private, session, msg, with, queued->id);
+				else /* waited for the conversation, never sent */
+					sipe_user_present_message_undelivered(sipe_private, session, msg->response, warning, alias ? alias : with, queued->id);
 				entry = sipe_session_dequeue_message(session);
 			}
 		} else {
@@ -247,14 +386,13 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 	}
 
 	/* SfbMac patch: only if there was a message in the INVITE */
-	if (sipmsg_find_header(request_msg, "ms-text-format") &&
-	    g_slist_find_custom(dialog->supported, "ms-text-format", (GCompareFunc)g_ascii_strcasecmp)) {
+	if (message && text_accepted(request_msg, dialog)) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_invite_response: remote system accepted message in INVITE");
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
-		if (!session->chat_session && sipmsg_find_header(request_msg, "ms-text-format"))
-			sfb_im_accepted(SIPE_CORE_PUBLIC, with, "INVITE", msg->response);
+		if (!session->chat_session)
+			sfb_im_accepted(SIPE_CORE_PUBLIC, with, "INVITE", msg->response, message->id);
 #endif
-		sipe_session_dequeue_message(session);
+		unqueue_message(session, message);
 	}
 
 	sipe_im_process_queue(sipe_private, session);
@@ -377,8 +515,14 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 		g_free(tmp);
 		g_free(base64_msg);
 
-		insert_unconfirmed_message(session, dialog, NULL,
-					   msg_body, content_type);
+		{
+			GSList *entry = session->outgoing_message_queue;
+			while (entry && !sipe_strequal(((struct queued_message *)entry->data)->body, msg_body))
+				entry = entry->next;
+			insert_unconfirmed_message(session, dialog, NULL,
+						   msg_body, content_type,
+						   entry ? ((struct queued_message *)entry->data)->id : 0);
+		}
 	} else if (!session->chat_session) {
 		/* SfbMac patch: opened for a reaction, see above for the reason */
 		ms_conversation_id = g_strdup_printf("Ms-Conversation-ID: %u\r\n",
@@ -470,12 +614,11 @@ process_message_response(struct sipe_core_private *sipe_private,
 		return FALSE;
 	}
 
+	/* SfbMac patch: the conversation may be over or replaced by now, the
+	 * answer still tells the fate of the message */
 	dialog = sipe_dialog_find(session, with);
-	if (!dialog) {
-		SIPE_DEBUG_INFO_NOFORMAT("process_message_response: session outgoing dialog is NULL");
-		g_free(with);
-		return FALSE;
-	}
+	if (!sipe_dialog_is_answered(dialog, msg))
+		dialog = NULL;
 
 	key = get_unconfirmed_message_key(sipmsg_find_call_id_header(msg), sipmsg_parse_cseq(msg), with);
 	message = g_hash_table_lookup(session->unconfirmed_messages, key);
@@ -486,7 +629,8 @@ process_message_response(struct sipe_core_private *sipe_private,
 		SIPE_DEBUG_INFO_NOFORMAT("process_message_response: MESSAGE response >= 400");
 
 		/* cancel file transfer as rejected by server */
-		if (msg->response == 606 &&	/* Not acceptable all. */
+		if (dialog &&
+		    msg->response == 606 &&	/* Not acceptable all. */
 		    warning == 309 &&		/* Message contents not allowed by policy */
 		    message && message->content_type && g_str_has_prefix(message->content_type, "text/x-msmsgsinvite"))
 		{
@@ -495,22 +639,18 @@ process_message_response(struct sipe_core_private *sipe_private,
 			sipe_utils_nameval_free(parsed_body);
 		}
 
+		if (message)
+			message_refused(sipe_private, session, msg, with, message->id);
+		remove_unconfirmed_message(session, key);
+		/* message is no longer valid */
+
 		/* drop dangling IM sessions: assume that BYE from remote never reached us */
-		if (msg->response == 408 || /* Request timeout */
-		    msg->response == 480 || /* Temporarily Unavailable */
-		    msg->response == 481) { /* Call/Transaction Does Not Exist */
-			sipe_im_cancel_dangling(sipe_private, session, dialog, with,
-						sipe_im_cancel_unconfirmed);
+		if (dialog &&
+		    (msg->response == 408 ||   /* Request timeout */
+		     msg->response == 480 ||   /* Temporarily Unavailable */
+		     msg->response == 481)) {  /* Call/Transaction Does Not Exist */
+			sipe_im_cancel_dangling(sipe_private, session, dialog, with);
 			/* dialog is no longer valid */
-		} else {
-			gchar *alias = sipe_buddy_get_alias(sipe_private, with);
-			sipe_user_present_message_undelivered(sipe_private, session,
-							      msg->response, warning,
-							      alias ? alias : with,
-							      message ? message->body : NULL);
-			remove_unconfirmed_message(session, key);
-			/* message is no longer valid */
-			g_free(alias);
 		}
 
 		ret = FALSE;
@@ -518,9 +658,9 @@ process_message_response(struct sipe_core_private *sipe_private,
 		const gchar *message_id = sipmsg_find_header(msg, "Message-Id");
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 		if (!session->chat_session && message && msg->response >= 200 && msg->response < 300)
-			sfb_im_accepted(SIPE_CORE_PUBLIC, with, "MESSAGE", msg->response);
+			sfb_im_accepted(SIPE_CORE_PUBLIC, with, "MESSAGE", msg->response, message->id);
 #endif
-		if (message_id) {
+		if (message_id && message && session->conf_unconfirmed_messages) {
 			g_hash_table_insert(session->conf_unconfirmed_messages, g_strdup(message_id), g_strdup(message->body));
 			SIPE_DEBUG_INFO("process_message_response: added message with id %s to conf_unconfirmed_messages(count=%d)",
 					message_id, g_hash_table_size(session->conf_unconfirmed_messages));
@@ -531,7 +671,9 @@ process_message_response(struct sipe_core_private *sipe_private,
 	g_free(key);
 	g_free(with);
 
-	if (ret) sipe_im_process_queue(sipe_private, session);
+	/* with an INVITE open, or no conversation at all, the queue has to wait */
+	if (ret && dialog && !dialog->outgoing_invite)
+		sipe_im_process_queue(sipe_private, session);
 	return ret;
 }
 
@@ -560,7 +702,7 @@ process_message_timeout(struct sipe_core_private *sipe_private,
 	const gchar *callid = sipmsg_find_call_id_header(msg);
 	struct sip_session *session = sipe_session_find_chat_or_im(sipe_private, callid, with);
 	gchar *key;
-	gboolean found;
+	struct queued_message *message;
 
 	if (!session) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_message_timeout: unable to find IM session");
@@ -568,21 +710,16 @@ process_message_timeout(struct sipe_core_private *sipe_private,
 		return TRUE;
 	}
 
-	/* Remove timed-out message from unconfirmed list */
-	key = get_unconfirmed_message_key(sipmsg_find_call_id_header(msg), sipmsg_parse_cseq(msg), with);
-	found = remove_unconfirmed_message(session, key);
+	/* SfbMac patch: no answer is not a refusal. The message stays on the
+	 * list and the transaction open (FALSE): a late answer still counts. */
+	key = get_unconfirmed_message_key(callid, sipmsg_parse_cseq(msg), with);
+	message = g_hash_table_lookup(session->unconfirmed_messages, key);
 	g_free(key);
-
-	if (found) {
-		gchar *alias = sipe_buddy_get_alias(sipe_private, with);
-		sipe_user_present_message_undelivered(sipe_private, session, -1, -1,
-						      alias ? alias : with,
-						      msg->body);
-		g_free(alias);
-	}
+	if (message)
+		message_unconfirmed(sipe_private, session, message->id);
 
 	g_free(with);
-	return TRUE;
+	return message == NULL;
 }
 #endif
 
@@ -641,7 +778,7 @@ static void sipe_im_send_message(struct sipe_core_private *sipe_private,
 				      process_message_response
 #ifndef ENABLE_OCS2005_MESSAGE_HACK
 				      ,
-				      60,
+				      sfb_im_answer_seconds,
 				      process_message_timeout
 #endif
 				     );
@@ -671,7 +808,7 @@ void sipe_im_process_queue(struct sipe_core_private *sipe_private,
 			if (dialog->outgoing_invite) continue; /* do not send messages as INVITE is not responded. */
 
 			insert_unconfirmed_message(session, dialog, dialog->with,
-						   msg->body, msg->content_type);
+						   msg->body, msg->content_type, msg->id);
 
 			sipe_im_send_message(sipe_private, dialog, msg->body, msg->content_type);
 		} SIPE_DIALOG_FOREACH_END;
@@ -680,138 +817,18 @@ void sipe_im_process_queue(struct sipe_core_private *sipe_private,
 	}
 }
 
-struct unconfirmed_callback_data {
-	const gchar *prefix;
-	GSList *list;
-};
-
-struct unconfirmed_message {
-	const gchar *key;
-	const struct queued_message *msg;
-};
-
-static gint compare_cseq(gconstpointer a,
-			 gconstpointer b)
-{
-	return(((struct unconfirmed_message *) a)->msg->cseq -
-	       ((struct unconfirmed_message *) b)->msg->cseq);
-}
-
-static void unconfirmed_message_callback(gpointer key,
-					 gpointer value,
-					 gpointer user_data)
-{
-	const gchar *message_key = key;
-	struct unconfirmed_callback_data *data = user_data;
-
-	SIPE_DEBUG_INFO("unconfirmed_message_callback: key %s", message_key);
-
-	/* Put messages with the same prefix on a list sorted by CSeq */
-	if (g_str_has_prefix(message_key, data->prefix)) {
-		struct unconfirmed_message *msg = g_malloc(sizeof(struct unconfirmed_message));
-		msg->key = message_key;
-		msg->msg = value;
-		data->list = g_slist_insert_sorted(data->list, msg,
-						   compare_cseq);
-	}
-}
-
-static void foreach_unconfirmed_message(struct sipe_core_private *sipe_private,
-					struct sip_session *session,
-					const gchar *callid,
-					const gchar *with,
-					unconfirmed_callback callback,
-					const gchar *callback_data)
-{
-	gchar *prefix = g_strdup_printf(UNCONFIRMED_KEY_TEMPLATE("MESSAGE", ""),
-					callid, with);
-	struct unconfirmed_callback_data data = { prefix, NULL };
-
-	SIPE_DEBUG_INFO("foreach_unconfirmed_message: prefix %s", prefix);
-
-	/* Generate list of matching unconfirmed messages */
-	g_hash_table_foreach(session->unconfirmed_messages,
-			     unconfirmed_message_callback,
-			     &data);
-	g_free(prefix);
-
-	/* Process list unconfirmed messages */
-	if (data.list) {
-		GSList *entry;
-
-		while ((entry = data.list) != NULL) {
-			struct unconfirmed_message *unconfirmed = entry->data;
-			data.list = g_slist_remove(data.list, unconfirmed);
-
-			SIPE_DEBUG_INFO("foreach_unconfirmed_message: %s", unconfirmed->key);
-			(*callback)(sipe_private, session, unconfirmed->msg->body, callback_data);
-
-			g_hash_table_remove(session->unconfirmed_messages, unconfirmed->key);
-			g_free(unconfirmed);
-		}
-	}
-}
-
-static void cancel_callback(struct sipe_core_private *sipe_private,
-			    struct sip_session *session,
-			    const gchar *body,
-			    const gchar *with)
-{
-	sipe_user_present_message_undelivered(sipe_private, session,
-					      -1, -1, with, body);
-}
-
-void sipe_im_cancel_unconfirmed(struct sipe_core_private *sipe_private,
-				struct sip_session *session,
-				const gchar *callid,
-				const gchar *with)
-{
-	gchar *alias = sipe_buddy_get_alias(sipe_private, with);
-
-	SIPE_DEBUG_INFO("sipe_im_cancel_unconfirmed: with %s callid '%s'",
-			with, callid);
-
-	foreach_unconfirmed_message(sipe_private, session, callid, with,
-				    cancel_callback, alias ? alias : with);
-	g_free(alias);
-}
-
-static void reenqueue_callback(SIPE_UNUSED_PARAMETER struct sipe_core_private *sipe_private,
-			       struct sip_session *session,
-			       const gchar *body,
-			       SIPE_UNUSED_PARAMETER const gchar *with)
-{
-	sipe_session_enqueue_message(session, body, NULL);
-}
-
-void sipe_im_reenqueue_unconfirmed(struct sipe_core_private *sipe_private,
-				   struct sip_session *session,
-				   const gchar *callid,
-				   const gchar *with)
-{
-	/* Remember original list, start with an empty list  */
-	GSList *first = session->outgoing_message_queue;
-	session->outgoing_message_queue = NULL;
-
-	SIPE_DEBUG_INFO("sipe_im_reenqueue_unconfirmed: with %s callid '%s'",
-			with, callid);
-
-	/* Enqueue unconfirmed messages */
-	foreach_unconfirmed_message(sipe_private, session, callid, with,
-				    reenqueue_callback, NULL);
-
-	/* Append or restore original list */
-	if (session->outgoing_message_queue) {
-		GSList *last = g_slist_last(session->outgoing_message_queue);
-		last->next = first;
-	} else {
-		session->outgoing_message_queue = first;
-	}
-}
-
 void sipe_core_im_send(struct sipe_core_public *sipe_public,
 		       const gchar *who,
 		       const gchar *what)
+{
+	sfb_core_im_send(sipe_public, who, what, 0);
+}
+
+/* SfbMac patch: "id" comes back with the fate of the message */
+void sfb_core_im_send(struct sipe_core_public *sipe_public,
+		      const gchar *who,
+		      const gchar *what,
+		      gint64 id)
 {
 	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
 	struct sip_session *session;
@@ -825,6 +842,7 @@ void sipe_core_im_send(struct sipe_core_public *sipe_public,
 
 	/* Queue the message */
 	sipe_session_enqueue_message(session, what, NULL);
+	((struct queued_message *)g_slist_last(session->outgoing_message_queue)->data)->id = id;
 
 	if (dialog && !dialog->outgoing_invite) {
                 if (dialog->delayed_invite)
@@ -833,7 +851,8 @@ void sipe_core_im_send(struct sipe_core_public *sipe_public,
 		sipe_im_process_queue(sipe_private, session);
 	} else if (!dialog || !dialog->outgoing_invite) {
 		/* Need to send the INVITE to get the outgoing dialog setup */
-		sipe_im_invite(sipe_private, session, uri, what, NULL, NULL, FALSE);
+		const struct queued_message *first = session->outgoing_message_queue->data;
+		sipe_im_invite(sipe_private, session, uri, first->body, first->content_type, NULL, FALSE);
 	}
 
 	g_free(uri);
@@ -852,13 +871,19 @@ void sipe_core_im_close(struct sipe_core_public *sipe_public,
 void sipe_im_cancel_dangling(struct sipe_core_private *sipe_private,
 			     struct sip_session *session,
 			     struct sip_dialog *dialog,
-			     const gchar *with,
-			     unconfirmed_callback callback)
+			     const gchar *with)
 {
 	SIPE_DEBUG_INFO_NOFORMAT("sipe_im_cancel_dangling: assuming dangling IM session, dropping it.");
-	sip_transport_bye(sipe_private, dialog);
 
-	(*callback)(sipe_private, session, dialog->callid, with);
+	/* SfbMac patch: messages on their way keep waiting for their own answers.
+	 * One in an open INVITE must not be sent a second time from the queue. */
+	if (dialog->outgoing_invite && !session->chat_session) {
+		gchar *key = get_unconfirmed_message_key(dialog->callid, dialog->cseq, NULL);
+		unqueue_message(session, g_hash_table_lookup(session->unconfirmed_messages, key));
+		g_free(key);
+	}
+
+	sip_transport_bye(sipe_private, dialog);
 
 	/* We might not get a valid reply to our BYE,
 	   so make sure the dialog is removed for sure. */

@@ -57,14 +57,14 @@ void sipe_user_present_info(struct sipe_core_private *sipe_private,
  * @param sip_error    SIP error code or -1
  * @param sip_warning  SIP warning code or -1
  * @param who          URI of recipient
- * @param message      message text
+ * @param id           number of the message (see struct queued_message)
  */
 void sipe_user_present_message_undelivered(struct sipe_core_private *sipe_private,
 					   struct sip_session *session,
 					   int sip_error,
 					   int sip_warning,
 					   const gchar *who,
-					   const gchar *message);
+					   gint64 id);
 
 typedef void (* SipeUserAskCb)(struct sipe_core_private *, gpointer data);
 

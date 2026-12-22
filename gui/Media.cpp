@@ -98,6 +98,7 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("The message for %1 was not delivered: the person asked not to be disturbed"),
         QT_TR_NOOP("The message for %1 was not delivered: their program does not support such messages"),
         QT_TR_NOOP("The message for %1 was not delivered: the person is offline"),
+        QT_TR_NOOP("No confirmation from the server. The message was not sent again."),
         // questions of the core
         QT_TR_NOOP("%1 wants to invite you to a conference call"),
         QT_TR_NOOP("%1 wants to start presenting"),
@@ -233,6 +234,7 @@ void Client::closeMedia()
 #ifdef SFB_QT_MAC
     if (client) apple_session(nullptr);
 #elif defined(SFB_QT_MEDIA)
+    overlays.clear();
     if (client) gst_session(nullptr);
 #endif
     for (const auto &key:transfers.keys())
@@ -523,12 +525,26 @@ void Client::video(void *call,int action)
 #ifdef SFB_QT_MAC
     apple_video(call,action);
 #elif defined(SFB_QT_MEDIA)
+    if (!action) overlays.erase(QString::number(quintptr(call),16));
     if (!gst_video_control(call,action)) {
         warn(tr("GStreamer error. Check the devices, codecs and permissions."));
         if (action==3) sfb_call_hangup(client,call);
     }
 #endif
 }
+
+#if defined(SFB_QT_MEDIA)
+void Client::screenShown(void *self,void *call,int area,int x,int y)
+{
+    auto that=static_cast<Client*>(self);
+    const auto key=QString::number(quintptr(call),16);
+    if (!that->calls.contains(key) || that->calls[key].value("ending").toBool()) return;
+    that->overlays[key]=ShareOverlay::open(ShareOverlay::Area(area),{x,y},[that,key]{
+        // The call may have ended by itself in the meantime.
+        if (that->overlays.count(key)) that->mediaAction("hangup",key);
+    });
+}
+#endif
 
 void Client::mediaAction(QString action,QString key)
 {
@@ -556,6 +572,9 @@ void Client::mediaAction(QString action,QString key)
         }
         if (action=="hangup") {
             c["ending"]=true;
+#if defined(SFB_QT_MEDIA)
+            overlays.erase(key);
+#endif
             sfb_call_hangup(client,ptr);
         }
         if (action=="mute") { c["muted"]=!c["muted"].toBool(); sfb_call_mute(client,ptr,c["muted"].toBool()); }

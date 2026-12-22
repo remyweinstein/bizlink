@@ -1714,7 +1714,6 @@ sipe_process_imdn(struct sipe_core_private *sipe_private,
 	sipe_xml *xn_imdn;
 	const sipe_xml *node;
 	gchar *message_id;
-	gchar *message;
 
 	session = sipe_session_find_chat_or_im(sipe_private, callid, with);
 	if (!session) {
@@ -1725,8 +1724,6 @@ sipe_process_imdn(struct sipe_core_private *sipe_private,
 
 	xn_imdn = sipe_xml_parse(msg->body, msg->bodylen);
 	message_id = sipe_xml_data(sipe_xml_child(xn_imdn, "message-id"));
-
-	message = g_hash_table_lookup(session->conf_unconfirmed_messages, message_id);
 
 	/* recipient */
 	for (node = sipe_xml_child(xn_imdn, "recipient"); node; node = sipe_xml_twin(node)) {
@@ -1741,7 +1738,7 @@ sipe_process_imdn(struct sipe_core_private *sipe_private,
 							      error,
 							      -1,
 							      uri,
-							      message);
+							      0);
 		g_free(status);
 		g_free(tmp);
 		g_free(uri);

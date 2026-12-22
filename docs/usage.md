@@ -21,12 +21,19 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   Appearance and sign-out are also available by clicking your own name.
   Enter sends a message, Shift+Enter adds a line. Hover over the send time to
   see the SIP confirmation; a message that timed out gets a "?" mark and is
-  not resent automatically. The Help menu has About BizLink with the version,
+  not resent automatically: it may have been delivered, and a late confirmation
+  replaces the mark. The Help menu has About BizLink with the version,
   the protocol log, the update check and the list of all versions.
 - A contact in a call shows as "On the phone", in a conference as "In a
   conference". While you share your screen, the client publishes the
   presenting status at the Do not disturb level; your previous status comes
   back when sharing ends.
+- While you show a screen, it has a yellow frame and a panel with pens: draw
+  over the screen, undo, erase, stop presenting. Esc (on Ubuntu with Wayland,
+  a right click) ends drawing, the drawing stays until you erase it. The other
+  person sees the drawing. On macOS and on Windows 10 2004 or later they do
+  not see the frame and the panel; on Ubuntu they do, as the system captures
+  the whole screen.
 - While connected, the client notifies you about messages outside the visible
   active chat, received files, and meetings five minutes before they start.
   Clicking a notification opens the chat or meeting. On macOS, allow BizLink

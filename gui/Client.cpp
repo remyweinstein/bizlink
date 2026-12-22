@@ -196,6 +196,7 @@ void Client::login(QString id, QString loginName, QString password, QString host
     apple_session(client);
 #elif defined(SFB_QT_MEDIA)
     gst_session(client);
+    gst_on_screen(screenShown,this);
 #endif
     mode = wasOnline ? "retry" : "connecting";
     Q_EMIT stateChanged();
@@ -688,8 +689,8 @@ bool Client::send(QString id, QString text)
     auto &p = peers[id];
     if (p.multi && !p.chat && !offlineDemo) { warn(tr("The conversation has ended.")); return false; }
     // No need to wait for the previous receipt: SIPE queues outgoing messages
-    // while the session is being set up and sends them in order, so the
-    // confirmations arrive in order and mark the oldest pending row first.
+    // while the session is being set up and sends them in order. Each answer
+    // names its message (see settle).
     typing(false,id);
     setDraft(id,{});
     deliver(id, text);
@@ -705,20 +706,38 @@ void Client::deliver(const QString &id, const QString &text, const QVariantMap &
     } else if (p.multi) {
         sfb_chat_send(client, p.chat, text.toUtf8().constData());
     } else {
-        auto stamp=p.items.last().toMap().value("date");
-        sfb_im_send(client, id.toUtf8().constData(), text.toUtf8().constData());
+        // The date is also the number the core reports the fate of this message
+        // by: two messages of the same millisecond must not share it.
+        auto sent=p.items.last().toMap();
+        const qint64 stamp=lastSent=qMax(sent.value("date").toLongLong(),lastSent+1);
+        sent["date"]=stamp;
+        p.items.last()=sent;
+        sfb_im_send(client, id.toUtf8().constData(), text.toUtf8().constData(), stamp);
         QTimer::singleShot(60000,this,[this,id,stamp,g=epoch.load()]{
             if (g!=epoch.load() || !peers.contains(id)) return;
-            for (auto &row:peers[id].items) {
-                auto msg=row.toMap();
-                if (msg.value("date")!=stamp || msg.value("receipt")!="pending") continue;
-                msg["receipt"]="unknown"; row=msg;
-                saveSoon();
-                Q_EMIT messagesChanged();
-                warn(tr("No confirmation from the server. The message was not sent again."));
-                break;
-            }
+            settle(id,stamp,"unknown");
         });
+    }
+}
+
+void Client::settle(const QString &id, qint64 number, const QString &receipt, const QString &failure)
+{
+    if (!number || !peers.contains(id)) return;
+    const auto unconfirmed=tr("No confirmation from the server. The message was not sent again.");
+    for (auto &row:peers[id].items) {
+        auto m=row.toMap();
+        if (m.value("date").toLongLong()!=number || !m.value("mine").toBool()) continue;
+        // An answer that comes after the wait still counts; what is known stays.
+        const auto state=m.value("receipt");
+        if (state!="pending" && (state!="unknown" || receipt=="unknown")) return;
+        m["receipt"]=receipt;
+        if (!failure.isEmpty()) m["failure"]=failure;
+        row=m;
+        saveSoon();
+        Q_EMIT messagesChanged();
+        if (receipt=="unknown") warn(unconfirmed);
+        else if (state=="unknown" && problem==unconfirmed) dismiss();
+        return;
     }
 }
 
@@ -795,32 +814,21 @@ void Client::handle(const sfb_event &e)
         append(id, markedText(QString::fromUtf8(e.c), b), false);
         break;
     case SFB_EV_MESSAGE_INFO:
-    case SFB_EV_MESSAGE_ERROR:
-    case SFB_EV_IM_ACCEPTED: {
-        const bool ok = e.kind == SFB_EV_IM_ACCEPTED;
+    case SFB_EV_MESSAGE_ERROR: {
         // The person is offline: the message itself is marked, no line about it in the chat.
-        const bool quiet = e.kind == SFB_EV_MESSAGE_ERROR && !e.ptr && undeliveredOffline(b);
-        if (!ok && !quiet) {
+        const bool quiet = e.kind == SFB_EV_MESSAGE_ERROR && !e.ptr && e.n2 && undeliveredOffline(b);
+        if (!quiet) {
             const auto key=e.ptr?"chat:"+QString::number(quintptr(e.ptr),16):id;
             auto msg=b.isEmpty()?tr("Could not send the message."):b;
             if (peers.contains(key)) append(key,msg,false,{},e.kind==SFB_EV_MESSAGE_INFO?"notice":"error");
             else warn(msg);
             if (e.kind==SFB_EV_MESSAGE_INFO || e.ptr) return;
         }
-        if (!peers.contains(id)) break;
-        auto &items = peers[id].items;
-        for (auto &row : items) {
-            auto m = row.toMap();
-            if (m.value("receipt") != "pending") continue;
-            m["receipt"] = ok ? "ok" : "failed";
-            if (!ok && !b.isEmpty()) m["failure"] = b;
-            row = m;
-            saveSoon();
-            Q_EMIT messagesChanged();
-            break;
-        }
+        settle(id,e.n2,"failed",b);
         break;
     }
+    case SFB_EV_IM_ACCEPTED: settle(id,e.n2,"ok"); break;
+    case SFB_EV_IM_UNCONFIRMED: settle(id,e.n2,"unknown"); break;
     default: handleExtra(e); return;
     }
     if (!refresh.isActive()) refresh.start(50);
