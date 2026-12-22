@@ -70,6 +70,8 @@ public:
     Q_INVOKABLE void group(QString action, QString id, QString value);
     Q_INVOKABLE void meeting(QString link, bool audio);
     Q_INVOKABLE void media(QString action, QString key);
+    // Add a person to the call; a direct call becomes a conference.
+    Q_INVOKABLE void addToCall(QString key, QString person);
     // Screen sharing: list the displays (with previews), then share the chosen one.
     Q_INVOKABLE void listScreens();
     Q_INVOKABLE void shareScreen(QString key, qint64 display);
@@ -186,6 +188,8 @@ private:
     // The conversation made for a call with a person: person -> room.
     QMap<QString, QString> callRooms;
     QString callRoomFor(const QString &id) const;
+    // The conversation of the conference that is to replace a direct call.
+    QString addingRoom;
     QString active, user, problem, problemSettings, mode = "login";
     bool offlineDemo = false;
     int ownStatus = 0;

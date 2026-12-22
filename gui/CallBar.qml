@@ -10,6 +10,7 @@ Item {
     signal menuRequested()
     signal shareRequested()
     signal chatToggleRequested()
+    signal addRequested()
     property bool chatToggleAvailable:false
     property bool chatExpanded:false
     readonly property var outgoingShare:biz.data.calls.find(c=>c.screen && !c.incoming && c.uri===call.uri) || null
@@ -47,14 +48,16 @@ Item {
                     Timer { interval:1000; repeat:true; running:bar.active && bar.visible; triggeredOnStart:true; onTriggered:status.now=Date.now() }
                     text:(bar.call.screen?qsTr("Screen sharing")+" · ":"")+
                          (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.muted?" · "+qsTr("microphone off"):"")
+                             +(bar.call.adding?.length?" · "+qsTr("adding a participant…"):"")
                           : ["",qsTr("Incoming call…"),qsTr("Calling…"),qsTr("Connecting…"),"",qsTr("Ended"),qsTr("Error")][bar.call.state] || "")
                 }
             }
         }
         ControlButton {
-            visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
-            glyph:"team"; tip:qsTr("Group chat"); size:24; preferred:44
-            onClicked:biz.group("new",bar.call.uri,"")
+            objectName:"addToCall"
+            visible:!bar.incoming && !bar.call.screen; enabled:bar.active
+            glyph:"team"; tip:qsTr("Add a person to the call"); size:24; preferred:44
+            onClicked:bar.addRequested()
         }
         ControlButton {
             objectName:"shareCall"

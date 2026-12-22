@@ -450,6 +450,11 @@ void sipe_backend_media_add_remote_candidates(struct sipe_media_call *media,
 					      GList *candidates);
 gboolean sipe_backend_media_is_initiator(struct sipe_media_call *media,
 					 struct sipe_media_stream *stream);
+/* SfbMac: people are being added to a direct call (or that has failed) */
+void sfb_backend_media_adding(struct sipe_media_call *call, gboolean adding);
+/* SfbMac: the conference replaces the direct call, which ends right after */
+void sfb_backend_media_take_over(struct sipe_media_call *conference,
+				 struct sipe_media_call *direct);
 gboolean sipe_backend_media_accepted(struct sipe_backend_media *media);
 gboolean sipe_backend_stream_initialized(struct sipe_media_call *media,
 					 struct sipe_media_stream *stream);

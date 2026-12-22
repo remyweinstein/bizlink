@@ -2450,6 +2450,40 @@ void sfb_call_add_video(sfb_client *c, void *call)
 	});
 }
 
+void sfb_media_add_person(struct sipe_core_public *sipe_public,
+			  struct sipe_media_call *call, const gchar *who);   /* vendor patch */
+
+void sfb_call_add_person(sfb_client *c, void *call, const char *uri)
+{
+	if (!c || !uri || !*uri) return;
+	gchar *who = g_str_has_prefix(uri, "sip:") ? g_strdup(uri) : g_strconcat("sip:", uri, NULL);
+	dispatch_async(sfb_queue(), ^{
+		struct sipe_media_call *mc = call;
+		if (c->valid && c->connected && media_alive(c, mc) &&
+		    !mc->backend_private->share && !mc->backend_private->ending &&
+		    mc->backend_private->accepted)
+			sfb_media_add_person(c->public, mc, who);
+		g_free(who);
+	});
+}
+
+/* people are being added to this direct call (or that has failed) */
+void sfb_backend_media_adding(struct sipe_media_call *call, gboolean adding)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	struct sipe_backend_media *m = call->backend_private;
+	sfb_emit(m->client, SFB_EV_CALL_ADDING, m->with, NULL, NULL, NULL, adding, 0, call);
+#else
+	(void) call; (void) adding;
+#endif
+}
+
+/* the conference takes the direct call over: a muted microphone stays muted */
+void sfb_backend_media_take_over(struct sipe_media_call *conference, struct sipe_media_call *direct)
+{
+	conference->backend_private->muted = direct->backend_private->muted;
+}
+
 void sfb_call_hangup(sfb_client *c, void *call)
 {
 	if (!c) return;

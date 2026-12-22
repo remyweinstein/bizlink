@@ -71,6 +71,7 @@
 struct sfb_conf_add {
 	gchar *who;
 	gboolean audio;
+	gchar *replaces; /* Call-ID of the direct call people are added to */
 };
 
 #define SIPE_SEND_CONF_INVITE \
@@ -274,6 +275,14 @@ process_invite_conf_focus_response(struct sipe_core_private *sipe_private,
 					  reason ? reason : _("no reason given"));
 		g_free(reason);
 
+#ifdef HAVE_VV
+		if (session->sfb_replaces) {
+			gchar *callid = session->sfb_replaces;
+			session->sfb_replaces = NULL;
+			sfb_media_add_failed(sipe_private, callid, NULL);
+			g_free(callid);
+		}
+#endif
 		sipe_session_remove(sipe_private, session);
 		g_free(focus_uri);
 		return FALSE;
@@ -783,7 +792,13 @@ process_invite_conf_response(struct sipe_core_private *sipe_private,
 
 	if (msg->response >= 400) {
 		SIPE_DEBUG_INFO("process_invite_conf_response: INVITE response is not 200. Failed to invite %s.", dialog->with);
-		/* @TODO notify user of failure to invite counterparty */
+		/* SfbMac: say so, else one waits for a person who never comes */
+		{
+			gchar *text = g_strdup_printf("%s declined the invitation or is unavailable",
+						      sipe_get_no_sip_uri(dialog->with));
+			sipe_backend_notify_error(SIPE_CORE_PUBLIC, "Invitation", text);
+			g_free(text);
+		}
 		sipe_dialog_free(dialog);
 		return FALSE;
 	}
@@ -860,7 +875,15 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 	if (msg->response >= 400) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_conf_add_response: SERVICE response is not 200. Failed to create conference.");
 		/* @TODO notify user of failure to create conference */
-		if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->audio)
+		if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->replaces) {
+#ifdef HAVE_VV
+			gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
+			sfb_media_add_failed(sipe_private,
+					     ((struct sfb_conf_add *) trans->payload->data)->replaces,
+					     reason);
+			g_free(reason);
+#endif
+		} else if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->audio)
 			sipe_backend_notify_error(SIPE_CORE_PUBLIC, _("Call"),
 						  _("Failed to create the conversation for the call."));
 		return FALSE;
@@ -873,6 +896,13 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 			gchar *who = add->who;
 			const sipe_xml *xn_conference_info = sipe_xml_child(xn_response, "addConference/conference-info");
 			struct sip_session *session;
+#ifdef HAVE_VV
+			/* the direct call has ended meanwhile: nothing to add to */
+			if (add->replaces && !sfb_media_is_adding(sipe_private, add->replaces)) {
+				sipe_xml_free(xn_response);
+				return TRUE;
+			}
+#endif
 			/* SfbMac: joins the new conversation's audio as soon as it is in */
 			sipe_private->sfb_conf_with_audio = add->audio;
 			session = sipe_conf_create(sipe_private,
@@ -883,7 +913,10 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 			SIPE_DEBUG_INFO("process_conf_add_response: session->focus_uri=%s",
 					session->chat_session->id);
 
-			if (add->audio)
+			if (add->replaces)
+				/* invited once our audio is there: sfb_media_take_over() */
+				session->sfb_replaces = g_strdup(add->replaces);
+			else if (add->audio)
 				/* invited once the A/V MCU answers: sfb_conf_call_result() */
 				session->sfb_call_with = g_strdup(who);
 			else
@@ -892,6 +925,12 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 												      (GCompareFunc)strcmp,
 												      g_free);
 		}
+#ifdef HAVE_VV
+		else if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->replaces)
+			sfb_media_add_failed(sipe_private,
+					     ((struct sfb_conf_add *) trans->payload->data)->replaces,
+					     NULL);
+#endif
 		sipe_xml_free(xn_response);
 	}
 
@@ -903,12 +942,13 @@ sfb_conf_add_free(gpointer data)
 {
 	struct sfb_conf_add *add = data;
 	g_free(add->who);
+	g_free(add->replaces);
 	g_free(add);
 }
 
 static void
 sfb_conf_add(struct sipe_core_private *sipe_private,
-	     const gchar* who, gboolean audio);
+	     const gchar* who, gboolean audio, const gchar *replaces);
 
 /**
  * Creates conference.
@@ -917,7 +957,7 @@ void
 sipe_conf_add(struct sipe_core_private *sipe_private,
 	      const gchar* who)
 {
-	sfb_conf_add(sipe_private, who, FALSE);
+	sfb_conf_add(sipe_private, who, FALSE, NULL);
 }
 
 /* SfbMac: a call in a new conversation with `who`, never in an old one */
@@ -934,7 +974,23 @@ void sfb_core_conf_call(struct sipe_core_public *sipe_public, const gchar *who)
 		return;
 	}
 #endif
-	sfb_conf_add(sipe_private, who, TRUE);
+	sfb_conf_add(sipe_private, who, TRUE, NULL);
+}
+
+gboolean
+sfb_conf_add_for_call(struct sipe_core_private *sipe_private,
+		      const gchar *callid)
+{
+#ifdef HAVE_VV
+	if (!SIPE_CORE_PRIVATE_FLAG_IS(OCS2007) || !sipe_private->focus_factory_uri ||
+	    !sipe_conf_supports_mcu_type(sipe_private, "audio-video"))
+		return FALSE;
+	sfb_conf_add(sipe_private, NULL, TRUE, callid);
+	return TRUE;
+#else
+	(void) sipe_private; (void) callid;
+	return FALSE;
+#endif
 }
 
 /* SfbMac: the A/V MCU answered the INVITE to `av_uri`. If that is the audio
@@ -983,7 +1039,7 @@ sfb_conf_call_result(struct sipe_core_private *sipe_private,
 
 static void
 sfb_conf_add(struct sipe_core_private *sipe_private,
-	     const gchar* who, gboolean audio)
+	     const gchar* who, gboolean audio, const gchar *replaces)
 {
 	gchar *conference_id;
 	struct transaction *trans;
@@ -1064,6 +1120,7 @@ sfb_conf_add(struct sipe_core_private *sipe_private,
 
 		add->who = g_strdup(who);
 		add->audio = audio;
+		add->replaces = g_strdup(replaces);
 		payload->destroy = sfb_conf_add_free;
 		payload->data = add;
 		trans->payload = payload;

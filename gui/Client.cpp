@@ -127,6 +127,7 @@ void Client::reset(bool keepLog)
     readingCallChats.clear();
     callChats.clear();
     callRooms.clear();
+    addingRoom.clear();
     ownStatus = 0;
     resumeStatus = 0;
     resumeNote.clear();

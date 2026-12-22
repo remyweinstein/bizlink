@@ -103,3 +103,9 @@ Qt desktop:
   in-dialog request unanswered dropped the connection and the calls on it.
 - sipe-incoming.c: an INFO for a dialog we do not know is answered with
   481 instead of silence (e.g. a typing notice sent to our previous run).
+- sipe-media.c / sipe-conf.c / sipe-session.h (SfbMac): sfb_media_add_person() — adds
+  people to a call. A direct call goes on while a conference is made and our audio
+  joins it (session->sfb_replaces); then the call is ended and everybody is invited.
+  A refusal leaves the direct call as it was. sipe_media_handle_going_offline() no
+  longer changes the table of calls while walking it.
+- sipe-conf.c (SfbMac): a declined conference invitation is reported to the user.

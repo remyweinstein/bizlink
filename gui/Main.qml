@@ -245,7 +245,7 @@ ApplicationWindow {
         }
     }
     readonly property var primaryCalls:biz.data.calls.filter(call=>
-        !call.screen || !biz.data.calls.some(other=>!other.screen && other.uri===call.uri))
+        !call.joining && (!call.screen || !biz.data.calls.some(other=>!other.screen && other.uri===call.uri)))
     property var callWindows:({})
     Component { id:callWindowComponent; CallWindow {} }
     function syncCallWindows() {

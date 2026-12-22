@@ -294,3 +294,15 @@ sipe_media_stream_get_data(struct sipe_media_stream *stream);
  * @param list (in) GSList to free
  */
 void sipe_media_relay_list_free(GSList *list);
+
+/* SfbMac: adding people to a direct call, see sipe-media.c */
+gboolean
+sfb_media_is_adding(struct sipe_core_private *sipe_private, const gchar *callid);
+
+void
+sfb_media_add_failed(struct sipe_core_private *sipe_private,
+		     const gchar *callid, const gchar *reason);
+
+void
+sfb_media_add_person(struct sipe_core_public *sipe_public,
+		     struct sipe_media_call *call, const gchar *who);

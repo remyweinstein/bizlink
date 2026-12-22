@@ -78,6 +78,10 @@ struct sipe_media_call_private {
 	GSList				*failed_media;
 	gchar 				*ringing_key;
 	gchar 				*timeout_key;
+	/* SfbMac: people being added to this direct call; they are invited
+	 * when a new conference takes it over */
+	GSList				*sfb_adding;
+	gchar				*sfb_adding_callid;
 };
 #define SIPE_MEDIA_CALL         ((struct sipe_media_call *) call_private)
 #define SIPE_MEDIA_CALL_PRIVATE ((struct sipe_media_call_private *) call)
@@ -213,9 +217,14 @@ sipe_media_call_free(struct sipe_media_call_private *call_private)
 		sipe_utils_slist_free_full(call_private->failed_media,
 				  (GDestroyNotify)sdpmedia_free);
 		g_free(SIPE_MEDIA_CALL->with);
+		sipe_utils_slist_free_full(call_private->sfb_adding, g_free);
+		g_free(call_private->sfb_adding_callid);
 		g_free(call_private);
 	}
 }
+
+static void
+sfb_media_add_ended(struct sipe_media_call_private *call_private);
 
 static gint
 candidate_sort_cb(struct sdpcandidate *c1, struct sdpcandidate *c2)
@@ -1082,6 +1091,7 @@ media_end_cb(struct sipe_media_call *call)
 
 	sipe_private = SIPE_MEDIA_CALL_PRIVATE->sipe_private;
 
+	sfb_media_add_ended(SIPE_MEDIA_CALL_PRIVATE);
 	sipe_media_call_free(SIPE_MEDIA_CALL_PRIVATE);
 	phone_state_publish(sipe_private);
 }
@@ -1263,6 +1273,223 @@ void sipe_media_hangup(struct sipe_media_call_private *call_private)
 		sipe_backend_media_hangup(call_private->public.backend_private,
 					  FALSE);
 	}
+}
+
+/*
+ * SfbMac: adding people to a direct call.
+ *
+ * The direct call goes on while a conference is made and our audio joins it.
+ * Only when that audio is connected is the direct call ended, and the person
+ * in it and the new ones are invited. If the server refuses the conference or
+ * its audio, nobody is invited and the direct call is left as it was.
+ */
+static struct sip_session *
+sfb_session_replacing(struct sipe_core_private *sipe_private, const gchar *callid)
+{
+	GSList *entry;
+	for (entry = sipe_private->sessions; entry; entry = entry->next) {
+		struct sip_session *session = entry->data;
+		if (callid && sipe_strequal(session->sfb_replaces, callid))
+			return session;
+	}
+	return NULL;
+}
+
+/* the conference of this call, unless the user has left it already */
+static struct sip_session *
+sfb_live_conference(struct sipe_media_call_private *call_private)
+{
+	struct sip_session *session = call_private->conference_session;
+	return session && g_slist_find(call_private->sipe_private->sessions, session) ?
+		session : NULL;
+}
+
+static gchar *
+sfb_media_add_key(const gchar *callid)
+{
+	return g_strdup_printf("<sfb-add-person><%s>", callid);
+}
+
+gboolean
+sfb_media_is_adding(struct sipe_core_private *sipe_private, const gchar *callid)
+{
+	struct sipe_media_call_private *call_private =
+		g_hash_table_lookup(sipe_private->media_calls, callid);
+	return call_private && call_private->sfb_adding;
+}
+
+/* Give up: close what there is of the conference, keep the direct call. */
+static void
+sfb_media_add_stop(struct sipe_core_private *sipe_private, const gchar *callid_in,
+		   gboolean notify, const gchar *reason)
+{
+	gchar *callid = g_strdup(callid_in);
+	struct sipe_media_call_private *direct =
+		g_hash_table_lookup(sipe_private->media_calls, callid);
+	struct sip_session *session = sfb_session_replacing(sipe_private, callid);
+	gboolean was_adding = direct && direct->sfb_adding;
+	gchar *key = sfb_media_add_key(callid);
+
+	sipe_schedule_cancel(sipe_private, key);
+	g_free(key);
+	if (was_adding) {
+		sipe_utils_slist_free_full(direct->sfb_adding, g_free);
+		direct->sfb_adding = NULL;
+	}
+
+	if (session) {
+		GList *calls = g_hash_table_get_values(sipe_private->media_calls);
+		GList *entry;
+
+		/* from here on neither end can get back into this function */
+		g_free(session->sfb_replaces);
+		session->sfb_replaces = NULL;
+
+		for (entry = calls; entry; entry = entry->next) {
+			struct sipe_media_call_private *call_private = entry->data;
+			if (call_private->conference_session == session) {
+				/* BYE only if there is an INVITE it can end */
+				struct sip_dialog *dialog = sipe_media_get_sip_dialog(SIPE_MEDIA_CALL);
+				sipe_backend_media_hangup(call_private->public.backend_private,
+							  dialog && (dialog->theirtag ||
+								     dialog->outgoing_invite));
+				break;
+			}
+		}
+		g_list_free(calls);
+
+		/* sipe_session_close() without its message in the chat */
+		conf_session_close(sipe_private, session);
+		SIPE_DIALOG_FOREACH {
+			sip_transport_bye(sipe_private, dialog);
+		} SIPE_DIALOG_FOREACH_END;
+		sipe_session_remove(sipe_private, session);
+	}
+
+	if (was_adding) {
+		SIPE_DEBUG_INFO("sfb_media_add_stop: nobody added to call %s: %s",
+				callid, reason ? reason : "no reason given");
+		sfb_backend_media_adding(&direct->public, FALSE);
+		if (notify)
+			sipe_backend_notify_error(SIPE_CORE_PUBLIC,
+						  "Could not add a participant",
+						  reason ? reason :
+						  "The server did not create a conference for the call. The call continues.");
+	}
+	g_free(callid);
+}
+
+void
+sfb_media_add_failed(struct sipe_core_private *sipe_private,
+		     const gchar *callid, const gchar *reason)
+{
+	sfb_media_add_stop(sipe_private, callid, TRUE, reason);
+}
+
+static void
+sfb_media_add_timeout_cb(struct sipe_core_private *sipe_private, gpointer data)
+{
+	sfb_media_add_stop(sipe_private, data, TRUE, NULL);
+}
+
+/* A call is ending: either the direct one people were being added to (then
+ * the conference is not needed) or the conference that was to replace it. */
+static void
+sfb_media_add_ended(struct sipe_media_call_private *call_private)
+{
+	struct sipe_core_private *sipe_private = call_private->sipe_private;
+	struct sip_session *session = sfb_live_conference(call_private);
+
+	if (session && session->sfb_replaces)
+		sfb_media_add_stop(sipe_private, session->sfb_replaces, TRUE, NULL);
+	else if (call_private->sfb_adding)
+		sfb_media_add_stop(sipe_private, call_private->sfb_adding_callid,
+				   FALSE, "the call has ended");
+}
+
+/* Our audio in the conference is connected: it replaces the direct call.
+ * FALSE when the conference has been left meanwhile: its call is gone. */
+static gboolean
+sfb_media_take_over(struct sipe_media_call_private *call_private)
+{
+	struct sipe_core_private *sipe_private = call_private->sipe_private;
+	struct sip_session *session = sfb_live_conference(call_private);
+	struct sipe_media_call_private *direct;
+	GSList *people, *entry;
+	gchar *key;
+
+	if (call_private->conference_session && !session) {
+		sipe_backend_media_hangup(call_private->public.backend_private, TRUE);
+		return FALSE;
+	}
+	if (!session || !session->sfb_replaces) return TRUE;
+
+	direct = g_hash_table_lookup(sipe_private->media_calls, session->sfb_replaces);
+	key = sfb_media_add_key(session->sfb_replaces);
+	sipe_schedule_cancel(sipe_private, key);
+	g_free(key);
+	g_free(session->sfb_replaces);
+	session->sfb_replaces = NULL;
+	if (!direct) return TRUE;
+
+	people = g_slist_prepend(direct->sfb_adding, g_strdup(direct->public.with));
+	direct->sfb_adding = NULL;
+	SIPE_DEBUG_INFO("sfb_media_take_over: %s replaces the call with %s",
+			SIPE_MEDIA_CALL->with, direct->public.with);
+
+	/* First end the direct call: a client that is still in it would turn
+	 * the conference audio down as a second call. */
+	sfb_backend_media_take_over(SIPE_MEDIA_CALL, &direct->public);
+	sipe_backend_media_hangup(direct->public.backend_private, TRUE);
+
+	for (entry = people; entry; entry = entry->next)
+		sipe_core_chat_invite(SIPE_CORE_PUBLIC, session->chat_session, entry->data);
+	sipe_utils_slist_free_full(people, g_free);
+	return TRUE;
+}
+
+/* who: a SIP URI */
+void
+sfb_media_add_person(struct sipe_core_public *sipe_public,
+		     struct sipe_media_call *call, const gchar *who)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sipe_media_call_private *call_private = SIPE_MEDIA_CALL_PRIVATE;
+	struct sip_dialog *dialog;
+	gboolean first;
+	gchar *callid;
+
+	if (call_private->conference_session) {
+		struct sip_session *session = sfb_live_conference(call_private);
+		if (session)
+			sipe_core_chat_invite(sipe_public, session->chat_session, who);
+		return;
+	}
+
+	dialog = sipe_media_get_sip_dialog(call);
+	if (!dialog || !sipe_core_media_get_stream_by_id(call, "audio") ||
+	    sipe_strcase_equal(call->with, who) ||
+	    g_slist_find_custom(call_private->sfb_adding, who, (GCompareFunc) g_ascii_strcasecmp))
+		return;
+
+	first = call_private->sfb_adding == NULL;
+	call_private->sfb_adding = g_slist_append(call_private->sfb_adding, g_strdup(who));
+	if (!first) return;
+
+	callid = g_strdup(dialog->callid);
+	g_free(call_private->sfb_adding_callid);
+	call_private->sfb_adding_callid = g_strdup(callid);
+	sfb_backend_media_adding(call, TRUE);
+	if (sfb_conf_add_for_call(sipe_private, callid)) {
+		gchar *key = sfb_media_add_key(callid);
+		sipe_schedule_seconds(sipe_private, key, g_strdup(callid), 45,
+				      sfb_media_add_timeout_cb, g_free);
+		g_free(key);
+	} else {
+		sfb_media_add_stop(sipe_private, callid, TRUE,
+				   "Conference calls are not supported on this server.");
+	}
+	g_free(callid);
 }
 
 /* SfbMac: the direct call that replaces a refused conversation audio */
@@ -1615,7 +1842,13 @@ void sipe_core_media_connect_conference(struct sipe_core_public *sipe_public,
 
 	session = sipe_session_find_chat(sipe_private, chat_session);
 
-	if (sipe_core_media_get_call(sipe_public) || !session) {
+	if (!session) {
+		return;
+	}
+	/* SfbMac: a conference that is to replace the direct call joins beside it */
+	if (sipe_core_media_get_call(sipe_public) &&
+	    !(session->sfb_replaces &&
+	      sfb_media_is_adding(sipe_private, session->sfb_replaces))) {
 		return;
 	}
 
@@ -1805,7 +2038,8 @@ process_incoming_invite_call_parsed_sdp(struct sipe_core_private *sipe_private,
 	    !strstr(msg->body, "m=applicationsharing")) {
 		struct sipe_media_call *call =
 				sipe_core_media_get_call(SIPE_CORE_PUBLIC);
-		if (call && !is_media_session_msg(SIPE_MEDIA_CALL_PRIVATE, msg)) {
+		/* SfbMac: there may be two of ours while people are being added */
+		if (call && !sipe_media_from_sipmsg(sipe_private, msg)) {
 			sip_transport_response(sipe_private, msg,
 					       486, "Busy Here", NULL);
 			sdpmsg_free(smsg);
@@ -2020,6 +2254,9 @@ sipe_core_media_stream_candidate_pair_established(struct sipe_media_stream *stre
 
 		if (streams == NULL) {
 			// All call streams have been established.
+			if (!sfb_media_take_over(SIPE_MEDIA_CALL_PRIVATE)) {
+				return;
+			}
 			sipe_invite_call(SIPE_MEDIA_CALL_PRIVATE,
 					 sipe_media_send_final_ack);
 		}
@@ -2139,6 +2376,23 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 			sipe_media_hangup(call_private);
 			sipe_schedule_mseconds(sipe_private, "<+sfb-direct-call>", call,
 					       300, sfb_direct_call_cb, sfb_direct_call_free);
+			return TRUE;
+		}
+	}
+
+	if (msg->response >= 400) {
+		/* SfbMac: the audio of the conference that was to replace a
+		 * direct call is refused: the direct call goes on. */
+		struct sip_session *session = sfb_live_conference(call_private);
+		if (session && session->sfb_replaces) {
+			const gchar *diag = sipmsg_find_header(msg, "ms-diagnostics");
+			gchar *reason = diag && g_str_has_prefix(diag, "3110;") ?
+				g_strdup("The server does not allow computer audio in conferences "
+					 "you organize. The call continues.") :
+				g_strdup_printf("%d %s", msg->response, msg->responsestr);
+			sipe_media_send_ack(sipe_private, msg, trans);
+			sfb_media_add_failed(sipe_private, session->sfb_replaces, reason);
+			g_free(reason);
 			return TRUE;
 		}
 	}
@@ -2315,7 +2569,28 @@ end_call(SIPE_UNUSED_PARAMETER gpointer key,
 void
 sipe_media_handle_going_offline(struct sipe_core_private *sipe_private)
 {
-	g_hash_table_foreach(sipe_private->media_calls, (GHFunc) end_call, NULL);
+	/* SfbMac: ending a call takes it (and maybe another) out of the table */
+	GList *callids = NULL;
+	GList *entry;
+	GHashTableIter iter;
+	gpointer callid;
+
+	g_hash_table_iter_init(&iter, sipe_private->media_calls);
+	while (g_hash_table_iter_next(&iter, &callid, NULL))
+		callids = g_list_prepend(callids, g_strdup(callid));
+	for (entry = callids; entry; entry = entry->next) {
+		struct sipe_media_call_private *call_private =
+			g_hash_table_lookup(sipe_private->media_calls, entry->data);
+		if (call_private && call_private->sfb_adding)
+			sfb_media_add_stop(sipe_private, entry->data, FALSE, "going offline");
+	}
+	for (entry = callids; entry; entry = entry->next) {
+		struct sipe_media_call_private *call_private =
+			g_hash_table_lookup(sipe_private->media_calls, entry->data);
+		if (call_private)
+			end_call(entry->data, call_private, NULL);
+	}
+	g_list_free_full(callids, g_free);
 }
 
 gboolean sipe_media_is_conference_call(struct sipe_media_call_private *call_private)

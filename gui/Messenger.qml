@@ -111,7 +111,7 @@ Item {
                         Layout.topMargin:4
                         Layout.leftMargin:16
                         Layout.bottomMargin:4
-                        text:qsTr("Open the call · %1").arg(biz.personFor(modelData.uri).title)
+                        text:qsTr("Open the call · %1").arg(biz.personFor(modelData.person || modelData.uri).title)
                         onClicked:win.showCallWindow(modelData.key)
                     }
                 }

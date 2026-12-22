@@ -78,6 +78,10 @@ struct sip_session {
 	/* SfbMac: a call in a new conversation: the person called, invited
 	 * only once the A/V MCU has answered (see sfb_conf_call_result) */
 	gchar *sfb_call_with;
+	/* SfbMac: a conference made to add people to a direct call: the
+	 * Call-ID of that call, until the conference audio takes over
+	 * (see sfb_media_add_person) */
+	gchar *sfb_replaces;
 
 	/*
 	 * Group Chat related fields

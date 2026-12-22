@@ -47,6 +47,7 @@ ApplicationWindow {
             Layout.topMargin:8
             Layout.bottomMargin:8
             onShareRequested:sharePicker.show(callWindow.call.uri,qsTr("Share the screen with the other person"))
+            onAddRequested:personPicker.show(callWindow.callKey)
             onChatToggleRequested:callWindow.chatExpanded=!callWindow.chatExpanded
         }
         CallBar {
@@ -128,6 +129,7 @@ ApplicationWindow {
         }
     }
 
+    PersonPicker { id:personPicker }
     ScreenPicker {
         id:sharePicker
         onChosen:(uri,display)=>{ if (callWindow.call.state===4) biz.shareScreen(uri,display) }

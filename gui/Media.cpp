@@ -98,6 +98,20 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("The message for %1 was not delivered: the person asked not to be disturbed"),
         QT_TR_NOOP("The message for %1 was not delivered: their program does not support such messages"),
         QT_TR_NOOP("The message for %1 was not delivered: the person is offline"),
+        // questions of the core
+        QT_TR_NOOP("%1 wants to invite you to a conference call"),
+        QT_TR_NOOP("%1 wants to start presenting"),
+        QT_TR_NOOP("Sharing desktop with %1"),
+        QT_TR_NOOP("Accept"),
+        QT_TR_NOOP("Decline"),
+        QT_TR_NOOP("Stop presenting"),
+        // adding people to a call
+        QT_TR_NOOP("Could not add a participant"),
+        QT_TR_NOOP("The server did not create a conference for the call. The call continues."),
+        QT_TR_NOOP("The server does not allow computer audio in conferences you organize. The call continues."),
+        QT_TR_NOOP("Conference calls are not supported on this server."),
+        QT_TR_NOOP("Invitation"),
+        QT_TR_NOOP("%1 declined the invitation or is unavailable"),
     };
     static const auto patterns=[]{
         QList<QPair<QRegularExpression,const char *>> list;
@@ -424,7 +438,7 @@ Client::CallTone Client::callTone() const
     if (mode!="online" || offlineDemo) return CallTone::Silent;
     bool outgoing=false;
     for (const auto &call:calls) {
-        if (call.value("screen").toBool() || call.value("ending").toBool()) continue;
+        if (call.value("screen").toBool() || call.value("ending").toBool() || call.value("joining").toBool()) continue;
         const int state=call.value("state").toInt();
         if (state==SFB_CALL_INCOMING) return CallTone::Incoming;
         outgoing|=state==SFB_CALL_OUTGOING;
@@ -613,6 +627,14 @@ void Client::handleMedia(const sfb_event &e)
         }
         return;
     }
+    if (e.kind==SFB_EV_CALL_ADDING) {
+        if (e.n1) return;   // calls[key]["adding"] is set when the person is chosen
+        // Nobody was added: the direct call goes on, the empty conversation is not needed.
+        if (calls.contains(key)) calls[key].remove("adding");
+        if (!addingRoom.isEmpty() && peers.value(addingRoom).items.isEmpty() && active!=addingRoom) peers.remove(addingRoom);
+        addingRoom.clear();
+        return;
+    }
     if (e.kind==SFB_EV_CALL_VIDEO) {
         if (!calls.contains(key)) return;
         auto &c=calls[key];
@@ -635,9 +657,16 @@ void Client::handleMedia(const sfb_event &e)
         const bool conferenceAudio=id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
         // The audio of a conversation being made for a call: it opens the conversation itself.
         const bool awaited=conferenceAudio && e.n1==2 && room.isEmpty() && !callChats.isEmpty();
+        // The conference that is to replace a direct call stays out of sight until it does.
+        const bool joining=conferenceAudio && e.n1==2 && std::any_of(calls.cbegin(),calls.cend(),
+            [](const QVariantMap &call) { return !call.value("adding").toStringList().isEmpty(); });
+        if (joining) {
+            c["joining"]=true;
+            if (!addingRoom.isEmpty()) { c["chat"]=addingRoom; c["person"]=addingRoom; }
+        }
         // It is a call to a person all the same: the window shows who is called.
         if (awaited) { c["awaitingRoom"]=true; c["person"]=callChats.first().first; }
-        if (!e.n2 && !id.isEmpty() && (e.n1==1 || e.n1==2) && !awaited) {
+        if (!e.n2 && !id.isEmpty() && (e.n1==1 || e.n1==2) && !awaited && !joining) {
             // the conversation's audio may still be refused: say so only for a direct call
             if (room.isEmpty() || !conferenceAudio)
                 append(thread,e.n1==1?"Incoming call":"Outgoing call",false,{},"notice");
@@ -649,6 +678,16 @@ void Client::handleMedia(const sfb_event &e)
     }
     c["state"]=int(e.n1);
     if (e.n1==4) {
+        if (c.contains("joining")) {
+            c.remove("joining");
+            const auto room=c.value("chat").toString();
+            addingRoom.clear();
+            if (!room.isEmpty()) {
+                append(room,"Outgoing call",false,{},"notice");
+                select(room);
+                Q_EMIT showChat();
+            }
+        }
         if (!c.contains("started")) c["started"]=now();
         if (c["incoming"].toBool()) c["kind"]="incoming";
         if (c["screen"].toBool()) video(e.ptr,c["incoming"].toBool()?1:3);
@@ -659,7 +698,9 @@ void Client::handleMedia(const sfb_event &e)
         video(e.ptr,0);
         const auto room=c.value("chat").toString();
         const bool conferenceAudio=c["uri"].toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
-        if ((!room.isEmpty() || c.value("awaitingRoom").toBool()) && conferenceAudio && !c.value("started").toLongLong()) {
+        if (!conferenceAudio)   // the call that replaces this one keeps its muted microphone
+            for (auto &call:calls) if (call.value("joining").toBool()) call["muted"]=c.value("muted");
+        if ((!room.isEmpty() || c.value("awaitingRoom").toBool() || c.value("joining").toBool()) && conferenceAudio && !c.value("started").toLongLong()) {
             // Refused conversation audio: the person is being called directly instead.
             calls.remove(key);
             Q_EMIT peopleChanged();
@@ -677,7 +718,9 @@ void Client::handleMedia(const sfb_event &e)
             }
             const auto thread=room.isEmpty()?c["uri"].toString():room;
             if (!thread.isEmpty()) append(thread,note,false,{},"notice");
-            const auto person=c.value("person",c["uri"]);
+            // a group call is listed by its conference, not by the room, whose key is reused
+            const auto person=conferenceAudio && peers.value(room).multi && !callRooms.values().contains(room)
+                ? c["uri"] : c.value("person",c["uri"]);
             recentCalls.prepend(QVariantMap{{"uri",person},{"start",c["start"]},{"kind",c["kind"]}});
             if (recentCalls.size()>500) recentCalls.removeLast();
             saveSoon();

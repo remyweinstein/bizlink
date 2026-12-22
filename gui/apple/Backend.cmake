@@ -28,3 +28,19 @@ add_custom_command(OUTPUT "${bridge}"
         apple/Bridge.swift apple/ShareOverlay.swift ../Sources/CSipe/include/csipe.h VERBATIM)
 target_sources(qt_sipe PRIVATE "${bridge}")
 target_link_directories(qt_sipe INTERFACE "${swiftbin}/../lib/swift/macosx" /usr/lib/swift)
+
+if(BUILD_TESTING)
+    # sipe-media.c is part of the test, see there: the library's copy is not linked.
+    add_executable(AddPersonTest apple/AddPersonTest.c)
+    target_compile_definitions(AddPersonTest PRIVATE HAVE_CONFIG_H)
+    target_compile_options(AddPersonTest PRIVATE -fblocks -Wno-deprecated-declarations)
+    target_include_directories(AddPersonTest PRIVATE ../Sources/CSipe/config ../Sources/CSipe/backend
+        ../vendor/sipe/src/api ../vendor/sipe/src/core)
+    target_link_libraries(AddPersonTest PRIVATE qt_sipe)
+    find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    foreach(scenario IN ITEMS accept refuse leave)
+        add_test(NAME add-person-${scenario} COMMAND ${Python3_EXECUTABLE}
+            "${PROJECT_SOURCE_DIR}/scripts/test_add_person.py" $<TARGET_FILE:AddPersonTest> ${scenario})
+        set_tests_properties(add-person-${scenario} PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")
+    endforeach()
+endif()

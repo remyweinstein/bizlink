@@ -68,6 +68,8 @@ typedef enum {
 	SFB_EV_READ,             /* a = peer (BizLink), b = mark of the last message of ours it has read */
 	SFB_EV_CLIENT,           /* a = peer, n1 = its client: 1 BizLink, 2 SkyWork Business, 3 Skype for Business, 0 another;
 	                          * n2 = 1 judging by the status only */
+	SFB_EV_CALL_ADDING,      /* ptr = direct call, n1 = 1 people are being added to it: a conference is made, and
+	                          * its call (SFB_EV_CALL, outgoing) replaces this one / 0 it failed, the call goes on */
 	SFB_EV_REACTION,         /* a = peer (BizLink), b = the message, as given to sfb_reaction, c = emoji ("" = taken back),
 	                          * n1 = 1 the peer confirms our reaction / 0 its own */
 #endif
@@ -192,6 +194,9 @@ void sfb_call_accept(sfb_client *c, void *call);
 /* Adds our camera to an ongoing call without video: re-INVITE with an m=video
  * line. The answer brings SFB_EV_CALL_VIDEO like a video call does. */
 void sfb_call_add_video(sfb_client *c, void *call);
+/* Add a person to a call. A conference invites them; a direct call goes on
+ * until a new conference has our audio, then both people are invited there. */
+void sfb_call_add_person(sfb_client *c, void *call, const char *uri);
 void sfb_call_hangup(sfb_client *c, void *call);
 void sfb_call_mute(sfb_client *c, void *call, bool muted);
 

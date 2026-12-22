@@ -91,6 +91,16 @@ private Q_SLOTS:
             QCOMPARE(Client::nativeText("Meeting audio is unavailable · text\n(error 3110)"),
                      QString("Звук собрания недоступен · text\n(ошибка 3110)"));
             QCOMPARE(Client::nativeText("TLS error (5)"),QString("Ошибка TLS (5)"));
+            {
+                // A question of the core and its buttons.
+                Client asked;
+                QSignalSpy questions(&asked,&Client::question);
+                asked.handleExtra({SFB_EV_ASK,"Анна Белова wants to invite you to a conference call","Accept","Decline",nullptr,0,0,reinterpret_cast<void *>(1)});
+                QCOMPARE(questions.size(),1);
+                QCOMPARE(questions[0][1].toString(),QString("Анна Белова приглашает вас в аудиоконференцию"));
+                QCOMPARE(questions[0][2].toString(),QString("Принять"));
+                QCOMPARE(questions[0][3].toString(),QString("Отклонить"));
+            }
             // The hint apple_alerts gives when macOS hides the Dock badge.
             QVERIFY(Client::nativeText("Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon.")
                     .startsWith("Наклейки BizLink выключены"));
@@ -301,6 +311,67 @@ private Q_SLOTS:
         int rows=0;
         for (const auto &p:client.peers) if (p.order) ++rows;
         QCOMPARE(rows,2); // the old chat with Анна and the new conversation
+#endif
+    }
+
+    void addingAPersonToACall()
+    {
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        const QString anna="anna@example.org", boris="boris@example.org";
+        const QByteArray peer="sip:anna@example.org";
+        const QByteArray audio="sip:owner@example.org;gruu;opaque=app:conf:audio-video:id:NEW2";
+        const QByteArray focus="sip:owner@example.org;gruu;opaque=app:conf:focus:id:NEW2";
+        auto *direct=reinterpret_cast<void *>(1);
+        auto *mcu=reinterpret_cast<void *>(2);
+        auto *chat=reinterpret_cast<void *>(9);
+        const QString room="chat:9";
+        for (const bool allowed:{true,false}) {
+            Client client;
+            client.mode="online";
+            client.peers[anna].name="Анна";
+            client.peers[boris].name="Борис";
+            auto call=[&](const QByteArray &who,int state,void *ptr) {
+                client.handleMedia({SFB_EV_CALL,who.constData(),nullptr,nullptr,nullptr,state,0,ptr});
+            };
+            call(peer,SFB_CALL_OUTGOING,direct);
+            call(peer,SFB_CALL_ACTIVE,direct);
+            client.calls["1"]["adding"]=QStringList{boris};
+            client.calls["1"]["muted"]=true;
+            client.handleExtra({SFB_EV_CHAT_OPEN,"",nullptr,focus.constData(),nullptr,2,0,chat});
+            call(audio,SFB_CALL_OUTGOING,mcu);
+            // Until the conference takes over it is not shown, does not ring and changes nothing on the screen.
+            QVERIFY(client.calls["2"]["joining"].toBool());
+            QCOMPARE(client.callTone(),Client::CallTone::Silent);
+            QCOMPARE(client.selected(),anna);
+            if (allowed) {
+                call(peer,SFB_CALL_ENDED,direct);
+                QVERIFY(client.calls["2"]["muted"].toBool()); // a microphone that was off stays off
+                call(audio,SFB_CALL_ACTIVE,mcu);
+                QCOMPARE(client.calls.size(),1);
+                QVERIFY(!client.calls["2"].contains("joining"));
+                QCOMPARE(client.selected(),room);
+                QCOMPARE(client.personFor(client.calls["2"]["person"].toString()).value("title").toString(),
+                         QString("Групповой звонок · Анна, Борис"));
+                call(audio,SFB_CALL_ENDED,mcu);
+                QCOMPARE(client.recentCalls.size(),2);
+                QVERIFY(client.recentCalls.first().toMap().value("uri").toString().contains("app:conf:audio-video"));
+                QVERIFY(client.messagesFor(room).last().toMap()["text"].toString().startsWith("Call ended"));
+            } else {
+                call(audio,SFB_CALL_ENDED,mcu);
+                client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,chat});
+                client.handleMedia({SFB_EV_CALL_ADDING,peer.constData(),nullptr,nullptr,nullptr,0,0,direct});
+                // The direct call goes on, nothing is left of the conference.
+                QCOMPARE(client.calls.size(),1);
+                QCOMPARE(client.calls["1"]["state"].toInt(),int(SFB_CALL_ACTIVE));
+                QVERIFY(!client.calls["1"].contains("adding"));
+                QVERIFY(!client.peers.contains(room));
+                QVERIFY(client.recentCalls.isEmpty());
+                QCOMPARE(client.selected(),anna);
+            }
+        }
+        QCOMPARE(Client::nativeText("Could not add a participant"),QString("Не удалось добавить участника"));
+        QCOMPARE(Client::nativeText("boris@example.org declined the invitation or is unavailable"),
+                 QString("boris@example.org не принимает приглашение или недоступен"));
 #endif
     }
 
@@ -1492,12 +1563,29 @@ private Q_SLOTS:
         clickCall("send");
         QTRY_COMPARE(client.messagesFor("anna@example.org").size(),count+2);
         QCOMPARE(client.selected(),QString("oleg@example.org"));
+        // A third person joins: found by a part of the name, the call becomes a group one.
+        clickCall("addToCall");
+        QTRY_VERIFY(callItem("personQuery") && callItem("personQuery")->isVisible());
+        QTRY_VERIFY(callItem("personList")->property("count").toInt()>1);
+        if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
+            QTest::qWait(150);
+            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/person-picker.png"));
+        }
+        callItem("personQuery")->setProperty("text","anna@example.org"); // in the call already
+        QTRY_COMPARE(callItem("personList")->property("count").toInt(),0);
+        callItem("personQuery")->setProperty("text","oleg@");
+        QTRY_COMPARE(callItem("personList")->property("count").toInt(),1);
+        QVERIFY(QMetaObject::invokeMethod(callItem("personQuery"),"accepted"));
+        QTRY_VERIFY(callWindow->title().startsWith("Групповой звонок"));
+        QCOMPARE(client.peers["chat:call"].members.size(),3);
+        QVERIFY(client.calls.contains("demo"));
         callWindow->close();
         QTRY_VERIFY(!callWindow->isVisible());
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
         QVERIFY(client.calls.contains("demo"));
         QTRY_VERIFY(item("showCallWindow") && item("showCallWindow")->isVisible());
+        QTest::qWait(150); // its label has just changed: let the layout settle
         click(item("showCallWindow"));
         QTRY_VERIFY(callWindow->isVisible());
         clickCall("endCall");

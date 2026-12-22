@@ -150,6 +150,12 @@ gchar *
 sfb_conf_call_result(struct sipe_core_private *sipe_private,
 		     const gchar *av_uri, gboolean joined);
 
+/* SfbMac: a new conference whose audio is to replace the direct call with
+ * this Call-ID; FALSE when the server has no conferences with audio */
+gboolean
+sfb_conf_add_for_call(struct sipe_core_private *sipe_private,
+		      const gchar *callid);
+
 /**
  * Invokes when we leave conversation.
  * Usually by closing chat wingow.

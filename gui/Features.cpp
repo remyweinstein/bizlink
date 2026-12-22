@@ -503,6 +503,40 @@ void Client::group(QString action, QString id,QString value)
     Q_EMIT peopleChanged();
 }
 
+void Client::addToCall(QString key,QString person)
+{
+    person=normalized(person);
+    if (mode!="online" || !calls.contains(key)) return;
+    if (!person.contains(QRegularExpression("^[^@\\s<>;]+@[^@\\s<>;]+$"))) { warn(tr("Check the participant's address.")); return; }
+    auto &c=calls[key];
+    if (c.value("state").toInt()!=4 || c.value("screen").toBool() || person==c.value("uri").toString() || person==user) return;
+    if (offlineDemo) {
+        const auto room="chat:call";
+        auto &p=peers[room];
+        const auto name=[this](const QString &id) { return peers.value(id).name.isEmpty()?id:peers.value(id).name; };
+        if (!p.multi) {
+            const auto first=c.value("uri").toString();
+            p.multi=true; p.members={user,first}; p.order=++sequence;
+            p.name=tr("Group call · %1").arg(name(first));
+        }
+        if (!p.members.contains(person)) { p.members.insert(person); p.name+=", "+name(person); }
+        c["chat"]=room; c["person"]=room;
+        Q_EMIT peopleChanged();
+        return;
+    }
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+    if (!client) return;
+    // In a conference the person is simply invited; the answer comes as an event.
+    if (!c.value("uri").toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive)) {
+        auto added=c.value("adding").toStringList();
+        if (added.contains(person)) return;
+        c["adding"]=added+QStringList{person};
+    }
+    sfb_call_add_person(client,reinterpret_cast<void*>(key.toULongLong(nullptr,16)),("sip:"+person).toUtf8());
+    Q_EMIT peopleChanged();
+#endif
+}
+
 void Client::answer(QString key,bool yes)
 {
     if (client && requests.contains(key)) sfb_ask_reply(client,requests.take(key),yes);
@@ -594,7 +628,7 @@ void Client::handleExtra(const sfb_event &e)
         }
         break;
     case SFB_EV_SEARCH_DONE: if (e.n1==searchToken && e.n2) warn(a); break;
-    case SFB_EV_ASK: requests[key]=e.ptr; Q_EMIT question(key,a,b,c); break;
+    case SFB_EV_ASK: requests[key]=e.ptr; Q_EMIT question(key,nativeText(a),nativeText(b),nativeText(c)); break;
     case SFB_EV_ASK_CLOSE: requests.remove(key); Q_EMIT questionClosed(key); break;
     case SFB_EV_CHAT_OPEN: {
         // A new conversation (it has an address, a rejoined one does not) may get
@@ -624,6 +658,22 @@ void Client::handleExtra(const sfb_event &e)
                 }
             break;
         }
+        // The conference people are being added to a call through: shown once it takes the call over.
+        for (const auto &call:calls) {
+            const auto added=call.value("adding").toStringList();
+            if (!fresh || added.isEmpty() || !addingRoom.isEmpty()) continue;
+            QStringList names;
+            for (const auto &who:QStringList{call.value("uri").toString()}+added)
+                names+=peers.value(who).name.isEmpty()?who:peers.value(who).name;
+            p.name=tr("Group call · %1").arg(names.join(", "));
+            p.meeting=false;
+            p.order=++sequence;
+            addingRoom=room;
+            fresh=false;
+        }
+        if (!addingRoom.isEmpty())
+            for (auto &call:calls)
+                if (call.value("joining").toBool()) { call["chat"]=addingRoom; call["person"]=addingRoom; }
         if (p.name.isEmpty()) p.name=p.meeting?tr("Meeting"):tr("Group chat");
         if (fresh) { p.order=++sequence; select(room); Q_EMIT showChat(); }
         break;
@@ -659,7 +709,7 @@ void Client::handleExtra(const sfb_event &e)
         } else calendarError=tr("The Exchange address does not match the account domain.");
         break;
     }
-    case SFB_EV_CALL: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
+    case SFB_EV_CALL: case SFB_EV_CALL_ADDING: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
     default: return;
     }
     if (!refresh.isActive()) refresh.start(50);
