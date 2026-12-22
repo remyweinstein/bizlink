@@ -15,6 +15,7 @@
 #include "VideoSurface.h"
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
+#include "EmojiFont.h"
 #include <QApplication>
 #include <QFileInfo>
 #include <QQmlApplicationEngine>
@@ -62,7 +63,7 @@ int main(int argc, char **argv)
     app.setWindowIcon(QIcon(QStringLiteral(":/BizLink.ico")));
 #elif !defined(Q_OS_MACOS)
     QIcon icon;
-    for (int size : {16,32,128,256,512})
+    for (int size : {16,32,64,128,256,512})
         icon.addFile(QStringLiteral(":/icon_%1x%1.png").arg(size),QSize(size,size));
     app.setWindowIcon(icon);
 #endif
@@ -71,6 +72,7 @@ int main(int argc, char **argv)
     app.setApplicationVersion(QStringLiteral(BIZLINK_VERSION));
     Languages languages; // before anything that makes text, outlives the QML engine
     QQuickStyle::setStyle("Basic");
+    preferColorEmoji();
     CallSounds callSounds;
     Client client;
     const auto syncCallSounds=[&]{ callSounds.setTone(client.callTone()); };

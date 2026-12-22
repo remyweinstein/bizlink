@@ -15,8 +15,8 @@ trap 'rm -rf "$STAGE"' EXIT
 PKG="$STAGE/bizlink"
 install -Dm755 "$BUILD_DIR/gui/BizLink" "$PKG/usr/bin/bizlink"
 strip "$PKG/usr/bin/bizlink"
-for size in 16 32 128 256 512; do
-    install -Dm644 "Resources/AppIcon.iconset/icon_${size}x${size}.png" \
+for size in 16 32 64 128 256 512; do
+    install -Dm644 "gui/linux/icon_${size}x${size}.png" \
         "$PKG/usr/share/icons/hicolor/${size}x${size}/apps/bizlink.png"
 done
 install -Dm644 LICENSE "$PKG/usr/share/doc/bizlink/copyright"
@@ -44,7 +44,7 @@ SHLIBS=${SHLIBS#shlibs:Depends=}
 RUNTIME="glib-networking, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, \
 qml6-module-qtquick-shapes, qml6-module-qtquick-templates, qml6-module-qtquick-window, qml6-module-qtqml-workerscript, \
 qt6-svg-plugins | libqt6svg6, gstreamer1.0-plugins-base, gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, \
-gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pipewire"
+gstreamer1.0-plugins-ugly, gstreamer1.0-libav, gstreamer1.0-pipewire, fonts-noto-color-emoji"
 SIZE=$(du -sk "$PKG" | cut -f1)
 mkdir -p "$PKG/DEBIAN"
 cat > "$PKG/DEBIAN/control" <<EOF

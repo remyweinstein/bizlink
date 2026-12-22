@@ -3,6 +3,7 @@
 #include "VideoSurface.h"
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
+#include "EmojiFont.h"
 #include "Calendar.h"
 #include "FilePolicy.h"
 #include "Updates.h"
@@ -54,6 +55,7 @@ private Q_SLOTS:
         if (!qEnvironmentVariableIsSet("BIZLINK_LANGUAGE")) qputenv("BIZLINK_LANGUAGE","ru");
         QStandardPaths::setTestModeEnabled(true);
         QQuickStyle::setStyle("Basic");
+        preferColorEmoji();
         language=std::make_unique<Languages>();
     }
 

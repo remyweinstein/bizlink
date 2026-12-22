@@ -16,19 +16,23 @@
 #include <unistd.h>
 #endif
 
+// "async" belongs to real sinks: autoaudiosink has none, and one unknown
+// property refuses the whole pipeline. loopback.c parses this very line.
+#define AUTO_AUDIO_OUT "autoaudiosink name=audioOutput sync=false"
+
 #ifdef SFB_TEST_DEVICES
 // The first two fail like a busy or forbidden microphone: at once and later.
 #define AUDIO_IN "filesrc location=/nonexistent/microphone","audiotestsrc is-live=true ! identity error-after=1","audiotestsrc is-live=true"
-#define AUDIO_OUT "fakesink signal-handoffs=true"
+#define AUDIO_OUT "fakesink signal-handoffs=true name=audioOutput sync=false async=false"
 #define VIDEO_IN "videotestsrc is-live=true"
 #else
 #ifdef _WIN32
 // One interface may refuse the microphone that another opens.
 #define AUDIO_IN "wasapi2src","wasapisrc"   // then wavein.c
-#define AUDIO_OUT "wasapisink"
+#define AUDIO_OUT "wasapisink name=audioOutput sync=false async=false"
 #else
 #define AUDIO_IN "autoaudiosrc"
-#define AUDIO_OUT "autoaudiosink"
+#define AUDIO_OUT AUTO_AUDIO_OUT
 #endif
 #define VIDEO_IN "autovideosrc"
 #endif
@@ -295,7 +299,7 @@ struct sfb_audio *sfb_audio_start(unsigned rate,sfb_audio_capture_cb cb,void *ct
 #endif
     char *playback=g_strdup_printf("appsrc name=play is-live=true format=time do-timestamp=true max-buffers=10 "
         "leaky-type=downstream caps=audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=%u ! "
-        "audioconvert ! audioresample ! " AUDIO_OUT " name=audioOutput sync=false async=false",rate);
+        "audioconvert ! audioresample ! " AUDIO_OUT,rate);
     a->playback=pipeline(playback);
     g_free(playback);
     if (a->playback) a->play=gst_bin_get_by_name(GST_BIN(a->playback),"play");

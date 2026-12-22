@@ -41,6 +41,10 @@ int main(void)
 {
     int id=0;
     gst_session((sfb_client*)&id);
+    // The speakers of the Linux build cannot be opened here, but their line must be valid.
+    GstElement *speakers=pipeline("audiotestsrc ! " AUTO_AUDIO_OUT);
+    g_assert_nonnull(speakers);
+    gst_object_unref(speakers);
     const char *err=NULL;
     struct sfb_audio *audio=sfb_audio_start(16000,captured,NULL,&err);
     g_assert_nonnull(audio);
