@@ -10,7 +10,7 @@ ApplicationWindow {
     readonly property var call:biz.data.calls.find(item=>item.key===callKey) || ({})
     readonly property var person: {
         const people=biz.people
-        return biz.personFor(call.uri || "")
+        return biz.personFor(call.person || call.uri || "")
     }
     readonly property var receivedShare:biz.data.calls.find(item=>
         item.screen && item.incoming && item.uri===call.uri && item.key!==callKey) || null

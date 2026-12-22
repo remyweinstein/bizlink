@@ -72,6 +72,55 @@ if message:
             f"Content-Length: {len(info)}\r\n\r\n"
         ).encode() + info)
     conn.settimeout(4)
+    if "--status" in sys.argv:
+        # In a call the server's aggregate says "on the phone". A publication
+        # refused with 409 (version conflict) and repeated at that moment must
+        # not turn the user's own state into 18500, "Appear offline".
+        import re
+
+        def roaming(number, categories):
+            body = ('<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self">'
+                    '<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:test@example.org">'
+                    + categories + '</categories></roamingData>').encode()
+            conn.sendall(("NOTIFY sip:test@example.org SIP/2.0\r\n"
+                          f"Via: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-roaming{number}\r\n"
+                          "From: <sip:test@example.org>;tag=server\r\nTo: <sip:test@example.org>;tag=test\r\n"
+                          f"Call-ID: roaming@example.org\r\nCSeq: {number} NOTIFY\r\n"
+                          "Event: vnd-microsoft-roaming-self\r\nsubscription-state: active;expires=3600\r\n"
+                          "Content-Type: application/vnd-microsoft-roaming-self+xml\r\n"
+                          f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
+
+        roaming(1, "")
+        published = []
+        while len(published) < 2:
+            chunk = receive()
+            if not chunk:
+                sys.exit(f"Only {len(published)} publications")
+            buf += chunk
+            while b"</publish>" in buf:
+                request, buf = buf.split(b"</publish>", 1)
+                request = request[request.rfind(b"SERVICE sip:"):].decode()
+                head, body = request.split("\r\n\r\n", 1)
+                states = re.findall(r'xsi:type="(userState|machineState)"><availability>(\d+)', body)
+                published.append(states)
+                print("PUBLISH", states, flush=True)
+                if len(published) > 1:
+                    break
+                roaming(2, '<category name="state" instance="1" publishTime="2026-12-22T00:00:00Z" container="2" version="2" expireType="user">'
+                           '<state xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="aggregateState"><availability>6500</availability>'
+                           '<activity token="on-the-phone"/></state></category>')
+                keep = "".join(line + "\r\n" for line in head.split("\r\n")[1:]
+                               if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq"))
+                fault = ('<Fault xmlns="http://schemas.microsoft.com/2006/09/sip/fault"><Faultcode>Client.BadCall.WrongDelta</Faultcode>'
+                         '<details><operation index="1" version="0" curVersion="1"/></details></Fault>')
+                conn.sendall(("SIP/2.0 409 Conflict\r\n" + keep + "Content-Type: application/msrtc-fault+xml\r\n"
+                              f"Content-Length: {len(fault)}\r\n\r\n" + fault).encode())
+        if not published[1] or any(value != "3500" for _, value in published[1]):
+            sys.exit(f"Wrong status during a call: {published[1]}")
+        print("Status kept", flush=True)
+        while receive():
+            pass
+        sys.exit(0)
     if "--outbound" in sys.argv:
         import base64
         invites = 0

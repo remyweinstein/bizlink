@@ -526,12 +526,9 @@ void Client::mediaAction(QString action,QString key)
     else if (action=="conference") {
         if (auto chat=peers.value(key).chat) sfb_conf_audio(client,chat);
     } else if (action=="share") sfb_share_start(client,uri);
-    else if (action=="audio" && !peers.value(key).multi) {
-        // Every call gets a new conversation with the person, never an old one.
-        cameras.remove(key);
-        callChats.append({key,now()});
-        sfb_call_in_new_chat(client,uri);
-    } else if (action=="audio" || action=="video") {
+    else if (action=="audio" || action=="video") {
+        // Straight to the person. A call through a new conference
+        // (sfb_call_in_new_chat) is refused its audio by some servers first.
         cameras.remove(key);
         if (action=="video") cameras.insert(key);
         sfb_call_start(client,uri,action=="video");
@@ -638,7 +635,8 @@ void Client::handleMedia(const sfb_event &e)
         const bool conferenceAudio=id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
         // The audio of a conversation being made for a call: it opens the conversation itself.
         const bool awaited=conferenceAudio && e.n1==2 && room.isEmpty() && !callChats.isEmpty();
-        if (awaited) c["awaitingRoom"]=true;
+        // It is a call to a person all the same: the window shows who is called.
+        if (awaited) { c["awaitingRoom"]=true; c["person"]=callChats.first().first; }
         if (!e.n2 && !id.isEmpty() && (e.n1==1 || e.n1==2) && !awaited) {
             // the conversation's audio may still be refused: say so only for a direct call
             if (room.isEmpty() || !conferenceAudio)

@@ -55,7 +55,7 @@ if(BUILD_TESTING)
         set_tests_properties(cli-${scenario} PROPERTIES TIMEOUT 20
             ENVIRONMENT "G_DEBUG=fatal-criticals;LC_ALL=C.UTF-8")
     endforeach()
-    foreach(scenario IN ITEMS reject accept message)
+    foreach(scenario IN ITEMS reject accept message status)
         add_test(NAME sip-${scenario} COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_portable.py $<TARGET_FILE:sfb-smoke> ${scenario})
         set_tests_properties(sip-${scenario} PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")

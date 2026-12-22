@@ -13,7 +13,7 @@ Item {
     property bool chatToggleAvailable:false
     property bool chatExpanded:false
     readonly property var outgoingShare:biz.data.calls.find(c=>c.screen && !c.incoming && c.uri===call.uri) || null
-    readonly property var peer:biz.people.find(p=>p.uri===call.uri) || {uri:call.uri,title:call.uri}
+    readonly property var peer:biz.people.find(p=>p.uri===(call.person || call.uri)) || biz.personFor(call.person || call.uri || "")
     readonly property bool incoming:call.state===1
     readonly property bool active:call.state===4
     readonly property bool compact:width<560

@@ -1498,6 +1498,20 @@ static gchar *sipe_publish_get_category_state(struct sipe_core_private *sipe_pri
 	g_free(key_2);
 	g_free(key_3);
 
+	/* SfbMac patch: during a call the server's aggregate state puts "on the
+	 * phone", "presenting", "inactive"... into our status. Those are not
+	 * states of the user, so they were published as 18500, "Appear offline",
+	 * whenever a publication was repeated after a version conflict (409).
+	 * Repeat what is published already instead. */
+	if ((availability == SIPE_OCS2007_AVAILABILITY_OFFLINE) &&
+	    !sipe_strequal(sipe_private->status, sipe_status_activity_to_token(SIPE_ACTIVITY_INVISIBLE)) &&
+	    !sipe_strequal(sipe_private->status, sipe_status_activity_to_token(SIPE_ACTIVITY_OFFLINE))) {
+		availability = (publication_2 && publication_2->availability) ?
+			publication_2->availability : SIPE_OCS2007_AVAILABILITY_ONLINE;
+		SIPE_DEBUG_INFO("sipe_publish_get_category_state: '%s' is not a state of the user, publishing %d",
+				sipe_private->status ? sipe_private->status : "", availability);
+	}
+
 	if (!force_publish && publication_2 && (publication_2->availability == availability))
 	{
 		SIPE_DEBUG_INFO_NOFORMAT("sipe_publish_get_category_state: state has NOT changed. Exiting.");

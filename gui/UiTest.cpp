@@ -269,6 +269,8 @@ private Q_SLOTS:
         const QByteArray focus="sip:owner@example.org;gruu;opaque=app:conf:focus:id:NEW1";
         auto *mcu=reinterpret_cast<void *>(1);
         client.handleMedia({SFB_EV_CALL,audio.constData(),nullptr,nullptr,nullptr,SFB_CALL_OUTGOING,0,mcu});
+        // Until the conversation opens the call is already shown as one to Анна, not as a conference.
+        QCOMPARE(client.calls.value(QString::number(quintptr(mcu),16)).value("person").toString(),person);
         auto *chat=reinterpret_cast<void *>(7);
         client.handleExtra({SFB_EV_CHAT_OPEN,"",nullptr,focus.constData(),nullptr,2,0,chat});
         const QString room="chat:7";
@@ -1445,6 +1447,19 @@ private Q_SLOTS:
         client.calls["demo"]["state"]=2;
         Q_EMIT client.peopleChanged();
         QTRY_COMPARE(callItem("callStatus")->property("text").toString(),QString("Вызов…"));
+        // Dialled through a new conversation: the window names the person, not the conference.
+        const auto dialled=client.calls["demo"]["uri"];
+        client.calls["demo"]["uri"]="owner@example.org;gruu;opaque=app:conf:audio-video:id:NEW1";
+        Q_EMIT client.peopleChanged();
+        QTRY_VERIFY(callWindow->title().startsWith("Аудиоконференция"));
+        client.calls["demo"]["person"]="anna@example.org";
+        Q_EMIT client.peopleChanged();
+        QTRY_VERIFY(callWindow->title().startsWith(client.peers["anna@example.org"].name));
+        QCOMPARE(callItem("callBar")->property("title").toString(),client.peers["anna@example.org"].name);
+        client.calls["demo"].remove("person");
+        client.calls["demo"]["uri"]=dialled;
+        Q_EMIT client.peopleChanged();
+        QTRY_VERIFY(callWindow->title().startsWith(client.peers["anna@example.org"].name));
         QVERIFY(!callItem("muteCall")->isEnabled());
         QVERIFY(!callItem("shareCall")->isEnabled());
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
