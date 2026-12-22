@@ -213,7 +213,9 @@ bool Client::unknownClient(const QString &id, const Person &p) const
 
 QVariantMap Client::info(const QString &id, const Person &p) const
 {
-    auto last = p.items.isEmpty() ? QVariantMap{} : p.items.last().toMap();
+    QVariantMap last;
+    for (auto i = p.items.size() - 1; i >= 0 && last.isEmpty(); --i)
+        if (const auto m = p.items.at(i).toMap(); !m.contains("reactionFor")) last = m;
     const bool audioConference=id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
     const auto key=audioConference ? Calendar::conferenceKey(id) : p.conferenceKey;
     auto title=conferenceTitle(key);
@@ -247,7 +249,25 @@ QVariantList Client::messages() const { return messagesFor(active); }
 QVariantList Client::messagesFor(const QString &id) const
 {
     const auto person = peers.constFind(id);
-    return person == peers.cend() ? QVariantList{} : person->items;
+    if (person == peers.cend()) return {};
+    // Messages that carry a reaction (reactByMessage) are not shown: how they
+    // fared is told on the reaction.
+    QHash<qint64, QString> carried;
+    for (const auto &row : person->items)
+        if (const auto m = row.toMap(); m.contains("reactionFor"))
+            carried.insert(m.value("reactionFor").toLongLong(), m.value("receipt").toString());
+    if (carried.isEmpty()) return person->items;
+    QVariantList rows;
+    for (const auto &row : person->items) {
+        auto m = row.toMap();
+        if (m.contains("reactionFor")) continue;
+        if (m.value("reactionState") == "message") {
+            const auto receipt = carried.value(m.value("date").toLongLong());
+            m["reactionState"] = receipt == "failed" ? "failed" : receipt == "pending" ? "sending" : "message";
+        }
+        rows.append(m);
+    }
+    return rows;
 }
 
 QVariantMap Client::personFor(const QString &id) const
@@ -401,6 +421,155 @@ void Client::sendReceipt(const QString &id)
     }
 }
 
+QString Client::reactionMark(const QVariantMap &message)
+{
+    // The two sides word a file line differently, the name is the same.
+    return readMark(message.contains("fileName") ? "file:" + message.value("fileName").toString()
+                                                 : message.value("text").toString());
+}
+
+QString Client::reactionTarget(const QVariantList &items, int index)
+{
+    const auto message = items.at(index).toMap();
+    const auto mark = reactionMark(message);
+    const bool mine = message.value("mine").toBool();
+    int newer = 0;
+    for (auto i = index + 1; i < items.size(); ++i) {
+        const auto m = items.at(i).toMap();
+        if (!m.value("notice").toBool() && m.value("mine").toBool() == mine && reactionMark(m) == mark) ++newer;
+    }
+    return QStringLiteral("%1:%2:%3").arg(mark).arg(newer).arg(mine ? 1 : 0);
+}
+
+// From the network: one emoji, never text.
+bool Client::validReaction(const QString &emoji)
+{
+    if (emoji.size() > 12) return false;
+    for (const auto c : emoji)
+        if (c.unicode() < 0x200d || c.isLetterOrNumber() || c.isSpace() || (c.category() == QChar::Other_Format && c.unicode() != 0x200d)) return false;
+    return true;
+}
+
+void Client::react(QString id, qint64 date, QString emoji, QString text)
+{
+    auto person = peers.find(id);
+    if (mode != "online" || person == peers.end() || !validReaction(emoji)) return;
+    if (person->multi || !bizlinkUsers.contains(id)) { reactByMessage(id, date, emoji, text); return; }
+    for (auto &row : person->items) {
+        auto m = row.toMap();
+        if (m.value("date").toLongLong() != date || m.value("notice").toBool()) continue;
+        if (m.value("reaction").toString() == emoji) return;
+        m["reaction"] = emoji;
+        m["reactionState"] = offlineDemo ? "ok" : "pending";
+        row = m;
+        saveSoon();
+        Q_EMIT messagesChanged();
+        sendReaction(id, date);
+        return;
+    }
+}
+
+void Client::reactByMessage(const QString &id, qint64 date, const QString &emoji, const QString &text)
+{
+    auto &p = peers[id];
+    if (emoji.isEmpty() || text.isEmpty() || id.contains(";opaque=app:conf:audio-video:", Qt::CaseInsensitive)) return;
+    if (p.multi && !p.chat && !offlineDemo) { warn(tr("The conversation has ended.")); return; }
+    int target = -1, failed = -1;
+    for (int i = 0; i < p.items.size(); ++i) {
+        const auto m = p.items.at(i).toMap();
+        if (m.value("reactionFor").toLongLong() == date && m.value("receipt") == "failed") failed = i;
+        else if (m.value("date").toLongLong() == date && !m.value("notice").toBool() && !m.contains("reactionFor")) target = i;
+    }
+    if (target < 0) return;
+    auto m = p.items.at(target).toMap();
+    // Sent already: it cannot be taken back, only followed by another one.
+    if (m.value("reaction").toString() == emoji && m.value("reactionState") != "pending" && failed < 0) return;
+    m["reaction"] = emoji;
+    m["reactionState"] = "message";
+    p.items[target] = m;
+    if (failed >= 0) p.items.removeAt(failed);
+    deliver(id, text, {{"reactionFor", date}});
+}
+
+// The first attempt may only open the conversation, and a notice can get lost:
+// again until the other side confirms, then once more when the person comes online.
+void Client::sendReaction(const QString &id, qint64 date, int attempt)
+{
+    static constexpr int pauses[] = {1500, 3500, 10000};
+    const auto person = peers.constFind(id);
+    if (!client || mode != "online" || person == peers.cend()) return;
+    for (int i = 0; i < person->items.size(); ++i) {
+        const auto m = person->items.at(i).toMap();
+        if (m.value("date").toLongLong() != date || m.value("reactionState") != "pending") continue;
+        const auto emoji = m.value("reaction").toString();
+        sfb_reaction(client, id.toUtf8().constData(), typingTo == id,
+                     reactionTarget(person->items, i).toUtf8().constData(), emoji.toUtf8().constData(), false);
+        if (attempt < int(std::size(pauses)))
+            QTimer::singleShot(pauses[attempt], this, [this, id, date, emoji, attempt, g = epoch.load()] {
+                if (g != epoch.load() || !peers.contains(id)) return;
+                // Changed since: the new one has its own attempts.
+                for (const auto &row : std::as_const(peers[id].items)) {
+                    const auto now = row.toMap();
+                    if (now.value("date").toLongLong() == date && now.value("reaction").toString() == emoji) {
+                        sendReaction(id, date, attempt + 1);
+                        return;
+                    }
+                }
+            });
+        return;
+    }
+}
+
+void Client::resendReactions(const QString &id)
+{
+    if (!bizlinkUsers.contains(id)) return;
+    const auto since = QDateTime::currentMSecsSinceEpoch() - 7 * 86400000LL;
+    const auto items = peers.value(id).items;
+    for (const auto &row : items) {
+        const auto m = row.toMap();
+        if (m.value("reactionState") == "pending" && m.value("date").toLongLong() > since)
+            sendReaction(id, m.value("date").toLongLong());
+    }
+}
+
+void Client::reactionEvent(const QString &id, const QString &target, const QString &emoji, bool confirmed)
+{
+    auto person = peers.find(id);
+    const auto parts = target.split(':');
+    if (person == peers.end() || person->multi || parts.size() != 3 || !validReaction(emoji)) return;
+    // A message of the one who reacts: mine in a confirmation of my reaction, theirs otherwise.
+    const bool mine = (parts.at(2) == "1") == confirmed;
+    int newer = parts.at(1).toInt(), found = -1;
+    auto &items = person->items;
+    for (auto i = items.size() - 1; i >= 0; --i) {
+        auto m = items.at(i).toMap();
+        if (m.value("notice").toBool() || m.value("mine").toBool() != mine || reactionMark(m) != parts.at(0)) continue;
+        if (confirmed) {
+            if (m.value("reactionState") != "pending" || m.value("reaction").toString() != emoji) continue;
+            m["reactionState"] = "ok";
+            items[i] = m;
+            saveSoon();
+            Q_EMIT messagesChanged();
+            return;
+        }
+        found = int(i);   // the histories may differ in length: then the oldest there is
+        if (newer-- <= 0) break;
+    }
+    if (confirmed || found < 0) return;
+    if (client) sfb_reaction(client, id.toUtf8().constData(), typingTo == id, target.toUtf8().constData(), emoji.toUtf8().constData(), true);
+    auto m = items.at(found).toMap();
+    if (m.value("theirReaction").toString() == emoji) return;   // sent again
+    m["theirReaction"] = emoji;
+    items[found] = m;
+    saveSoon();
+    Q_EMIT messagesChanged();
+    if (!emoji.isEmpty() && (active != id || !focused) && !readingCallChats.values().contains(id)) {
+        const auto about = m.value("fileName", m.value("text")).toString().simplified();
+        Q_EMIT notification(person->name.isEmpty() ? id : person->name,
+                            tr("%1 to the message: %2").arg(emoji, about.size() > 80 ? about.left(80) + QStringLiteral("…") : about), id);
+    }
+}
+
 // SIPE hands over the message as HTML: Skype for Business puts bold and italic
 // in <b>, <i>, <u>, <s> or a span style. Keep them as the marks the chat draws.
 QString Client::markedText(const QString &html, const QString &plain)
@@ -521,9 +690,16 @@ bool Client::send(QString id, QString text)
     // confirmations arrive in order and mark the oldest pending row first.
     typing(false,id);
     setDraft(id,{});
-    append(id, text, true, {}, offlineDemo ? "ok" : p.multi ? "" : "pending");
+    deliver(id, text);
+    return true;
+}
+
+void Client::deliver(const QString &id, const QString &text, const QVariantMap &fields)
+{
+    auto &p = peers[id];
+    append(id, text, true, {}, offlineDemo ? "ok" : p.multi ? "" : "pending", fields);
     if (offlineDemo) {
-        append(id, tr("Echo · %1").arg(text), false);
+        if (fields.isEmpty()) append(id, tr("Echo · %1").arg(text), false);
     } else if (p.multi) {
         sfb_chat_send(client, p.chat, text.toUtf8().constData());
     } else {
@@ -542,7 +718,6 @@ bool Client::send(QString id, QString text)
             }
         });
     }
-    return true;
 }
 
 void Client::event(void *data, const sfb_event *e)
@@ -595,17 +770,23 @@ void Client::handle(const sfb_event &e)
         const auto group = QString::fromUtf8(e.c);
         if (e.n1) {
             p.groups.insert(group);
-            if (!b.isEmpty()) p.name = b;
-            if (id==user && !b.isEmpty()) ownName=b;
+            // Some cards have the name with a line break before it.
+            const auto name=b.simplified();
+            if (!name.isEmpty()) p.name = name;
+            if (id==user && !name.isEmpty()) ownName=name;
         } else p.groups.remove(group);
         break;
     }
-    case SFB_EV_BUDDY_STATUS:
+    case SFB_EV_BUDDY_STATUS: {
+        const auto gone=[](int status){ return status==0 || status==10 || status==11; };
+        const bool back=gone(peers[id].status) && !gone(int(e.n1));
         peers[id].status = int(e.n1); peers[id].lastActive=e.n2;
+        if (back) resendReactions(id);
         peers[id].fields.remove("disabled");   // said again right after, if it still is
         if (!probing.isActive()) probing.start();
         if (id==active) probe(id);
         break;
+    }
     case SFB_EV_IM:
         peers[id].typing = false;
         markRead(id);
@@ -677,6 +858,8 @@ void Client::startDemo()
     attachment["size"]=QLocale().formattedDataSize(QFileInfo(":/icon_128x128.png").size(),0,QLocale::DataSizeTraditionalFormat);
     peers[a].items.last()=attachment;
     append(a, tr("Yes, I booked the meeting room by the window ☀️"), false, "10:42");
+    auto liked=peers[a].items.at(1).toMap();
+    liked["theirReaction"]="👍"; peers[a].items[1]=liked;
     bizlinkUsers={a,"lena@example.org"};
     skyworkUsers={"ira@example.org"};
     skypeUsers={"max@example.org"};

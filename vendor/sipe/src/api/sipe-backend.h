@@ -685,6 +685,13 @@ void sipe_backend_user_feedback_typing_stop(struct sipe_core_public *sipe_public
 void sipe_backend_user_read(struct sipe_core_public *sipe_public,
 			    const gchar *from,
 			    const gchar *last);
+/* SfbMac patch: a BizLink peer reacts to a message ("" takes the reaction back),
+ * or confirms that it got ours */
+void sipe_backend_user_reaction(struct sipe_core_public *sipe_public,
+				const gchar *from,
+				const gchar *message,
+				const gchar *emoji,
+				gboolean confirm);
 
 /**
  * Present a query that is to be accepted or declined by the user

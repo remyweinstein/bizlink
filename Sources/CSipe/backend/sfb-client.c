@@ -4,6 +4,7 @@
  */
 #include "sfb-private.h"
 
+#include <errno.h>
 #include <stdarg.h>
 #include <fcntl.h>
 #include <glib/gstdio.h>
@@ -35,6 +36,7 @@ static void *log_ctx;
 static sfb_client *ask_client; /* ask_close carries no client */
 static gchar *log_secret;      /* the password, removed literally from any log line */
 static FILE *log_file;
+static int log_error;          /* errno of the last attempt to open it */
 static GMutex log_lock;        /* log_file: media threads log too */
 static void log_file_open(void);
 static void log_file_close(void);
@@ -327,6 +329,14 @@ void sfb_read_receipt(sfb_client *c, const char *who, bool typing, const char *l
 	ASYNC({ sipe_core_user_read_receipt(c->public, uri, typing, mark); g_free(uri); g_free(mark); });
 }
 
+void sfb_reaction(sfb_client *c, const char *who, bool typing, const char *message,
+		  const char *emoji, bool confirm)
+{
+	gchar *uri = normalize_uri(who), *ref = g_strdup(message), *what = g_strdup(emoji);
+	ASYNC({ sipe_core_user_reaction(c->public, uri, typing, ref, what, confirm);
+		g_free(uri); g_free(ref); g_free(what); });
+}
+
 void sfb_buddy_add(sfb_client *c, const char *uri_in, const char *group_in)
 {
 	gchar *uri = normalize_uri(uri_in);
@@ -562,6 +572,37 @@ static void log_file_close(void)
 	g_mutex_unlock(&log_lock);
 }
 
+const char *sfb_log_dir(void)
+{
+#ifdef SFB_LOG_FILE
+	static gsize dir;
+	if (g_once_init_enter(&dir)) {
+		/* BIZLINK_LOG_DIR keeps tests away from the user's own log */
+		const gchar *override = g_getenv("BIZLINK_LOG_DIR");
+#ifdef G_OS_WIN32
+		/* %LOCALAPPDATA%\BizLink\Logs */
+		gchar *path = override && *override ? g_strdup(override)
+			: g_build_filename(g_get_user_data_dir(), "BizLink", "Logs", NULL);
+#else
+		gchar *path = override && *override ? g_strdup(override)
+			: g_build_filename(g_get_home_dir(), "Library", "Logs", "BizLink", NULL);
+#endif
+		g_once_init_leave(&dir, (gsize) path);
+	}
+	return (const char *) dir;
+#else
+	return NULL;
+#endif
+}
+
+int sfb_log_error(void)
+{
+	g_mutex_lock(&log_lock);
+	const int error = log_error;
+	g_mutex_unlock(&log_lock);
+	return error;
+}
+
 /* Does nothing when the log is open already. */
 static void log_file_open(void)
 {
@@ -571,16 +612,7 @@ static void log_file_open(void)
 		g_mutex_unlock(&log_lock);
 		return;
 	}
-	/* BIZLINK_LOG_DIR keeps tests away from the user's own log */
-	const gchar *override = g_getenv("BIZLINK_LOG_DIR");
-#ifdef G_OS_WIN32
-	/* %LOCALAPPDATA%\BizLink\Logs */
-	gchar *dir = override && *override ? g_strdup(override)
-		: g_build_filename(g_get_user_data_dir(), "BizLink", "Logs", NULL);
-#else
-	gchar *dir = override && *override ? g_strdup(override)
-		: g_build_filename(g_get_home_dir(), "Library", "Logs", "BizLink", NULL);
-#endif
+	const gchar *dir = sfb_log_dir();
 	g_mkdir_with_parents(dir, 0700);
 	gchar *path = g_build_filename(dir, "sipe.log", NULL);
 	/* A new log once per app launch, the previous one kept as sipe.prev.log.
@@ -598,12 +630,13 @@ static void log_file_open(void)
 		(void) g_rename(path, prev);
 		g_free(prev);
 	}
+	errno = 0;
 	int fd = g_open(path, O_WRONLY | O_CREAT | (append ? O_APPEND : O_TRUNC), 0600);
 	log_file = fd >= 0 ? fdopen(fd, append ? "a" : "w") : NULL;
+	log_error = log_file ? 0 : errno ? errno : EIO;
 	if (log_file && append)
 		fputs("\n---------------- reconnect ----------------\n", log_file);
 	g_free(path);
-	g_free(dir);
 	g_mutex_unlock(&log_lock);
 #endif
 }
@@ -810,6 +843,16 @@ void sipe_backend_user_read(struct sipe_core_public *sipe_public, const gchar *f
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_READ, from, last, NULL, NULL, 0, 0, NULL);
 #else
 	(void) sipe_public; (void) from; (void) last;
+#endif
+}
+
+void sipe_backend_user_reaction(struct sipe_core_public *sipe_public, const gchar *from,
+				const gchar *message, const gchar *emoji, gboolean confirm)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_REACTION, from, message, emoji, NULL, confirm ? 1 : 0, 0, NULL);
+#else
+	(void) sipe_public; (void) from; (void) message; (void) emoji; (void) confirm;
 #endif
 }
 

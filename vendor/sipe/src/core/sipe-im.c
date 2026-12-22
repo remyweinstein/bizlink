@@ -189,7 +189,9 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 			sipe_utils_nameval_free(parsed_body);
 		}
 
-		if (message) {
+		/* SfbMac patch: a conversation opened for a reaction carries no message,
+		 * only those written meanwhile are undelivered */
+		if (message || !session->chat_session) {
 			/* generate error for each unprocessed message */
 			GSList *entry = session->outgoing_message_queue;
 			while (entry) {
@@ -244,7 +246,9 @@ static gboolean process_invite_response(struct sipe_core_private *sipe_private,
 		sipe_groupchat_invite_response(sipe_private, dialog, msg);
 	}
 
-	if(g_slist_find_custom(dialog->supported, "ms-text-format", (GCompareFunc)g_ascii_strcasecmp)) {
+	/* SfbMac patch: only if there was a message in the INVITE */
+	if (sipmsg_find_header(request_msg, "ms-text-format") &&
+	    g_slist_find_custom(dialog->supported, "ms-text-format", (GCompareFunc)g_ascii_strcasecmp)) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_invite_response: remote system accepted message in INVITE");
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 		if (!session->chat_session && sipmsg_find_header(request_msg, "ms-text-format"))
@@ -375,6 +379,10 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 
 		insert_unconfirmed_message(session, dialog, NULL,
 					   msg_body, content_type);
+	} else if (!session->chat_session) {
+		/* SfbMac patch: opened for a reaction, see above for the reason */
+		ms_conversation_id = g_strdup_printf("Ms-Conversation-ID: %u\r\n",
+						     rand() % 1000000000);
 	}
 
 	contact = get_contact(sipe_private);

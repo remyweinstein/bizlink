@@ -248,6 +248,16 @@ void process_incoming_info(struct sipe_core_private *sipe_private,
 				if (last)
 					sipe_backend_user_read(SIPE_CORE_PUBLIC, from, last);
 			}
+			/* SfbMac patch: a BizLink reaction (sipe-user.c) */
+			{
+				const sipe_xml *reaction = sipe_xml_child(xn_keyboard_activity, "bizlinkReaction");
+				const gchar *message = sipe_xml_attribute(reaction, "message");
+				const gchar *emoji   = sipe_xml_attribute(reaction, "emoji");
+				if (message)
+					sipe_backend_user_reaction(SIPE_CORE_PUBLIC, from, message,
+								   emoji ? emoji : "",
+								   sipe_xml_int_attribute(reaction, "confirm", 0) != 0);
+			}
 			sipe_xml_free(xn_keyboard_activity);
 		}
 

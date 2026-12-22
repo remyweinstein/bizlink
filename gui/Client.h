@@ -50,6 +50,10 @@ public:
     Q_INVOKABLE bool send(QString id, QString text);
     // An undelivered message of mine, sent once more.
     Q_INVOKABLE void resend(QString id, qint64 date);
+    // My reaction to a message. Between BizLink users "" takes it back. Other clients
+    // and group chats get "text", a message with a quote: here it stays out of the
+    // chat, and the reaction shows on the message all the same.
+    Q_INVOKABLE void react(QString id, qint64 date, QString emoji, QString text = {});
     Q_INVOKABLE void setDraft(QString id, QString text);
     Q_INVOKABLE QString draft(QString id) const;
     Q_INVOKABLE void dismiss();
@@ -86,6 +90,8 @@ public:
     bool useWallpaper(const QString &image);
     void activateNotification(QString target);
     Q_INVOKABLE void reveal(QString path);
+    // Opens the folder of the protocol log; when there is no file, says why.
+    Q_INVOKABLE QString showLog();
     Q_INVOKABLE void refreshCalendar();
     Q_INVOKABLE void meetingDetails(QString id);
     Q_INVOKABLE void restoreLogin();
@@ -133,6 +139,16 @@ private:
     // The same mark on both sides for the same message text.
     static QString readMark(const QString &text);
     QString typingTo;
+    // Names a message to the other side: its mark, how many newer ones read the
+    // same, and whether the one who reacts wrote it.
+    static QString reactionMark(const QVariantMap &message);
+    static QString reactionTarget(const QVariantList &items, int index);
+    static bool validReaction(const QString &emoji);
+    void reactByMessage(const QString &id, qint64 date, const QString &emoji, const QString &text);
+    void deliver(const QString &id, const QString &text, const QVariantMap &fields = {});
+    void sendReaction(const QString &id, qint64 date, int attempt = 0);
+    void resendReactions(const QString &id);
+    void reactionEvent(const QString &id, const QString &target, const QString &emoji, bool confirmed);
     void attachment(QString id, bool incoming, QString name, QString path, qint64 size);
     struct Person {
         QString name, draft, photo, conferenceKey, receiptSent;
@@ -214,6 +230,9 @@ private:
     static QString finishedCallNotice(qint64 seconds);
     static bool repairCallNotice(QVariantMap &message);
     void saveHistory();
+    // Group conversations are keyed by their live session: a finished one gets
+    // a key of its own, so that a new session never lands in it.
+    void archiveRoom(const QString &room);
     void saveSoon();
     void recordLog(QString text);
     void handleExtra(const sfb_event &);

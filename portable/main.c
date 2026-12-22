@@ -54,6 +54,9 @@ static void event(void *ctx, const sfb_event *ev)
 	case SFB_EV_CLIENT:
 		if (!s->summary) display("CLIENT", ev->a, ev->n1 == 1 ? "BizLink" : ev->n1 == 2 ? "SkyWork" : ev->n1 == 3 ? "Skype" : "other");
 		break;
+	case SFB_EV_REACTION:
+		if (!s->summary) display(ev->n1 ? "CONFIRMED" : "REACTION", ev->a, ev->c);
+		break;
 	case SFB_EV_BUDDY_INFO:
 		if (!s->summary && ev->a && !g_strcmp0(ev->b, "display_name")) display("NAME", ev->a, ev->c);
 		if (!s->summary && ev->a && !g_strcmp0(ev->b, "disabled")) display("DISABLED", ev->a, NULL);
@@ -69,6 +72,16 @@ static gboolean timeout(gpointer data)
 	return G_SOURCE_REMOVE;
 }
 
+typedef struct { sfb_client *client; const gchar *who; } Reaction;
+
+/* The first time opens the conversation, the next ones carry the reaction (see csipe.h). */
+static gboolean react_again(gpointer data)
+{
+	Reaction *r = data;
+	sfb_reaction(r->client, r->who, false, "test:0:0", "\xE2\x9D\xA4\xEF\xB8\x8F", false);
+	return G_SOURCE_CONTINUE;
+}
+
 static void iterate(Session *s, guint ms, int expected)
 {
 	gboolean expired = FALSE;
@@ -81,11 +94,12 @@ int main(int argc, char **argv)
 {
 	gint watch = 0;
 	gboolean summary = FALSE, from_stdin = FALSE;
-	gchar *probe = NULL, *poll = NULL;
+	gchar *probe = NULL, *poll = NULL, *react = NULL;
 	GOptionEntry options[] = {
 		{"watch", 0, 0, G_OPTION_ARG_INT, &watch, "Monitor events after sign-in", "SECONDS"},
 		{"poll", 0, 0, G_OPTION_ARG_STRING, &poll, "Ask for the status of people outside the contact list (with --watch)", "URI[,URI]"},
 		{"probe", 0, 0, G_OPTION_ARG_STRING, &probe, "Ask which client people use (with --watch)", "URI[,URI]"},
+		{"react", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &react, "For the tests: send a reaction (with --watch)", "URI"},
 		{"summary", 0, 0, G_OPTION_ARG_NONE, &summary, "Only show connection and counts", NULL},
 		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Read password from a pipe", NULL},
 		{NULL}
@@ -114,7 +128,14 @@ int main(int argc, char **argv)
 			g_strfreev(people);
 		}
 		if (poll) sfb_poll_status(client, g_strdelimit(poll, ",", '\n'));
+		Reaction reaction = {client, react};
+		guint again = 0;
+		if (react) {
+			react_again(&reaction);
+			again = g_timeout_add(300, react_again, &reaction);
+		}
 		iterate(&s, watch * 1000, 0);
+		if (again) g_source_remove(again);
 		GHashTableIter iter;
 		gpointer uri;
 		guint known = 0;
@@ -131,6 +152,7 @@ int main(int argc, char **argv)
 	sfb_client_free(client);
 	g_free(probe);
 	g_free(poll);
+	g_free(react);
 	g_hash_table_destroy(s.contacts);
 	g_hash_table_destroy(s.presence);
 	return s.status;

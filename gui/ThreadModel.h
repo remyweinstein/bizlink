@@ -21,11 +21,24 @@ public:
     Q_INVOKABLE void sync(const QVariantList &next, bool reset)
     {
         const auto before = rows.size();
+        // A full history drops its oldest message for each new one: the count stays,
+        // the last message tells.
+        const auto date = [](const QVariant &row) { return row.toMap().value("date"); };
+        const bool fresh = !next.isEmpty() && (rows.isEmpty() || date(next.last()) != date(rows.last()));
         if (reset) {
             beginResetModel();
             rows = next;
             endResetModel();
         } else {
+            if (!rows.isEmpty() && !next.isEmpty() && date(next.first()).isValid() && date(rows.first()) != date(next.first())) {
+                qsizetype dropped = 1;
+                while (dropped < rows.size() && date(rows.at(dropped)) != date(next.first())) ++dropped;
+                if (dropped < rows.size()) {
+                    beginRemoveRows({}, 0, int(dropped - 1));
+                    rows.remove(0, dropped);
+                    endRemoveRows();
+                }
+            }
             const auto common = qMin(rows.size(), next.size());
             for (qsizetype i = 0; i < common; ++i)
                 if (rows.at(i) != next.at(i)) {
@@ -43,9 +56,11 @@ public:
             }
         }
         if (rows.size() != before) Q_EMIT countChanged();
+        if (fresh) Q_EMIT arrived();
     }
 Q_SIGNALS:
     void countChanged();
+    void arrived();   // a new last row
 private:
     QVariantList rows;
 };

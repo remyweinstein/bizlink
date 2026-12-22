@@ -118,6 +118,40 @@ if message:
                 keep = [line for line in lines if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq")]
                 conn.sendall((f"SIP/2.0 {status}\r\n" + "\r\n".join(keep) +
                               f"\r\n{agent}\r\nContent-Length: 0\r\n\r\n").encode())
+        # A reaction with no conversation open: an empty INVITE, then the notice.
+        for kind in (b"INVITE", b"INFO"):
+            start = buf.find(kind + b" sip:react@example.org")
+            end = buf.find(b"\r\n\r\n", start)
+            if start < 0 or end < 0:
+                continue
+            lines = buf[start:end].decode().split("\r\n")[1:]
+            fields = {k.lower(): v.strip() for k, v in (line.split(":", 1) for line in lines)}
+            stop = end + 4 + int(fields["content-length"])
+            if len(buf) < stop:
+                continue
+            body, buf = buf[end + 4:stop], buf[:start] + buf[stop:]
+            if kind == b"INVITE":
+                assert "ms-text-format" not in fields and "ms-conversation-id" in fields
+                fields["to"] += ";tag=react"
+            keep = "".join(f"{k}: {fields[k.lower()]}\r\n" for k in ("Via", "From", "To", "Call-ID", "CSeq"))
+            conn.sendall(("SIP/2.0 200 OK\r\n" + keep + "Contact: <sip:react@example.org>\r\n"
+                          "Supported: ms-text-format\r\nContent-Length: 0\r\n\r\n").encode())
+            if kind == b"INFO":
+                assert '<bizlinkReaction message="test:0:0" emoji="❤️" confirm="0" />'.encode() in body, body
+                assert b'<status status="idle" />' in body
+                if "reacted" in globals():
+                    continue
+                reacted = True
+                print("REACTION", flush=True)
+                for n, (emoji, confirm) in enumerate((("❤️", 1), ("👍", 0)), 1):
+                    info = ('<?xml version="1.0"?><KeyboardActivity> <status status="idle" />'
+                            f'<bizlinkReaction message="test:0:0" emoji="{emoji}" confirm="{confirm}" /></KeyboardActivity>').encode()
+                    conn.sendall(("INFO sip:test@example.org SIP/2.0\r\n"
+                                  f"Via: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-react{n}\r\n"
+                                  f"From: {fields['to']}\r\nTo: {fields['from']}\r\n"
+                                  f"Call-ID: {fields['call-id']}\r\nCSeq: {n} INFO\r\n"
+                                  "Content-Type: application/xml\r\n"
+                                  f"Content-Length: {len(info)}\r\n\r\n").encode() + info)
         # Status of people outside the contact list: one is here, one on another pool.
         mark = buf.find(b'id="63792025"')
         end = buf.find(b"</batchSub>", mark)

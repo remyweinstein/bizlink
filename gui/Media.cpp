@@ -10,6 +10,7 @@
 #include <QAuthenticator>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <cstring>
 #include <QApplication>
 #include <QClipboard>
 #include <QBuffer>
@@ -44,6 +45,7 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("No access to the camera"),
         QT_TR_NOOP("No screen to share"),
         QT_TR_NOOP("No access to the microphone"),
+        QT_TR_NOOP("The other person does not hear you. Check the microphone in the system sound and privacy settings."),
         QT_TR_NOOP("No access to screen recording. Allow BizLink in System Settings → Privacy & Security → Screen & System Audio Recording."),
         QT_TR_NOOP("Allow notifications for BizLink in the macOS settings."),
         QT_TR_NOOP("Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon."),
@@ -752,6 +754,18 @@ void Client::reveal(QString path)
     if (!file.isFile()) { warn(tr("The file was not found.")); return; }
     if (!QDesktopServices::openUrl(QUrl::fromLocalFile(file.absolutePath())))
         warn(tr("Could not open the folder."));
+}
+
+QString Client::showLog()
+{
+    const auto folder=QString::fromUtf8(sfb_log_dir());
+    if (folder.isEmpty()) return tr("The log is not written to a file on this system.");
+    if (QFileInfo::exists(folder+"/sipe.log") || QFileInfo::exists(folder+"/sipe.prev.log"))
+        return QDesktopServices::openUrl(QUrl::fromLocalFile(folder))?QString():tr("Could not open the folder.");
+    if (const int error=sfb_log_error())
+        return tr("Could not create the log in %1: %2").arg(QDir::toNativeSeparators(folder),QString::fromLocal8Bit(strerror(error)));
+    if (!settings().value("protocolLog").toBool()) return tr("There is no log yet: it is switched off.");
+    return tr("There is no log yet: it appears when you sign in.");
 }
 
 bool Client::pasteImage(QString recipient)

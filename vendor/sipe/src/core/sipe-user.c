@@ -107,12 +107,12 @@ static gboolean process_info_typing_response(struct sipe_core_private *sipe_priv
 	return(TRUE);
 }
 
-/* SfbMac patch: BizLink sends its read receipts inside the keyboard activity
- * notice, with the real typing status: other clients read only <status>. */
+/* SfbMac patch: BizLink sends its read receipts and reactions inside the keyboard
+ * activity notice, with the real typing status: other clients read only <status>. */
 static void send_keyboard_activity(struct sipe_core_public *sipe_public,
 				   const gchar *to,
 				   gboolean typing,
-				   const gchar *last)
+				   const gchar *extra)
 {
 	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
 	struct sip_session *session = sipe_session_find_im(sipe_private, to);
@@ -125,27 +125,19 @@ static void send_keyboard_activity(struct sipe_core_public *sipe_public,
 			(dialog && dialog->is_established) ? "YES" : "NO"); */
 
 	if (session && dialog && dialog->is_established) {
-		gchar *read = NULL;
-		gchar *body;
-		if (last) {
-			gchar *escaped = g_markup_escape_text(last, -1);
-			read = g_strdup_printf(" <bizlinkRead last=\"%s\" />", escaped);
-			g_free(escaped);
-		}
-		body = g_strdup_printf("<?xml version=\"1.0\"?>"
+		gchar *body = g_strdup_printf("<?xml version=\"1.0\"?>"
 				       "<KeyboardActivity>"
 				       " <status status=\"%s\" />"
 				       "%s"
 				       "</KeyboardActivity>",
 				       typing ? "type" : "idle",
-				       read ? read : "");
+				       extra ? extra : "");
 		sip_transport_info(sipe_private,
 				   "Content-Type: application/xml\r\n",
 				   body,
 				   dialog,
 				   process_info_typing_response);
 		g_free(body);
-		g_free(read);
 	}
 }
 
@@ -161,7 +153,33 @@ void sipe_core_user_read_receipt(struct sipe_core_public *sipe_public,
 				 gboolean typing,
 				 const gchar *last)
 {
-	send_keyboard_activity(sipe_public, to, typing, last ? last : "");
+	gchar *read = g_markup_printf_escaped(" <bizlinkRead last=\"%s\" />", last ? last : "");
+	send_keyboard_activity(sipe_public, to, typing, read);
+	g_free(read);
+}
+
+/* SfbMac patch: a reaction to a message, or the confirmation of one received.
+ * Without a conversation a reaction opens one, with no message in it; the
+ * caller sends the reaction again until it is confirmed. */
+void sipe_core_user_reaction(struct sipe_core_public *sipe_public,
+			     const gchar *to,
+			     gboolean typing,
+			     const gchar *message,
+			     const gchar *emoji,
+			     gboolean confirm)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sip_session *session = sipe_session_find_im(sipe_private, to);
+
+	if (sipe_dialog_find(session, to)) {
+		gchar *reaction = g_markup_printf_escaped(" <bizlinkReaction message=\"%s\" emoji=\"%s\" confirm=\"%d\" />",
+							  message, emoji ? emoji : "", confirm ? 1 : 0);
+		send_keyboard_activity(sipe_public, to, typing, reaction);
+		g_free(reaction);
+	} else if (!confirm) {
+		session = sipe_session_find_or_add_im(sipe_private, to);
+		sipe_im_invite(sipe_private, session, to, NULL, NULL, NULL, FALSE);
+	}
 }
 
 struct sipe_user_ask_ctx {

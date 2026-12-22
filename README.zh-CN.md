@@ -24,6 +24,7 @@ BizLink 是非官方客户端，与微软没有关联。
   （以 `*粗体*`、`_斜体_`、`__下划线__`、`~删除线~` 发送）
 - “已送达”和“已读”标记：BizLink 用户之间为真实的已读回执；
   对方使用官方客户端时，在对方回复或开始输入后视为已读
+- 消息回应：BizLink 用户之间直接显示在消息上，其他人会收到带引用和表情的消息
 - 可自选接收文件的文件夹
 - 联系人、分组、通讯录搜索、联系人名片
 - 在线状态：自己的状态和备注，联系人状态，包括“正在通话”和“正在开会”
@@ -48,6 +49,7 @@ BizLink 是非官方客户端，与微软没有关联。
 | Ubuntu 24.04 x64 | `bizlink_<版本>_amd64.deb` | `sudo apt install ./bizlink_<版本>_amd64.deb`。Qt、GStreamer 和 TLS 模块会从 Ubuntu 软件源安装。 |
 
 由于程序未签名，Windows 可能会显示 SmartScreen 警告：点击“更多信息”→“仍要运行”。
+参见 [Code signing policy](docs/code-signing.md)（英文）。
 
 如需在没有服务器的情况下体验演示模式，请使用 `--demo` 参数启动客户端，
 或在登录界面按 Ctrl+D（Mac 上为 ⌘D）。
@@ -100,7 +102,7 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 
 ### 密码和消息保存在哪里？
 
-记住的密码保存在钥匙串、Windows 凭据管理器或 Linux 的 Secret Service 中。每个单人会话的
+记住的密码保存在钥匙串、Windows 凭据管理器或 Linux 的 Secret Service 中。每个会话的
 最近 200 条消息和 500 条通话记录以 JSON 文件保存在您的电脑上，**未加密**。详见
 [使用 BizLink](docs/usage.zh-CN.md)。
 
@@ -124,6 +126,7 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 - [使用 BizLink](docs/usage.zh-CN.md)：登录、聊天、文件、会议、日志、更新
 - [构建](docs/building.zh-CN.md)：macOS、Ubuntu 和 Windows、测试、项目结构
 - [命令行客户端](docs/cli.zh-CN.md)：`sfb-cli` 和连接诊断工具 `sfb-smoke`
+- [Code signing policy](docs/code-signing.md)：签名与隐私（英文）
 
 ## 许可证
 

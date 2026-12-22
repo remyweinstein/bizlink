@@ -612,6 +612,13 @@ void sipe_core_user_read_receipt(struct sipe_core_public *sipe_public,
 				 const gchar *to,
 				 gboolean typing,
 				 const gchar *last);
+/* SfbMac patch: BizLink reaction, see sipe-user.c */
+void sipe_core_user_reaction(struct sipe_core_public *sipe_public,
+			     const gchar *to,
+			     gboolean typing,
+			     const gchar *message,
+			     const gchar *emoji,
+			     gboolean confirm);
 
 void sipe_core_user_ask_cb(gpointer key, gboolean accepted);
 

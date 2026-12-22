@@ -53,11 +53,19 @@ int main(void)
     g_assert_true(gst_video_control(&id,2));
     for (int i=0;i<200 && (g_atomic_int_get(&audioFrames)<3 ||
                           g_atomic_int_get(&playedFrames)<1 || videoFrames<3);++i) {
+        while (g_main_context_iteration(NULL,FALSE)) {}   // the next microphone opens from here
         gst_take_video_frame(&id,decoded,NULL);
         g_usleep(50000);
     }
     gst_video_control(&id,0);
     gst_session(NULL);
+    g_assert_cmpuint(audio->microphone,==,3);   // the two broken ones were passed over
+    g_assert_cmpint(g_atomic_int_get(&microphoneProblems),==,0);
+    // Nothing left to try: the problem is told once and the speakers go on.
+    close_microphone(audio);
+    open_microphone(audio);
+    g_assert_cmpint(g_atomic_int_get(&microphoneProblems),==,1);
+    g_assert_nonnull(audio->playback);
     sfb_audio_stop(audio);
     g_assert_cmpint(g_atomic_int_get(&audioFrames),>=,3);
     g_assert_cmpint(g_atomic_int_get(&playedFrames),>=,1);

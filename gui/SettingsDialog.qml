@@ -335,6 +335,14 @@ Popup {
                     text:qsTr("The exchange with the server, without passwords, for bug reports. Shown in Help → Protocol log.")
                         +(file?"\n"+qsTr("File: %1").arg(file):"")
                 }
+                ActionButton {
+                    objectName:"showLog"; visible:Qt.platform.os==="osx" || Qt.platform.os==="windows"
+                    text:qsTr("Show in folder"); onClicked:logProblem.text=biz.showLog()
+                }
+                Caption {
+                    id:logProblem; objectName:"logProblem"; visible:!!text
+                    Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:"#ec4646"
+                }
             }
         }
     }

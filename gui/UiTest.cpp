@@ -371,6 +371,68 @@ private Q_SLOTS:
         QCOMPARE(rows.at(2).toMap()["receipt"].toString(),QString("ok"));
     }
 
+    void conversationsStayInHistory()
+    {
+        QTemporaryDir temp;
+        QVERIFY(temp.isValid());
+        Client client;
+        client.user="rooms@example.org";
+        client.loadHistory(); // finds where the history of this account is kept
+        const auto path=client.historyFile;
+        auto *handle=reinterpret_cast<void *>(0x7);
+        const char *focus="conf:sip:rooms@example.org;gruu;opaque=app:conf:focus:id:ONE";
+        const char *focus2="conf:sip:rooms@example.org;gruu;opaque=app:conf:focus:id:TWO";
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Беседа · Анна",nullptr,focus,nullptr,2,0,handle});
+        client.handleExtra({SFB_EV_CHAT_MEMBER,"sip:anna@example.org",nullptr,nullptr,nullptr,1,0,handle});
+        client.append("chat:7","Call ended, 0:40",false,{},"notice");
+        client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,handle});
+        // A rejoined conversation goes on, a new one with the same handle does not get its messages.
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Беседа · Анна",nullptr,nullptr,nullptr,0,0,handle});
+        QCOMPARE(client.messagesFor("chat:7").size(),1);
+        client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,handle});
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Беседа · Ира",nullptr,focus2,nullptr,2,0,handle});
+        QCOMPARE(client.messagesFor("chat:7").size(),0);
+        QCOMPARE(client.selected(),QString("chat:7"));
+        client.append("chat:7","Привет",false);
+        client.saveHistory();
+        client.persist.stop();
+
+        Client next;
+        next.user="rooms@example.org";
+        next.loadHistory();
+        QStringList names;
+        QString past;
+        for (auto it=next.peers.cbegin();it!=next.peers.cend();++it) {
+            QVERIFY(it.key().startsWith("past:"));
+            QVERIFY(it->multi && it->meeting && !it->chat);
+            QCOMPARE(it->items.size(),1);
+            names << it->name;
+            if (it->name.endsWith("Анна")) {
+                past=it.key();
+                QVERIFY(it->members.contains("anna@example.org"));
+                QCOMPARE(it->conferenceKey,QString("rooms@example.org/one"));
+            }
+        }
+        names.sort();
+        QCOMPARE(names,QStringList({"Беседа · Анна","Беседа · Ира"}));
+        QCOMPARE(next.people().size(),2);
+        QVERIFY(!next.personFor(past)["live"].toBool());
+        // The key stays the same from now on, and a deleted conversation is gone.
+        next.saveHistory();
+        next.contact("delete",past,{});
+        QVERIFY(!next.peers.contains(past));
+        next.persist.stop();
+        Client last;
+        last.user="rooms@example.org";
+        last.loadHistory();
+        QCOMPARE(last.peers.size(),1);
+        QCOMPARE(last.peers.firstKey(),next.peers.firstKey());
+        last.persist.stop();
+        // Clients save when they go: nothing is to be left for the next run.
+        for (auto *one:{&client,&next,&last}) one->historyFile.clear();
+        QVERIFY(QFile::remove(path));
+    }
+
     void undeliveredLinesLeaveHistory()
     {
         // Older builds put "not delivered: offline" in the chat as a line of its own.
@@ -385,10 +447,11 @@ private Q_SLOTS:
         };
         QFile file(client.historyFile);
         QVERIFY(file.open(QIODevice::WriteOnly));
-        file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",QVariantMap{{"ivan@example.org",QVariantMap{{"items",items},{"name","Дрюпин Иван"}}}}}}).toJson());
+        file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",QVariantMap{{"ivan@example.org",QVariantMap{{"items",items},{"name","\nДрюпин Иван"}}}}}}).toJson());
         file.close();
         client.loadHistory();
         const auto rows=client.messagesFor("ivan@example.org");
+        QCOMPARE(client.peers["ivan@example.org"].name,QString("Дрюпин Иван"));
         QCOMPARE(rows.size(),3);
         QCOMPARE(rows.at(0).toMap()["receipt"].toString(),QString("failed"));
         QCOMPARE(rows.at(0).toMap()["failure"].toString(),QString("Сообщение для Дрюпин Иван не доставлено: собеседник не в сети"));
@@ -579,7 +642,7 @@ private Q_SLOTS:
         QCOMPARE(results.size(),1);
         QCOMPARE(results.first().toMap()["status"].toInt(),4);
         sfb_event named{};
-        named.kind=SFB_EV_BUDDY_INFO; named.a="sip:zoe@example.org"; named.b="display_name"; named.c="Zoe Z";
+        named.kind=SFB_EV_BUDDY_INFO; named.a="sip:zoe@example.org"; named.b="display_name"; named.c="\nZoe Z";
         client.handle(named);
         QCOMPARE(client.peers["zoe@example.org"].name,QString("Zoe Z"));
         // A disabled account: said in words, no client to look for; a status takes it back.
@@ -593,6 +656,77 @@ private Q_SLOTS:
         client.peers.remove("zoe@example.org"); client.peers.remove("found@example.org");
         client.peers.remove("room@example.org;opaque=app:conf");
         client.directory.clear(); client.active=id;
+        // Reactions: mine waits for the confirmation, theirs finds the message by its text.
+        {
+            client.peers[id].items.clear();
+            client.append(id,"Да",false); client.append(id,"Да",false); client.append(id,"Готово\nуже",true,{},"ok");
+            for (int i=0;i<3;++i) { auto m=client.peers[id].items[i].toMap(); m["date"]=1000+i; client.peers[id].items[i]=m; }
+            const auto at=[&](int i,const char *key){ return client.messagesFor(id).at(i).toMap()[key].toString(); };
+            client.bizlinkUsers.clear();
+            // Another client gets a message; here it is not shown, only the reaction with its fate.
+            client.peers[id].unread=0;
+            client.react(id,1000,"👍","> Bob:\n> Да\n\n👍");
+            QCOMPARE(client.messagesFor(id).size(),3);
+            QCOMPARE(client.peers[id].items.size(),4);
+            QCOMPARE(at(0,"reaction"),QString("👍"));
+            QCOMPARE(at(0,"reactionState"),QString("sending"));
+            QVERIFY(client.info(id,client.peers[id])["preview"].toString().contains("Готово"));
+            client.react(id,1000,"👍","> Bob:\n> Да\n\n👍");   // once is enough
+            QCOMPARE(client.peers[id].items.size(),4);
+            sfb_event fate{};
+            fate.kind=SFB_EV_MESSAGE_ERROR; fate.a="sip:bob@example.org";
+            fate.b="The message for bob@example.org was not delivered: the person is offline";
+            client.handle(fate);
+            QCOMPARE(at(0,"reactionState"),QString("failed"));
+            client.react(id,1000,"👍","> Bob:\n> Да\n\n👍");   // again, in place of the failed one
+            QCOMPARE(client.peers[id].items.size(),4);
+            QCOMPARE(at(0,"reactionState"),QString("sending"));
+            fate.kind=SFB_EV_IM_ACCEPTED; fate.b="MESSAGE";
+            client.handle(fate);
+            QCOMPARE(at(0,"reactionState"),QString("message"));
+            client.peers[id].items.removeLast();
+            { auto m=client.peers[id].items[0].toMap(); m.remove("reaction"); m.remove("reactionState"); client.peers[id].items[0]=m; }
+            client.bizlinkUsers={id};
+            client.react(id,1000,"👍");
+            QCOMPARE(at(0,"reaction"),QString("👍"));
+            QCOMPARE(at(1,"reaction"),QString());
+            QCOMPARE(at(0,"reactionState"),QString("pending"));
+            const auto target=Client::reactionTarget(client.peers[id].items,0);
+            QCOMPARE(target,Client::readMark("Да")+":1:0");
+            sfb_event event{};
+            const auto say=[&](const QString &what,const char *emoji,bool confirm){
+                const auto bytes=what.toUtf8();
+                event.kind=SFB_EV_REACTION; event.a="sip:Bob@example.org"; event.b=bytes.constData(); event.c=emoji; event.n1=confirm;
+                client.handle(event);
+            };
+            say(target,"❤️",true);                     // of an earlier choice
+            QCOMPARE(at(0,"reactionState"),QString("pending"));
+            say(target,"👍",true);
+            QCOMPARE(at(0,"reactionState"),QString("ok"));
+            client.react(id,1000,"");
+            QCOMPARE(at(0,"reaction"),QString());
+            QCOMPARE(at(0,"reactionState"),QString("pending"));
+            // Bob reacts to my message, to his own first "Да", then takes it back.
+            QSignalSpy told(&client,&Client::notification);
+            client.focused=false;
+            say(Client::readMark("Готово уже")+":0:0","🔥",false);
+            QCOMPARE(at(2,"theirReaction"),QString("🔥"));
+            QCOMPARE(told.size(),1);
+            say(Client::readMark("Готово уже")+":0:0","🔥",false);
+            QCOMPARE(told.size(),1);                   // sent again
+            say(Client::readMark("Да")+":1:1","😂",false);
+            QCOMPARE(at(0,"theirReaction"),QString("😂"));
+            QCOMPARE(at(1,"theirReaction"),QString());
+            say(Client::readMark("Готово уже")+":0:0","",false);
+            QCOMPARE(at(2,"theirReaction"),QString());
+            QCOMPARE(told.size(),2);
+            for (const char *bad:{"<b>","текст"," ","👍👍👍👍👍👍👍"}) say(Client::readMark("Да")+":0:1",bad,false);
+            say("junk","👍",false); say(Client::readMark("нет такого")+":0:0","👍",false);
+            QCOMPARE(at(1,"theirReaction"),QString());
+            QCOMPARE(at(2,"theirReaction"),QString());
+            client.focused=true;
+            client.bizlinkUsers.clear();
+        }
         // Group chats have no receipts to mark.
         client.peers["chat:1"].multi=true;
         client.append("chat:1","Всем",true,{},"ok");
@@ -1035,6 +1169,7 @@ private Q_SLOTS:
             QVERIFY(item("reply"+index)->isVisible());
             QVERIFY(item("resend"+index)->x()+item("resend"+index)->width()<=item("reply"+index)->x());
             capture("undelivered");
+            QVERIFY(!item("react"+index)->isVisible());
             const int before=client.messagesFor(client.selected()).size();
             auto resend=item("resend"+index);
             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,resend->mapToScene(resend->boundingRect().center()).toPoint());
@@ -1386,6 +1521,111 @@ private Q_SLOTS:
             QDesktopServices::unsetUrlHandler("file");
             QCOMPARE(receiver.last.toLocalFile(),picture);
         }
+        {
+            // A reaction: the heart next to "quote", a choice, the mark on the bubble.
+            client.append(client.selected(),"Отчёт готов, посмотрите\nпожалуйста",false);
+            const auto last=client.messages().size()-1;
+            const auto row=QString::number(last);
+            const auto reaction=[&]{ return client.messages().at(last).toMap()["reaction"].toString(); };
+            const auto pick=[&](const QString &choice){
+                QTRY_VERIFY(item("messageText"+row) && item("messageText"+row)->isVisible());
+                QTest::qWait(150);
+                auto text=item("messageText"+row);
+                QTest::mouseMove(window,text->mapToScene(text->boundingRect().center()).toPoint());
+                QTRY_VERIFY(item("react"+row)->isVisible());
+                const auto *heart=item("react"+row), *quote=item("reply"+row);
+                QVERIFY(heart->x()>=quote->x()+quote->width() || heart->x()+heart->width()<=quote->x());
+                click(item("react"+row));
+                QTRY_VERIFY(item(choice) && item(choice)->isVisible());
+                QTest::qWait(150);
+            };
+            QVERIFY(!client.messages().at(last).toMap()["mine"].toBool());
+            pick("reactionChoice1");
+            QVERIFY(!item("reactionHint")->isVisible());
+            capture("reaction-picker");
+            click(item("reactionChoice1"));
+            QTRY_COMPARE(reaction(),QString("❤️"));
+            QTRY_VERIFY(item("reaction"+row+"_0") && item("reaction"+row+"_0")->isVisible());
+            capture("reaction");
+            click(item("reaction"+row+"_0"));
+            QTRY_COMPARE(reaction(),QString());
+            // Someone with another client gets a message: not shown here, the draft stays.
+            client.bizlinkUsers.remove(client.selected());
+            Q_EMIT client.peopleChanged();
+            client.setDraft(client.selected(),"черновик");
+            const auto text=client.messages().at(last).toMap()["text"].toString();
+            pick("reactionChoice0");
+            QVERIFY(item("reactionHint")->isVisible());
+            capture("reaction-message");
+            click(item("reactionChoice0"));
+            QTRY_COMPARE(reaction(),QString("👍"));
+            QCOMPARE(client.messages().size(),last+1);
+            const auto sent=client.peers[client.selected()].items.last().toMap()["text"].toString();
+            QVERIFY(sent.startsWith("> ") && sent.contains(text.section('\n',0,0)) && sent.endsWith("\n\n👍"));
+            QTRY_VERIFY(item("reaction"+row+"_0") && item("reaction"+row+"_0")->isVisible());
+            QCOMPARE(client.draft(client.selected()),QString("черновик"));
+            QCOMPARE(input->property("text").toString(),QString("черновик"));
+            capture("reaction-sent");
+            client.setDraft(client.selected(),{});
+            client.bizlinkUsers.insert(client.selected());
+            auto &items=client.peers[client.selected()].items;
+            items.removeLast(); items.removeLast();
+            Q_EMIT client.peopleChanged();
+            Q_EMIT client.messagesChanged();
+        }
+        {
+            // The thread stays at its end whatever arrives, down to the last message's time.
+            auto thread=item("thread");
+            const auto kept=client.peers[client.selected()].items;
+            const auto gap=[&]{
+                return thread->property("originY").toReal()+thread->property("contentHeight").toReal()
+                    +thread->property("bottomMargin").toReal()-thread->height()-thread->property("contentY").toReal();
+            };
+            const QString who=client.selected();
+            const auto atEnd=[&]{ QTest::qWait(120); return qAbs(gap())<1; };
+            const auto picture=[&]{
+                client.append(who,"File sent · BizLink.png",true,{},"ok");
+                auto m=client.peers[who].items.last().toMap();
+                m["fileName"]="BizLink.png"; m["image"]="qrc:/icon_128x128.png"; m["size"]="17 кБ";
+                client.peers[who].items.last()=m;
+                Q_EMIT client.messagesChanged();
+            };
+            // A full history: each new message pushes the oldest one out, the count stays.
+            for (int i=0;i<220;++i) client.append(who,QString("Строка %1").arg(i),i%2);
+            QCOMPARE(client.messages().size(),200);
+            QTRY_VERIFY(atEnd());
+            client.append(who,"у них как цитата будет",false);
+            QTRY_VERIFY2(atEnd(),qPrintable(QString::number(gap())));
+            client.append(who,QString("Длинное сообщение. ").repeated(20),false);
+            QTRY_VERIFY2(atEnd(),qPrintable(QString::number(gap())));
+            picture();
+            QTRY_VERIFY2(atEnd(),qPrintable(QString::number(gap())));
+            // A row that grows afterwards does not leave the end; someone reading above stays there.
+            {
+                auto m=client.peers[who].items.last().toMap();
+                m.remove("image"); m.remove("fileName"); m["text"]=QString("Стало длиннее. ").repeated(60);
+                client.peers[who].items.last()=m;
+                Q_EMIT client.messagesChanged();
+            }
+            QTRY_VERIFY2(atEnd(),qPrintable(QString::number(gap())));
+            QVERIFY(QMetaObject::invokeMethod(thread,"flick",Q_ARG(qreal,0),Q_ARG(qreal,2500)));
+            QTRY_VERIFY(gap()>100 && !thread->property("moving").toBool());
+            QVERIFY(!thread->property("follow").toBool());
+            const auto above=gap();
+            {
+                auto m=client.peers[who].items.last().toMap();
+                m["receipt"]="failed";
+                client.peers[who].items.last()=m;
+                Q_EMIT client.messagesChanged();
+            }
+            QTest::qWait(150);
+            QVERIFY2(gap()>100,qPrintable(QString("%1 %2").arg(above).arg(gap())));
+            client.append(who,"новое",false);
+            QTRY_VERIFY2(atEnd(),qPrintable(QString::number(gap())));
+            client.peers[who].items=kept;
+            Q_EMIT client.messagesChanged();
+            QTest::qWait(200);
+        }
         const auto index=QString::number(client.messages().size());
         const QString message="Встреча в пятницу\nв 15:00, верно?";
         client.append(client.selected(),message,false);
@@ -1606,6 +1846,29 @@ private Q_SLOTS:
             page->setProperty("contentY",page->property("contentHeight").toDouble()-page->height());
             QTest::qWait(50);
             capture("settings-log");
+#if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
+            {
+                // The folder with the log; without a file, the reason in words.
+                const auto file=QDir(logs.path()).filePath("sipe.log");
+                QFile::remove(file); QFile::remove(QDir(logs.path()).filePath("sipe.prev.log"));
+                click(item("showLog"));
+                QTRY_VERIFY(item("logProblem")->isVisible());
+                QCOMPARE(item("logProblem")->property("text").toString(),QString("Журнала пока нет: он появится при входе в учётную запись."));
+                QTest::qWait(50);
+                page->setProperty("contentY",page->property("contentHeight").toDouble()-page->height());
+                QTest::qWait(50);
+                capture("settings-log-missing");
+                QFile log(file);
+                QVERIFY(log.open(QIODevice::WriteOnly)); log.close();
+                UrlReceiver receiver;
+                QDesktopServices::setUrlHandler("file",&receiver,"record");
+                click(item("showLog"));
+                QDesktopServices::unsetUrlHandler("file");
+                QCOMPARE(QDir(receiver.last.toLocalFile()),QDir(logs.path()));
+                QTRY_VERIFY(!item("logProblem")->isVisible());
+                QTest::qWait(50);
+            }
+#endif
             click(protocolLog);
             QTRY_COMPARE(client.settings().value("protocolLog").toBool(),!logging);
             click(protocolLog);

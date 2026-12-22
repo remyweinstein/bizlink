@@ -54,14 +54,23 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   A grey "?" means the client is not known yet. Contacts online whose client is not
   known yet are asked with a silent SIP OPTIONS request, one every 2.5 seconds and
   once per session; opening a contact asks at once.
-- The last 200 messages of each one-to-one conversation and 500 calls are kept
-  in unencrypted local JSON, per profile, in `AppDataLocation/History`. Drafts
-  and group chats are kept in memory. The diagnostic log may contain the names
+- Reactions: point at a message, press the heart and choose an emoji. If the
+  other person uses BizLink, both of you see it on the message itself; click it
+  to take it back. A faded reaction is not confirmed yet: the person is offline
+  or has a version without reactions. It is sent again when they come online
+  (within seven days of the message). The official client and group chats know
+  no reactions: they get an ordinary message with a quote and the emoji, while
+  you see the reaction on the message. It cannot be taken back; a red outline
+  means it was not delivered.
+- The last 200 messages of each conversation, one-to-one or group, and 500
+  calls are kept in unencrypted local JSON, per profile, in
+  `AppDataLocation/History`. Drafts are kept in memory. The diagnostic log may contain the names
   and addresses of the people you talk to.
 - On macOS and Windows the client writes a protocol log for bug reports,
   with passwords and tokens removed: `~/Library/Logs/BizLink/sipe.log` and
   `%LOCALAPPDATA%\BizLink\Logs\sipe.log`. The previous launch is kept as
-  `sipe.prev.log`. Settings → Protocol log switches it off.
+  `sipe.prev.log`. Settings → Protocol log switches it off and
+  has a button that shows the folder.
 
 ## Certificates
 

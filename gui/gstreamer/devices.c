@@ -1,26 +1,30 @@
 // GStreamer devices for the SIPE media streams. GPLv2+
+#ifndef SFB_TEST_DEVICES
+#include "sfb-private.h"
+#endif
 #include "devices.h"
 #include "sfb-audio.h"
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+#include "wavein.h"
+#endif
 #include <gst/app/gstappsink.h>
 #include <gst/app/gstappsrc.h>
 #include <gst/video/video.h>
 #include <string.h>
-#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
-#include "sipe-common.h"
-#include "sipe-backend.h"
-#endif
 #ifdef HAVE_PORTAL
 #include <libportal/portal.h>
 #include <unistd.h>
 #endif
 
 #ifdef SFB_TEST_DEVICES
-#define AUDIO_IN "audiotestsrc is-live=true"
+// The first two fail like a busy or forbidden microphone: at once and later.
+#define AUDIO_IN "filesrc location=/nonexistent/microphone","audiotestsrc is-live=true ! identity error-after=1","audiotestsrc is-live=true"
 #define AUDIO_OUT "fakesink signal-handoffs=true"
 #define VIDEO_IN "videotestsrc is-live=true"
 #else
 #ifdef _WIN32
-#define AUDIO_IN "wasapi2src"
+// One interface may refuse the microphone that another opens.
+#define AUDIO_IN "wasapi2src","wasapisrc"   // then wavein.c
 #define AUDIO_OUT "wasapisink"
 #else
 #define AUDIO_IN "autoaudiosrc"
@@ -29,6 +33,8 @@
 #define VIDEO_IN "autovideosrc"
 #endif
 #define VIDEO_OUT "video/x-raw,format=BGRA ! appsink name=decoded drop=true max-buffers=1 async=false"
+
+static const char *const microphones[]={AUDIO_IN};
 
 static void report_audio_error(const char *message)
 {
@@ -73,12 +79,16 @@ static gboolean start(GstElement *p,GCallback cb,gpointer ctx)
 struct sfb_audio {
     GstElement *capture,*playback,*play;
     guint capture_watch,playback_watch;
+    unsigned rate,microphone;   // microphone: the next one of microphones[] to try
     sfb_audio_capture_cb send;
     void *ctx;
     gint muted;
     gsize length,filled;
 #if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
     gboolean logged_capture;
+    struct wave_in *wave;
+    unsigned wave_frames;
+    int wave_peak;
 #endif
     int16_t pcm[SFB_AUDIO_MAX_FRAME];
 };
@@ -114,6 +124,31 @@ static GstFlowReturn audio_sample(GstAppSink *sink,struct sfb_audio *a)
     return GST_FLOW_OK;
 }
 
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+// Why Windows refused the device: its error code is only in GStreamer's own log.
+static gint device_lines;
+static void device_log(GstDebugCategory *category,GstDebugLevel level,const gchar *file,const gchar *function,
+                       gint line,GObject *object,GstDebugMessage *message,gpointer data)
+{
+    (void) file; (void) line; (void) object; (void) data;
+    const char *name=gst_debug_category_get_name(category);
+    if (level>GST_LEVEL_WARNING || (!strstr(name,"wasapi") && !strstr(name,"directsound"))) return;
+    if (g_atomic_int_add(&device_lines,1)<40)
+        SIPE_LOG_WARNING("GStreamer: %s %s: %s",name,function,gst_debug_message_get(message));
+}
+static void log_devices(void)
+{
+    static gboolean added;
+    g_atomic_int_set(&device_lines,0);
+    if (added) return;
+    added=TRUE;
+    gst_debug_set_active(TRUE);
+    gst_debug_set_threshold_for_name("*wasapi*",GST_LEVEL_WARNING);
+    gst_debug_set_threshold_for_name("*directsound*",GST_LEVEL_WARNING);
+    gst_debug_add_log_function(device_log,NULL,NULL);
+}
+#endif
+
 static gboolean audio_message(GstBus *bus,GstMessage *message,gpointer direction)
 {
     (void) bus;
@@ -148,37 +183,128 @@ static guint watch_audio(GstElement *pipe,const char *direction)
     return watch;
 }
 
+#ifdef SFB_TEST_DEVICES
+static gint microphoneProblems;
+static void microphone_problem(void) { g_atomic_int_inc(&microphoneProblems); }
+#else
+static sfb_client *current;
+static void microphone_problem(void)
+{
+    if (current)
+        sfb_emit(current,SFB_EV_NOTIFY_ERROR,"No access to the microphone",
+                 "The other person does not hear you. Check the microphone in the system sound and privacy settings.",
+                 NULL,NULL,0,0,NULL);
+}
+#endif
+
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+static void wave_frame(void *ctx,const int16_t *pcm,size_t samples)
+{
+    struct sfb_audio *a=ctx;
+    // A blocked microphone may "work" and give silence: the level tells it apart.
+    if (a->wave_frames<=250) {
+        for (size_t i=0;i<samples;++i) a->wave_peak=MAX(a->wave_peak,ABS((int)pcm[i]));
+        if (++a->wave_frames==250) SIPE_LOG_INFO("waveIn: peak level %d in the first 5 s",a->wave_peak);
+    }
+    if (g_atomic_int_get(&a->muted)) {
+        static const int16_t silence[SFB_AUDIO_MAX_FRAME];
+        pcm=silence;
+    }
+    a->send(a->ctx,pcm,samples);
+}
+static void wave_log(void *ctx,const char *text) { (void) ctx; SIPE_LOG_INFO("%s",text); }
+static gboolean wave_lost_idle(gpointer unused) { (void) unused; microphone_problem(); return G_SOURCE_REMOVE; }
+static void wave_lost(void *ctx)
+{
+    wave_log(ctx,"waveIn: the microphone is gone");
+    g_idle_add(wave_lost_idle,NULL);
+}
+#endif
+
+static gboolean capture_message(GstBus *bus,GstMessage *message,gpointer ctx);
+
+static void close_microphone(struct sfb_audio *a)
+{
+    if (a->capture_watch) g_source_remove(a->capture_watch);
+    a->capture_watch=0;
+    stop(a->capture);
+    a->capture=NULL;
+    a->filled=0;
+}
+
+// Opens the next microphone source that starts. It may still fail later: see capture_message.
+static void open_microphone(struct sfb_audio *a)
+{
+    while (a->microphone<G_N_ELEMENTS(microphones)) {
+        const char *source=microphones[a->microphone++];
+        char *desc=g_strdup_printf("%s ! audioconvert ! audioresample ! "
+            "audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=%u ! "
+            "appsink name=capture emit-signals=true sync=false",source,a->rate);
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+        SIPE_LOG_INFO("GStreamer: microphone through %s",source);
+        a->logged_capture=FALSE;
+#endif
+        a->capture=pipeline(desc);
+        g_free(desc);
+        if (a->capture) {
+            GstBus *bus=gst_element_get_bus(a->capture);
+            a->capture_watch=gst_bus_add_watch(bus,capture_message,a);
+            gst_object_unref(bus);
+        }
+        if (start(a->capture,G_CALLBACK(audio_sample),a)) return;
+        close_microphone(a);
+    }
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    static const struct wave_in_calls calls={wave_frame,wave_log,wave_lost};
+    a->wave_frames=0; a->wave_peak=0;
+    if (!a->wave) a->wave=wave_in_open(a->rate,&calls,a);
+    if (a->wave) return;
+#endif
+    // The call goes on: the other person is still heard.
+    microphone_problem();
+}
+
+static gboolean capture_message(GstBus *bus,GstMessage *message,gpointer ctx)
+{
+    struct sfb_audio *a=ctx;
+    audio_message(bus,message,"microphone");
+    if (GST_MESSAGE_TYPE(message)!=GST_MESSAGE_ERROR) return G_SOURCE_CONTINUE;
+    a->capture_watch=0;   // this watch ends with the return below
+    close_microphone(a);
+    open_microphone(a);
+    return G_SOURCE_REMOVE;
+}
+
 struct sfb_audio *sfb_audio_start(unsigned rate,sfb_audio_capture_cb cb,void *ctx,const char **err)
 {
     struct sfb_audio *a=g_new0(struct sfb_audio,1);
-    a->send=cb; a->ctx=ctx; a->length=rate/50*2;
-    char *capture=g_strdup_printf(AUDIO_IN " ! audioconvert ! audioresample ! "
-        "audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=%u ! "
-        "appsink name=capture emit-signals=true sync=false",rate);
+    a->send=cb; a->ctx=ctx; a->length=rate/50*2; a->rate=rate;
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    log_devices();
+#endif
     char *playback=g_strdup_printf("appsrc name=play is-live=true format=time do-timestamp=true max-buffers=10 "
         "leaky-type=downstream caps=audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=%u ! "
         "audioconvert ! audioresample ! " AUDIO_OUT " name=audioOutput sync=false async=false",rate);
-    a->capture=pipeline(capture);
     a->playback=pipeline(playback);
-    g_free(capture);
     g_free(playback);
     if (a->playback) a->play=gst_bin_get_by_name(GST_BIN(a->playback),"play");
-    a->capture_watch=watch_audio(a->capture,"microphone");
     a->playback_watch=watch_audio(a->playback,"speakers");
-    if (a->length>sizeof(a->pcm) || !start(a->playback,NULL,NULL) ||
-        !start(a->capture,G_CALLBACK(audio_sample),a)) {
+    if (a->length>sizeof(a->pcm) || !start(a->playback,NULL,NULL)) {
         *err="GStreamer: could not open the sound device";
         sfb_audio_stop(a);
         return NULL;
     }
+    open_microphone(a);
     return a;
 }
 void sfb_audio_stop(struct sfb_audio *a)
 {
     if (!a) return;
-    if (a->capture_watch) g_source_remove(a->capture_watch);
+    close_microphone(a);
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    wave_in_close(a->wave);
+#endif
     if (a->playback_watch) g_source_remove(a->playback_watch);
-    stop(a->capture);
     stop(a->playback);
     if (a->play) gst_object_unref(a->play);
     g_free(a);
@@ -204,7 +330,9 @@ struct video {
 };
 static GMutex lock;
 static GHashTable *streams;
+#ifdef SFB_TEST_DEVICES
 static sfb_client *current;
+#endif
 
 static GstFlowReturn video_sample(GstAppSink *sink,struct video *v)
 {

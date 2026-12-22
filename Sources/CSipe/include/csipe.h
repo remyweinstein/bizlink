@@ -65,6 +65,8 @@ typedef enum {
 	SFB_EV_READ,             /* a = peer (BizLink), b = mark of the last message of ours it has read */
 	SFB_EV_CLIENT,           /* a = peer, n1 = its client: 1 BizLink, 2 SkyWork Business, 3 Skype for Business, 0 another;
 	                          * n2 = 1 judging by the status only */
+	SFB_EV_REACTION,         /* a = peer (BizLink), b = the message, as given to sfb_reaction, c = emoji ("" = taken back),
+	                          * n1 = 1 the peer confirms our reaction / 0 its own */
 #endif
 } sfb_event_kind;
 
@@ -125,6 +127,11 @@ void sfb_typing(sfb_client *c, const char *who, bool typing);
 /* Tell a peer what we have read: "last" marks its newest message we saw.
  * Rides on a typing notice (with the real typing state), which other clients read as such. */
 void sfb_read_receipt(sfb_client *c, const char *who, bool typing, const char *last);
+/* A reaction to a message ("" takes it back), or the confirmation of a received one.
+ * Rides on a typing notice too. With no conversation open it only opens one: send
+ * again until SFB_EV_REACTION confirms it. */
+void sfb_reaction(sfb_client *c, const char *who, bool typing, const char *message,
+		  const char *emoji, bool confirm);
 
 void sfb_buddy_add(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_remove(sfb_client *c, const char *uri, const char *group);
@@ -137,6 +144,10 @@ void sfb_buddy_probe(sfb_client *c, const char *uri);
 void sfb_poll_status(sfb_client *c, const char *uris);
 /* Write a line to the debug log (~/Library/Logs/BizLink/sipe.log), from the UI layer. */
 void sfb_log(const char *text);
+/* The folder of sipe.log and sipe.prev.log (UTF-8), NULL where no file is written. */
+const char *sfb_log_dir(void);
+/* Why the log could not be opened the last time (errno), 0 if it was. */
+int sfb_log_error(void);
 /* The protocol log (sipe.log and the lines in SFB_EV_LOG) on or off, also while signed in
  * (sfb_config.debug sets the initial state). */
 void sfb_set_debug(int on);

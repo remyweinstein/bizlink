@@ -20,7 +20,7 @@ DropArea {
         loadingDraft=false
     }
     property string loadedPeer:""
-    ThreadModel { id:threadModel }
+    ThreadModel { id:threadModel; onArrived:Qt.callLater(thread.end) }
     function loadThread() {
         const rows=biz.messagesFor(peerId)
         // Same chat: update rows in place, so the thread does not flash on every message.
@@ -32,7 +32,7 @@ DropArea {
         typing.stop(); chat.quote=null; chat.searching=false; query.clear()
         syncDraft()
         loadThread()
-        Qt.callLater(thread.positionViewAtEnd)
+        Qt.callLater(thread.end)
     }
     onPeerIdChanged: if (compose) loadPeer()
     Component.onCompleted: loadPeer()
@@ -43,6 +43,38 @@ DropArea {
         contentItem:Image { autoTransform:true; source:viewer.imageUrl; asynchronous:true; fillMode:Image.PreserveAspectFit; sourceSize.width:2048; sourceSize.height:2048 }
         IconButton { anchors.right:parent.right; glyph:"close"; tip:qsTr("Close"); onClicked:viewer.close() }
         onClosed:imageUrl=""
+    }
+    Popup {
+        id:reactions; objectName:"reactionPicker"
+        property var message:({})
+        readonly property var choices:["👍","❤️","😂","😮","😢","🙏","👏","🔥"]
+        x:(parent?(parent.width-width)/2:0); y:-height-4; margins:6; padding:5; focus:true
+        background:Rectangle { radius:14; color:win.dark?"#fa343435":"#faf8f7f7"; border.width:1; border.color:win.dark?"#55ffffff":"#36000000" }
+        contentItem:Column {
+            spacing:3
+            Row {
+                Repeater {
+                    model:reactions.choices
+                    AbstractButton {
+                        id:choice
+                        required property string modelData
+                        required property int index
+                        objectName:"reactionChoice"+index
+                        readonly property bool chosen:reactions.message.reaction===modelData
+                        width:34; height:34; hoverEnabled:true
+                        Accessible.name:modelData
+                        background:Rectangle { radius:10; color:choice.chosen?"#40007aff":choice.hovered || choice.visualFocus?"#30888888":"transparent" }
+                        contentItem:Item { Caption { anchors.centerIn:parent; text:choice.modelData; font.pixelSize:20 } }
+                        onClicked:{ const message=reactions.message; reactions.close(); chat.react(message,modelData) }
+                    }
+                }
+            }
+            Caption {
+                objectName:"reactionHint"; visible:!chat.person.bizlink; width:34*reactions.choices.length; wrapMode:Text.Wrap
+                horizontalAlignment:Text.AlignHCenter; font.pixelSize:10; color:win.sub
+                text:qsTr("The other side gets a message with a quote")
+            }
+        }
     }
     function canTakeFiles(urls) { return biz.data.media && !chat.person.multi && !chat.person.audioConference && urls.length===1 }
     // Report the copy back to the system: an unaccepted drop makes macOS slide the file back.
@@ -74,7 +106,7 @@ ColumnLayout {
     property var quote:null
     function send() {
         if(!compose.text.trim()) return
-        const prefix=quote ? "> "+quote.author+":\n> "+quote.text.replace(/\n/g,"\n> ")+"\n\n" : ""
+        const prefix=quote ? quoted(quote) : ""
         if(biz.send(dropZone.peerId,prefix+compose.text)) { quote=null; compose.clear(); compose.forceActiveFocus() }
     }
     function splitQuote(text) {
@@ -86,9 +118,20 @@ ColumnLayout {
     }
     function reply(row,selection) {
         const excerpt=selection || splitQuote(row.text).body || row.text
-        quote={author:row.author||(row.mine?biz.data.name:person.title),
-               text:excerpt.replace(/\r\n?|\u2028|\u2029/g,"\n")}
+        quote=quoteOf(row,excerpt)
         compose.forceActiveFocus()
+    }
+    function quoteOf(row,excerpt) {
+        return {author:row.author||(row.mine?biz.data.name:person.title),
+                text:excerpt.replace(/\r\n?|\u2028|\u2029/g,"\n")}
+    }
+    function quoted(quote) { return "> "+quote.author+":\n> "+quote.text.replace(/\n/g,"\n> ")+"\n\n" }
+    // Other clients and group chats know no reactions: they get a message, the
+    // emoji under a quote. Here the reaction is on the message either way.
+    function react(row,emoji) {
+        const text=splitQuote(row.text).body || row.text
+        biz.react(dropZone.peerId,row.date,person.bizlink && row.reaction===emoji?"":emoji,
+                  quoted(quoteOf(row,text.length>200?text.slice(0,200)+"…":text))+emoji)
     }
     Connections {
         target:biz
@@ -118,8 +161,8 @@ ColumnLayout {
             }
             Caption { Layout.fillWidth:true; text:chat.person.audioConference?qsTr("Call log"):chat.person.multi?qsTr("%n participant(s)","",(chat.person.members||[]).length):chat.person.typing?qsTr("Typing…"):chat.person.fields?.disabled?qsTr("Account disabled"):win.activity(chat.person.status); color:win.sub; font.pixelSize:10 }
         }
-        IconButton { visible:!chat.person.audioConference; glyph:"team"; iconSize:27; tip:qsTr("Add a participant"); onClicked:chat.person.multi?page.prompt("invite",qsTr("Invite a participant"),""):page.prompt("new",qsTr("Create a group chat?"),"") }
-        IconButton { visible:!chat.person.audioConference; glyph:"call"; tip:qsTr("Audio call"); enabled:!!biz.data.media; onClicked:biz.media(chat.person.multi?"conference":"audio",dropZone.peerId) }
+        IconButton { visible:!chat.person.audioConference && (!chat.person.multi || !!chat.person.live); glyph:"team"; iconSize:27; tip:qsTr("Add a participant"); onClicked:chat.person.multi?page.prompt("invite",qsTr("Invite a participant"),""):page.prompt("new",qsTr("Create a group chat?"),"") }
+        IconButton { visible:!chat.person.audioConference && (!chat.person.multi || !!chat.person.live); glyph:"call"; tip:qsTr("Audio call"); enabled:!!biz.data.media; onClicked:biz.media(chat.person.multi?"conference":"audio",dropZone.peerId) }
         IconButton { visible:!chat.person.audioConference; glyph:"screen"; tip:qsTr("Share the screen"); enabled:!!biz.data.media && !chat.person.multi; onClicked:page.pickScreen(dropZone.peerId,qsTr("Share the screen with %1").arg(chat.person.title)) }
         IconButton { visible:!chat.person.audioConference; glyph:"video"; iconSize:21; tip:qsTr("Video call"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.media("video",dropZone.peerId) }
     }
@@ -144,23 +187,32 @@ ColumnLayout {
     ListView {
         id:thread; objectName:"thread"; anchors.fill:parent; clip:true; spacing:8
         // Transfers float over the bottom of the thread, so the wallpaper stays put.
-        topMargin:8; bottomMargin:transfers.visible?transfers.height+16:8; ScrollBar.vertical:ScrollBar {}
+        topMargin:8; bottomMargin:transfers.visible?transfers.height+16:8; ScrollBar.vertical:ScrollBar { onPressedChanged:thread.follow=!pressed && thread.nearEnd() }
         onBottomMarginChanged:Qt.callLater(end)
         model:query.text?dropZone.threadMessages.filter(m=>m.text.toLowerCase().includes(query.text.toLowerCase())):threadModel
         // positionViewAtEnd stops at the last row and leaves it under the
         // transfers floating over the bottom margin: scroll the margin in too.
         function end() {
             if (query.text) return
+            follow=true
             forceLayout(); positionViewAtEnd()
             contentY=Math.max(originY-topMargin, originY+contentHeight+bottomMargin-height)
         }
+        // At the end it stays there when a row grows later (a picture, a quote);
+        // someone reading above is left alone.
+        property bool follow:true
+        function nearEnd() { return contentY+height>=originY+contentHeight+bottomMargin-30 }
+        onMovementStarted:follow=false
+        onMovementEnded:follow=nearEnd()
+        onContentHeightChanged:if(follow && !moving) Qt.callLater(end)
         onCountChanged:Qt.callLater(end)
         onWidthChanged:Qt.callLater(end)
-        onHeightChanged:if(atYEnd || compose.activeFocus) Qt.callLater(end)
+        onHeightChanged:if(follow || atYEnd || compose.activeFocus) Qt.callLater(end)
         // In the main window the wallpaper is behind the whole window; a call window has its own.
         Wallpaper { parent:thread; anchors.fill:parent; z:-1; objectName:"threadWallpaper"; visible:(!!theme || custom) && !dropZone.glass }
         delegate:Item {
             id:row
+            readonly property int rowIndex:index
             width:thread.width
             property var m:model.message!==undefined?model.message:modelData
             property bool attachment:!!m.file || !!m.image
@@ -256,6 +308,7 @@ ColumnLayout {
             }
             // The time, and for my delivered messages a tick: two ticks one inside the other once read.
             Row {
+                id:stamp
                 visible:!row.m.notice; y:bubble.y+bubble.height+3; x:row.m.mine?bubble.x+bubble.width-width:bubble.x
                 spacing:3
                 readonly property color ink:row.m.receipt==="failed"?"#ff3b30":win.chatColors?win.sub:win.muted
@@ -296,6 +349,41 @@ ColumnLayout {
                 glyph:"reply"; tip:qsTr("Quote"); focusPolicy:Qt.TabFocus
                 x:row.m.mine?bubble.x-32-(row.failed?25:0):bubble.x+bubble.width+2; y:bubble.y
                 onClicked:chat.reply(row.m,body.selectedText)
+            }
+            IconButton {
+                id:heart; objectName:"react"+index
+                visible:!row.m.notice && !row.failed && !chat.person.audioConference && biz.state==="online" && (over.hovered || (reactions.opened && reactions.parent===heart))
+                glyph:"heart"; tip:qsTr("React"); focusPolicy:Qt.TabFocus
+                x:row.m.mine?bubble.x-62:bubble.x+bubble.width+32; y:bubble.y
+                onClicked:{ reactions.message=row.m; reactions.parent=heart; reactions.open() }
+            }
+            // Reactions sit on the lower edge of the bubble, away from the time.
+            Row {
+                objectName:"reactions"+index; visible:!row.m.notice; spacing:3; y:bubble.y+bubble.height-5
+                x:row.m.mine?Math.min(bubble.x+6,stamp.x-width-6):Math.max(bubble.x+bubble.width-width-6,stamp.x+stamp.width+6)
+                Repeater {
+                    model:Array.from(new Set([row.m.theirReaction,row.m.reaction].filter(e=>!!e)))
+                    AbstractButton {
+                        id:chip
+                        objectName:"reaction"+row.rowIndex+"_"+index
+                        required property string modelData
+                        required property int index
+                        readonly property bool own:row.m.reaction===modelData
+                        readonly property bool both:own && row.m.theirReaction===modelData
+                        readonly property bool waiting:own && !both && (row.m.reactionState==="pending" || row.m.reactionState==="sending")
+                        readonly property bool failed:own && row.m.reactionState==="failed"
+                        width:label.implicitWidth+12; height:20; opacity:waiting?.55:1
+                        background:Rectangle { radius:10; color:win.dark?"#3a3a3c":"white"; border.width:1; border.color:chip.failed?"#ff3b30":chip.own?win.blue:win.line }
+                        contentItem:Item { Caption { id:label; anchors.centerIn:parent; textFormat:Text.PlainText; text:chip.modelData+(chip.both?" 2":""); font.pixelSize:12; color:win.ink } }
+                        Accessible.name:chip.modelData
+                        ToolTip.delay:400; ToolTip.visible:hovered
+                        ToolTip.text:failed?qsTr("Not delivered. Click to send again")
+                            :row.m.reactionState==="sending" && waiting?qsTr("Sending")
+                            :waiting?qsTr("Not confirmed yet: the person is offline or has an older BizLink")
+                            :both?qsTr("You and %1").arg(chat.person.title||""):own?(chat.person.bizlink?qsTr("Your reaction. Click to remove it"):qsTr("Your reaction. Sent as a message, it cannot be taken back")):(chat.person.title||"")
+                        onClicked:chat.react(row.m,modelData)
+                    }
+                }
             }
             IconButton {
                 objectName:"resend"+index; visible:row.failed && over.hovered && biz.state==="online"

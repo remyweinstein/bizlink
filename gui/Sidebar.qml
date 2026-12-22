@@ -264,7 +264,7 @@ Item {
                         id:chatMenu; objectName:"chatMenu"+index; width:200
                         MenuCommand { text:qsTr("Open"); onTriggered:{ page.details=false; biz.select(p.uri) } }
                         MenuCommand {
-                            objectName:"leaveChat"+index; visible:!!p.multi; height:visible?24:0
+                            objectName:"leaveChat"+index; visible:!!p.multi && !!p.live; height:visible?24:0
                             text:qsTr("Leave the chat"); onTriggered:page.prompt("leave",qsTr("Leave the chat?"),"",p.uri)
                         }
                         MenuCommand {

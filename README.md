@@ -26,6 +26,8 @@ affiliated with Microsoft.
   (sent as `*bold*`, `_italic_`, `__underline__`, `~strikethrough~`)
 - Delivered and read marks: real read receipts between BizLink users; with the
   official client a message counts as read once the person answers or types
+- Reactions to messages: on the message itself between BizLink users, others
+  get a message with a quote and the emoji
 - A folder of your choice for received files
 - Contacts, groups, address book search, contact cards
 - Presence: your own status and note, contact statuses including "On the phone"
@@ -53,7 +55,8 @@ Ready-made builds are in [Releases](../../releases/latest).
 | Ubuntu 24.04 x64 | `bizlink_<version>_amd64.deb` | `sudo apt install ./bizlink_<version>_amd64.deb`. Qt, GStreamer and the TLS module come from the Ubuntu repositories. |
 
 Windows may show a SmartScreen warning because the build is not signed:
-click "More info" → "Run anyway".
+click "More info" → "Run anyway". See the
+[Code signing policy](docs/code-signing.md).
 
 To try the demo mode without a server, start the client with `--demo`
 or press Ctrl+D (⌘D on a Mac) on the sign-in screen.
@@ -111,7 +114,7 @@ login (`DOMAIN\user`), using NTLM or TLS-DSK.
 ### Where are my password and messages stored?
 
 A remembered password is kept in Keychain, Windows Credential Manager or Secret
-Service on Linux. The last 200 messages of each one-to-one chat and 500 calls are
+Service on Linux. The last 200 messages of each chat and 500 calls are
 kept on your computer in JSON files that are **not encrypted**. More in
 [Using BizLink](docs/usage.md).
 
@@ -138,6 +141,7 @@ Contacts, replies, calls and meetings are simulated on your computer.
 - [Using BizLink](docs/usage.md): sign-in, chats, files, meetings, logs, updates
 - [Building](docs/building.md): macOS, Ubuntu and Windows, tests, source layout
 - [Console clients](docs/cli.md): `sfb-cli` and the `sfb-smoke` connection check
+- [Code signing policy](docs/code-signing.md) and privacy
 
 ## Licence
 

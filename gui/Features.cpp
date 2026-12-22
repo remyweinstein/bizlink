@@ -1,6 +1,7 @@
 // Desktop features shared by the Qt platforms. GPLv2+
 #include "Client.h"
 #include "Calendar.h"
+#include <QUuid>
 #include <QClipboard>
 #include <QFileDialog>
 #include <QStandardPaths>
@@ -427,6 +428,7 @@ void Client::contact(QString action,QString id,QString groupName)
         if (!peers.contains(id)) return;
         auto &p=peers[id];
         p.items.clear(); p.draft.clear(); p.order=0; p.unread=0;
+        if (p.multi && !p.chat && !offlineDemo) peers.remove(id);   // finished: nothing is left of it
         if (active==id) { active.clear(); Q_EMIT selectedChanged(); Q_EMIT messagesChanged(); }
         saveHistory();
         Q_EMIT peopleChanged();
@@ -496,6 +498,7 @@ void Client::group(QString action, QString id,QString value)
         if (p.chat && client) sfb_chat_leave(client,p.chat);
         if (active==id) { active.clear(); Q_EMIT selectedChanged(); Q_EMIT messagesChanged(); }
         peers.remove(id);
+        saveSoon();
     }
     Q_EMIT peopleChanged();
 }
@@ -546,6 +549,7 @@ void Client::handleExtra(const sfb_event &e)
     case SFB_EV_READ:
         if (peers.contains(id)) markRead(id,b.isEmpty()?QStringLiteral("-"):b);
         return;
+    case SFB_EV_REACTION: reactionEvent(id,b,c,e.n1); return;
     case SFB_EV_CLIENT:
         if (id==user || (bizlinkUsers.contains(id)==(e.n1==1) && skyworkUsers.contains(id)==(e.n1==2)
                          && skypeUsers.contains(id)==(e.n1==3))) return;
@@ -563,8 +567,8 @@ void Client::handleExtra(const sfb_event &e)
         break;
     case SFB_EV_BUDDY_INFO:
         peers[id].fields[b]=c;
-        if (id==user && b=="display_name") ownName=c;
-        else if (b=="display_name" && peers[id].name.isEmpty()) peers[id].name=c;
+        if (id==user && b=="display_name") ownName=c.simplified();
+        else if (b=="display_name" && peers[id].name.isEmpty()) peers[id].name=c.simplified();
         break;
     case SFB_EV_PHOTO: {
         const auto source=avatarSource(b);
@@ -577,7 +581,7 @@ void Client::handleExtra(const sfb_event &e)
     case SFB_EV_SEARCH_RESULT:
         if (e.n1==searchToken && !id.isEmpty()) {
             auto &p=peers[id];
-            if (!b.isEmpty()) p.name=b;
+            if (!b.trimmed().isEmpty()) p.name=b.simplified();
             p.fields["company"]=c;
             directory.append(info(id,p));
             asking.start(300);
@@ -587,6 +591,9 @@ void Client::handleExtra(const sfb_event &e)
     case SFB_EV_ASK: requests[key]=e.ptr; Q_EMIT question(key,a,b,c); break;
     case SFB_EV_ASK_CLOSE: requests.remove(key); Q_EMIT questionClosed(key); break;
     case SFB_EV_CHAT_OPEN: {
+        // A new conversation (it has an address, a rejoined one does not) may get
+        // the handle of a finished one.
+        if (!c.isEmpty() && peers.contains(room) && !peers[room].chat && !peers[room].items.isEmpty()) archiveRoom(room);
         auto &p=peers[room];
         bool fresh=!p.chat;
         p.multi=true; p.chat=e.ptr;
@@ -657,6 +664,15 @@ void Client::saveSoon()
     if (!offlineDemo && !historyFile.isEmpty() && !persist.isActive()) persist.start(500);
 }
 
+void Client::archiveRoom(const QString &room)
+{
+    const auto past="past:"+QUuid::createUuid().toString(QUuid::WithoutBraces);
+    peers.insert(past,peers.take(room));
+    for (auto &call:calls) if (call.value("chat").toString()==room) call["chat"]=past;
+    for (auto &chat:callRooms) if (chat==room) chat=past;
+    if (active==room) { active=past; Q_EMIT selectedChanged(); }
+}
+
 void Client::saveHistory()
 {
     if (historyFile.isEmpty() || offlineDemo) return;
@@ -671,8 +687,15 @@ void Client::saveHistory()
         }
     };
     for (auto it=peers.cbegin();it!=peers.cend();++it) {
-        if (it->multi || it->items.isEmpty()) continue;
-        threads[it.key()]=QVariantMap{{"items",it->items},{"name",it->name},{"order",it->order}};
+        if (it->items.isEmpty()) continue;
+        QVariantMap row{{"items",it->items},{"name",it->name},{"order",it->order}};
+        if (it->multi) {
+            row["multi"]=true;
+            row["meeting"]=it->meeting;
+            row["conference"]=it->conferenceKey;
+            row["members"]=QStringList(it->members.values());
+        }
+        threads[it.key()]=row;
         storeTitle(it.key());
     }
     for (const auto &call:recentCalls) storeTitle(call.toMap().value("uri").toString());
@@ -770,8 +793,14 @@ void Client::loadHistory()
     bool repaired=false;
     for (auto it=threads.cbegin();it!=threads.cend();++it) {
         auto row=it.value().toMap();
-        auto &p=peers[it.key()];
-        p.name=row["name"].toString();
+        const bool multi=row["multi"].toBool();
+        auto &p=peers[multi && it.key().startsWith("chat:")?"past:"+QUuid::createUuid().toString(QUuid::WithoutBraces):it.key()];
+        p.multi=multi;
+        p.meeting=row["meeting"].toBool();
+        p.conferenceKey=row["conference"].toString();
+        const auto members=row["members"].toStringList();
+        p.members=QSet<QString>(members.cbegin(),members.cend());
+        p.name=row["name"].toString().simplified();   // 0.8.2 kept line breaks
         p.items=row["items"].toList();
         p.order=row["order"].toLongLong();
         sequence=qMax(sequence,p.order);

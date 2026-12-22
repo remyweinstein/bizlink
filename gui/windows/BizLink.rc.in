@@ -1,0 +1,27 @@
+#include <winver.h>
+1 ICON "@CMAKE_CURRENT_SOURCE_DIR@/windows/BizLink.ico"
+1 VERSIONINFO
+FILEVERSION @BIZLINK_VERSION_COMMAS@,0
+PRODUCTVERSION @BIZLINK_VERSION_COMMAS@,0
+FILEOS VOS_NT_WINDOWS32
+FILETYPE VFT_APP
+BEGIN
+    BLOCK "StringFileInfo"
+    BEGIN
+        BLOCK "040904B0"
+        BEGIN
+            VALUE "ProductName", "BizLink"
+            VALUE "FileDescription", "BizLink"
+            VALUE "CompanyName", "BizLink open-source project"
+            VALUE "LegalCopyright", "GPL-2.0-or-later"
+            VALUE "OriginalFilename", "BizLink.exe"
+            VALUE "InternalName", "BizLink"
+            VALUE "FileVersion", "@BIZLINK_VERSION@"
+            VALUE "ProductVersion", "@BIZLINK_VERSION@"
+        END
+    END
+    BLOCK "VarFileInfo"
+    BEGIN
+        VALUE "Translation", 0x409, 1200
+    END
+END

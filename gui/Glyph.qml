@@ -30,6 +30,7 @@ Item {
         sun:"M17 12 A5 5 0 1 1 7 12 A5 5 0 1 1 17 12 M12 1 V4 M12 20 V23 M1 12 H4 M20 12 H23 M4 4 L6 6 M18 18 L20 20 M4 20 L6 18 M18 6 L20 4",
         moon:"M19 18 A10 10 0 0 1 7 3 A10 10 0 1 0 19 18Z",
         log:"M10 21 H5 V3 H18 V12 M8 7 H15 M8 10 H15 M19 17 A4 4 0 1 1 11 17 A4 4 0 1 1 19 17 M18 20 L21 23",
+        heart:"M12 20.5 C5 15.5 2.5 12 2.5 8.5 A5 5 0 0 1 12 6.5 A5 5 0 0 1 21.5 8.5 C21.5 12 19 15.5 12 20.5 Z",
         reply:"M10 5 L3 11 L10 17 V13 Q17 13 21 20 Q21 9 10 9 Z",
         unknown:"M12 1 A11 11 0 1 1 12 23 A11 11 0 1 1 12 1 Z M9.9 9.3 L10.0 8.6 L10.1 8.1 L10.3 7.8 L10.6 7.6 L10.9 7.4 L11.4 7.2 L12.0 7.2 L12.7 7.3 L13.2 7.4 L13.6 7.6 L13.8 7.9 L14.0 8.2 L14.2 8.5 L14.2 8.8 L14.1 9.2 L13.8 9.6 L13.3 10.1 L12.5 10.7 L11.7 11.6 L11.0 12.8 L10.7 14.2 L13.3 14.6 L13.4 13.7 L13.7 13.2 L14.3 12.7 L15.0 12.1 L15.8 11.3 L16.5 10.3 L16.8 9.0 L16.7 7.9 L16.3 7.0 L15.8 6.1 L15.0 5.5 L14.1 5.0 L13.1 4.7 L12.0 4.6 L11.0 4.7 L10.0 5.0 L9.1 5.4 L8.3 6.1 L7.7 7.0 L7.4 8.1 L7.3 9.1 Z M10.5 16.3 H13.5 V19.2 H10.5 Z",
         skype:"M12 1 A11 11 0 1 1 12 23 A11 11 0 1 1 12 1 Z M17.3 7.9 L16.8 7.1 L16.2 6.2 L15.4 5.6 L14.6 5.1 L13.7 4.8 L12.8 4.7 L12.0 4.7 L10.8 4.7 L9.7 5.0 L8.7 5.4 L7.9 6.0 L7.2 6.8 L6.7 7.8 L6.6 8.9 L6.7 10.1 L7.3 11.2 L8.1 12.0 L8.9 12.5 L9.9 12.9 L10.8 13.2 L11.6 13.4 L12.5 13.6 L13.2 13.8 L13.8 14.1 L14.2 14.3 L14.4 14.5 L14.5 14.7 L14.6 15.1 L14.5 15.4 L14.4 15.6 L14.2 15.8 L13.9 16.1 L13.4 16.3 L12.8 16.4 L12.0 16.5 L11.5 16.4 L11.0 16.3 L10.6 16.2 L10.2 16.0 L9.9 15.8 L9.6 15.4 L9.3 14.7 L6.7 16.1 L7.2 16.9 L7.8 17.8 L8.6 18.4 L9.4 18.9 L10.3 19.2 L11.2 19.3 L12.0 19.3 L13.2 19.3 L14.3 19.0 L15.3 18.6 L16.1 18.0 L16.8 17.2 L17.3 16.2 L17.4 15.1 L17.3 13.9 L16.7 12.8 L15.9 12.0 L15.1 11.5 L14.1 11.1 L13.2 10.8 L12.4 10.6 L11.5 10.4 L10.8 10.2 L10.2 9.9 L9.8 9.7 L9.6 9.5 L9.5 9.3 L9.4 8.9 L9.5 8.6 L9.6 8.4 L9.8 8.2 L10.1 7.9 L10.6 7.7 L11.2 7.6 L12.0 7.5 L12.5 7.6 L13.0 7.7 L13.4 7.8 L13.8 8.0 L14.1 8.2 L14.4 8.6 L14.7 9.3 Z",
@@ -63,7 +64,7 @@ Item {
         chat:"text.bubble",mail:"envelope",call:"phone",screen:"rectangle.on.rectangle",
         video:"video",paper:"paperclip",smile:"face.smiling",send:"paperplane.fill",
         search:"magnifyingglass",down:"chevron.down",log:"doc.text.magnifyingglass",
-        reply:"arrowshape.turn.up.left",reload:"arrow.clockwise",link:"link",info:"info.circle",
+        heart:"heart",reply:"arrowshape.turn.up.left",reload:"arrow.clockwise",link:"link",info:"info.circle",
         logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc"
     })
     Image {
