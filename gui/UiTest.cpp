@@ -1905,6 +1905,24 @@ private Q_SLOTS:
             QVERIFY(!window->close());
             QVERIFY(window->isVisible());
             client.setting("closeAction","quit");
+            // A problem Windows can put right has a button to its settings.
+            client.handleExtra({SFB_EV_NOTIFY_ERROR,"No access to the microphone","The connection was lost",nullptr,nullptr,0,0,nullptr});
+            QTRY_VERIFY(client.error().startsWith("Нет доступа"));
+            QVERIFY(!item("noticeSettings")->isVisible());
+            client.handleExtra({SFB_EV_NOTIFY_ERROR,"Windows does not let BizLink use the microphone",
+                "The other person does not hear you. Allow desktop apps to use the microphone, then call again.",nullptr,nullptr,SFB_HELP_MICROPHONE,0,nullptr});
+            QTRY_VERIFY(item("noticeSettings")->isVisible());
+            QVERIFY(client.error().startsWith("Windows запрещает"));
+            capture("microphone-denied");
+            {
+                UrlReceiver receiver;
+                QDesktopServices::setUrlHandler("ms-settings",&receiver,"record");
+                click(item("noticeSettings"));
+                QDesktopServices::unsetUrlHandler("ms-settings");
+                QCOMPARE(receiver.last,QUrl("ms-settings:privacy-microphone"));
+            }
+            client.dismiss();
+            QTRY_VERIFY(!item("noticeSettings")->isVisible());
             // Styles: a menu over the selection, marks around it, drawn without them.
             auto editor=item("compose");
             editor->setProperty("text","жирный текст");

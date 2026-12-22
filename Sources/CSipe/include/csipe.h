@@ -26,6 +26,9 @@ enum { SFB_TRANSPORT_AUTO = 0, SFB_TRANSPORT_TLS = 1, SFB_TRANSPORT_TCP = 2 };
 /* Authentication: matches SIPE_AUTHENTICATION_TYPE_* */
 enum { SFB_AUTH_NTLM = 2, SFB_AUTH_TLS_DSK = 5, SFB_AUTH_AUTOMATIC = 6 };
 
+/* What the system has to be told to put a problem right (SFB_EV_NOTIFY_ERROR). */
+typedef enum { SFB_HELP_NONE = 0, SFB_HELP_MICROPHONE = 1 } sfb_help;
+
 typedef enum {
 	SFB_EV_LOG = 0,          /* n1 = level, a = text */
 	SFB_EV_CONNECTED,        /* a = own SIP URI ("sip:user@domain") */
@@ -43,7 +46,7 @@ typedef enum {
 	SFB_EV_TYPING,           /* a = from uri, n1 = 1 typing / 0 stopped */
 	SFB_EV_MESSAGE_ERROR,    /* a = who, b = text, ptr = chat (or NULL) */
 	SFB_EV_MESSAGE_INFO,     /* a = who, b = text, ptr = chat (or NULL) */
-	SFB_EV_NOTIFY_ERROR,     /* a = title, b = message */
+	SFB_EV_NOTIFY_ERROR,     /* a = title, b = message, n1 = sfb_help: where it is put right */
 	SFB_EV_ASK,              /* ptr = key, a = message, b = accept label, c = decline label */
 	SFB_EV_ASK_CLOSE,        /* ptr = key */
 	SFB_EV_CHAT_OPEN,        /* ptr = chat, a = title, b = own nick, c = chat id (focus URI

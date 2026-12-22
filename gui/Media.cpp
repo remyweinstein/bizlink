@@ -45,6 +45,8 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("No access to the camera"),
         QT_TR_NOOP("No screen to share"),
         QT_TR_NOOP("No access to the microphone"),
+        QT_TR_NOOP("Windows does not let BizLink use the microphone"),
+        QT_TR_NOOP("The other person does not hear you. Allow desktop apps to use the microphone, then call again."),
         QT_TR_NOOP("The other person does not hear you. Check the microphone in the system sound and privacy settings."),
         QT_TR_NOOP("No access to screen recording. Allow BizLink in System Settings → Privacy & Security → Screen & System Audio Recording."),
         QT_TR_NOOP("Allow notifications for BizLink in the macOS settings."),

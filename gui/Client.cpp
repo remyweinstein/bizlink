@@ -84,6 +84,7 @@ void Client::disconnectCore()
 void Client::warn(const QString &reason)
 {
     problem = nativeText(reason);
+    problemSettings.clear();
     Q_EMIT errorChanged();
 }
 

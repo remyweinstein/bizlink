@@ -126,20 +126,23 @@ static GstFlowReturn audio_sample(GstAppSink *sink,struct sfb_audio *a)
 
 #if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
 // Why Windows refused the device: its error code is only in GStreamer's own log.
-static gint device_lines;
+static gint device_lines,denied;
 static void device_log(GstDebugCategory *category,GstDebugLevel level,const gchar *file,const gchar *function,
                        gint line,GObject *object,GstDebugMessage *message,gpointer data)
 {
     (void) file; (void) line; (void) object; (void) data;
     const char *name=gst_debug_category_get_name(category);
     if (level>GST_LEVEL_WARNING || (!strstr(name,"wasapi") && !strstr(name,"directsound"))) return;
+    const char *text=gst_debug_message_get(message);
+    if (strstr(text,"80070005")) g_atomic_int_set(&denied,TRUE);   // E_ACCESSDENIED
     if (g_atomic_int_add(&device_lines,1)<40)
-        SIPE_LOG_WARNING("GStreamer: %s %s: %s",name,function,gst_debug_message_get(message));
+        SIPE_LOG_WARNING("GStreamer: %s %s: %s",name,function,text);
 }
 static void log_devices(void)
 {
     static gboolean added;
     g_atomic_int_set(&device_lines,0);
+    g_atomic_int_set(&denied,FALSE);
     if (added) return;
     added=TRUE;
     gst_debug_set_active(TRUE);
@@ -190,8 +193,16 @@ static void microphone_problem(void) { g_atomic_int_inc(&microphoneProblems); }
 static sfb_client *current;
 static void microphone_problem(void)
 {
-    if (current)
-        sfb_emit(current,SFB_EV_NOTIFY_ERROR,"No access to the microphone",
+    if (!current) return;
+#ifdef _WIN32
+    if (g_atomic_int_get(&denied)) {
+        sfb_emit(current,SFB_EV_NOTIFY_ERROR,"Windows does not let BizLink use the microphone",
+                 "The other person does not hear you. Allow desktop apps to use the microphone, then call again.",
+                 NULL,NULL,SFB_HELP_MICROPHONE,0,NULL);
+        return;
+    }
+#endif
+    sfb_emit(current,SFB_EV_NOTIFY_ERROR,"No access to the microphone",
                  "The other person does not hear you. Check the microphone in the system sound and privacy settings.",
                  NULL,NULL,0,0,NULL);
 }

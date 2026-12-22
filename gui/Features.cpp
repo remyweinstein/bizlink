@@ -544,7 +544,13 @@ void Client::handleExtra(const sfb_event &e)
     const auto a=QString::fromUtf8(e.a), b=QString::fromUtf8(e.b), c=QString::fromUtf8(e.c);
     const auto id=normalized(a), key=token(e.ptr), room="chat:"+key;
     switch (e.kind) {
-    case SFB_EV_NOTIFY_ERROR: warn(a+" · "+b); return;
+    case SFB_EV_NOTIFY_ERROR:
+        warn(a+" · "+b);
+        if (e.n1==SFB_HELP_MICROPHONE) {
+            problemSettings="ms-settings:privacy-microphone";
+            Q_EMIT errorChanged();
+        }
+        return;
     case SFB_EV_LOG: recordLog(a); return;
     case SFB_EV_READ:
         if (peers.contains(id)) markRead(id,b.isEmpty()?QStringLiteral("-"):b);

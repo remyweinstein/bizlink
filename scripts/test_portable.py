@@ -1,5 +1,6 @@
 """Check the real client against a loopback-only fake registrar."""
 from pathlib import Path
+import os
 import subprocess
 import sys
 
@@ -16,7 +17,9 @@ with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subproc
     try:
         port = registrar.stdout.readline().split()[1]
         run = subprocess.run([client, *monitor, "test@example.org", "127.0.0.1", port, "tcp"],
-                             capture_output=True, text=True, timeout=10)
+                             capture_output=True, encoding="utf-8", timeout=10,
+                             # GLib prints in this charset whatever the locale is: emoji survive a C locale
+                             env={**os.environ, "CHARSET": "UTF-8"})
         output, _ = registrar.communicate(timeout=3)
     finally:
         if registrar.poll() is None:

@@ -341,9 +341,14 @@ Item {
             IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:qsTr("Hide until the next version"); onClicked:updates.dismiss() }
         }
         Rectangle {
-            visible:!!biz.error; Layout.fillWidth:true; implicitHeight:Math.max(31,notice.implicitHeight+16); color:"#19ff9500"
+            visible:!!biz.error; Layout.fillWidth:true; implicitHeight:Math.max(31,notice.implicitHeight+16)+(noticeSettings.visible?noticeSettings.height+8:0); color:"#19ff9500"
             Caption { x:9; y:7; text:"ⓘ"; color:"#ff9500" }
             Caption { id:notice; x:31; y:8; width:parent.width-60; wrapMode:Text.Wrap; maximumLineCount:12; text:biz.error; font.pixelSize:10 }
+            ActionButton {
+                id:noticeSettings; objectName:"noticeSettings"
+                x:31; y:notice.y+notice.height+8; visible:!!biz.errorSettings
+                text:qsTr("Open the settings"); onClicked:Qt.openUrlExternally(biz.errorSettings)
+            }
             IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:qsTr("Close"); onClicked:biz.dismiss() }
         }
     }

@@ -13,6 +13,8 @@ class Client final : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString state READ state NOTIFY stateChanged)
     Q_PROPERTY(QString error READ error NOTIFY errorChanged)
+    // The page of the system settings where the error is put right, if there is one.
+    Q_PROPERTY(QString errorSettings READ errorSettings NOTIFY errorChanged)
     Q_PROPERTY(QString account READ account NOTIFY stateChanged)
     Q_PROPERTY(bool demo READ demo NOTIFY stateChanged)
     Q_PROPERTY(QVariantList people READ people NOTIFY peopleChanged)
@@ -29,6 +31,7 @@ public:
     ~Client() override;
     QString state() const { return mode; }
     QString error() const { return problem; }
+    QString errorSettings() const { return problemSettings; }
     QString account() const { return user; }
     bool demo() const { return offlineDemo; }
     int presence() const { return ownStatus; }
@@ -183,7 +186,7 @@ private:
     // The conversation made for a call with a person: person -> room.
     QMap<QString, QString> callRooms;
     QString callRoomFor(const QString &id) const;
-    QString active, user, problem, mode = "login";
+    QString active, user, problem, problemSettings, mode = "login";
     bool offlineDemo = false;
     int ownStatus = 0;
     qint64 sequence = 0;
