@@ -209,6 +209,7 @@ ApplicationWindow {
     width: Math.min(1348,Screen.desktopAvailableWidth)
     height: Math.min(848,Screen.desktopAvailableHeight)
     function statusText(p) {
+        if (p.fields?.disabled) return qsTr("Account disabled")
         let title=activity(p.status)
         if (!p.lastActive || ![3,8].includes(p.status)) return title
         let min=Math.floor((Date.now()/1000-p.lastActive)/60)

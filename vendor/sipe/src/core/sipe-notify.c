@@ -34,8 +34,10 @@
 
 #include <glib.h>
 
+#include "sipe-common.h"
 #include "sipmsg.h"
 #include "sip-csta.h"
+#include "sip-transport.h"
 #include "sip-soap.h"
 #include "sipe-backend.h"
 #include "sipe-buddy.h"
@@ -233,6 +235,25 @@ static void sipe_process_provisioning_v2(struct sipe_core_private *sipe_private,
 		sipe_groupchat_init(sipe_private);
 }
 
+/* SfbMac: the server refuses the status of a disabled account: 480 "Target is disabled" */
+void sfb_backend_peer_disabled(struct sipe_core_public *sipe_public, const gchar *uri);
+
+static void sfb_check_disabled(struct sipe_core_private *sipe_private,
+			       const gchar *uri,
+			       const sipe_xml *instance)
+{
+	const gchar *state  = sipe_xml_attribute(instance, "state");
+	const gchar *reason = sipe_xml_attribute(instance, "reason");
+
+	if (uri && sipe_strequal(state, "terminated")) {
+		SIPE_DEBUG_INFO("sfb_check_disabled: no status of %s: %s", uri, reason ? reason : "");
+		if (reason && strstr(reason, "disabled")) {
+			sipe_backend_buddy_set_status(SIPE_CORE_PUBLIC, uri, SIPE_ACTIVITY_OFFLINE, 0);
+			sfb_backend_peer_disabled(SIPE_CORE_PUBLIC, uri);
+		}
+	}
+}
+
 static void process_incoming_notify_rlmi_resub(struct sipe_core_private *sipe_private,
 					       const gchar *data, unsigned len)
 {
@@ -256,6 +277,12 @@ static void process_incoming_notify_rlmi_resub(struct sipe_core_private *sipe_pr
                 uri = sipe_xml_attribute(xn_resource, "uri");
                 state = sipe_xml_attribute(xn_instance, "state");
                 SIPE_DEBUG_INFO("process_incoming_notify_rlmi_resub: uri(%s),state(%s)", uri, state);
+
+		/* SfbMac: people outside the contact list are only asked now and then
+		 * (sfb_poll_presence), they must not get into the contacts' dialogs */
+		if (!sipe_buddy_find_by_uri(sipe_private, uri))
+			continue;
+		sfb_check_disabled(sipe_private, uri, xn_instance);
 
                 if (strstr(state, "resubscribe")) {
 			const char *poolFqdn = sipe_xml_attribute(xn_instance, "poolFqdn");
@@ -599,6 +626,68 @@ static void process_incoming_notify_msrtc(struct sipe_core_private *sipe_private
 	g_free(self_uri);
 }
 
+/* SfbMac: name and status of a person outside the contact list */
+void sfb_backend_peer_name(struct sipe_core_public *sipe_public, const gchar *uri, const gchar *name);
+
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess);
+
+/* SfbMac: Skype for Business on a computer does not answer OPTIONS, but it is the
+ * one that publishes the time zone: this core never does, SkyWork is a "web" device. */
+static void sfb_client_from_state(struct sipe_core_private *sipe_private,
+				  const gchar *uri,
+				  const sipe_xml *state)
+{
+	gchar *device = sipe_xml_data(sipe_xml_child(state, "device"));
+	gchar *zone   = sipe_xml_data(sipe_xml_child(state, "timeZoneName"));
+
+	if (device && !g_ascii_strcasecmp(device, "computer") && !is_empty(zone))
+		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, 3, TRUE);
+	g_free(zone);
+	g_free(device);
+}
+
+static void sfb_stranger_presence(struct sipe_core_private *sipe_private,
+				  const gchar *uri,
+				  const sipe_xml *categories)
+{
+	const sipe_xml *category;
+
+	for (category = sipe_xml_child(categories, "category");
+	     category;
+	     category = sipe_xml_twin(category)) {
+		const gchar *name = sipe_xml_attribute(category, "name");
+
+		if (sipe_strequal(name, "contactCard")) {
+			gchar *display = sipe_xml_data(sipe_xml_child(category,
+								      "contactCard/identity/name/displayName"));
+			if (!is_empty(display))
+				sfb_backend_peer_name(SIPE_CORE_PUBLIC, uri, display);
+			g_free(display);
+		} else if (sipe_strequal(name, "state")) {
+			const sipe_xml *state = sipe_xml_child(category, "state");
+			gchar *availability = sipe_xml_data(sipe_xml_child(state, "availability"));
+
+			if (availability) {
+				const sipe_xml *activity = sipe_xml_child(state, "activity");
+				const gchar *last_active = sipe_xml_attribute(state, "lastActive");
+				const gchar *status = sipe_ocs2007_status_from_legacy_availability(atoi(availability),
+												   activity ? sipe_xml_attribute(activity, "token") : NULL);
+
+				SIPE_DEBUG_INFO("sfb_stranger_presence: %s is %s", uri, status);
+				sfb_client_from_state(sipe_private, uri, state);
+				sipe_backend_buddy_set_status(SIPE_CORE_PUBLIC,
+							      uri,
+							      sipe_status_token_to_activity(status),
+							      last_active ? sipe_utils_str_to_time(last_active) : 0);
+				g_free(availability);
+			} else if (!state) {
+				/* <category name="state"/>: nothing published, nobody signed in */
+				sipe_backend_buddy_set_status(SIPE_CORE_PUBLIC, uri, SIPE_ACTIVITY_OFFLINE, 0);
+			}
+		}
+	}
+}
+
 static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 					 const gchar *data,
 					 unsigned len)
@@ -620,7 +709,9 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 	}
 
 	if (!sbuddy) {
-		/* Got presence of a buddy not in our contact list, ignore. */
+		/* SfbMac: not in our contact list, asked for by sfb_poll_presence */
+		if (uri)
+			sfb_stranger_presence(sipe_private, uri, xn_categories);
 		sipe_xml_free(xn_categories);
 		return;
 	}
@@ -819,7 +910,12 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 			const gchar *activity_token = NULL;
 
 			xn_node = sipe_xml_child(xn_category, "state");
-			if (!xn_node) continue;
+			if (!xn_node) {
+				/* SfbMac: nothing published, nobody signed in */
+				status = sipe_status_activity_to_token(SIPE_ACTIVITY_OFFLINE);
+				do_update_status = TRUE;
+				continue;
+			}
 			xn_availability = sipe_xml_child(xn_node, "availability");
 			if (!xn_availability) continue;
 			xn_activity = sipe_xml_child(xn_node, "activity");
@@ -829,6 +925,8 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 			tmp = sipe_xml_data(xn_availability);
 			availability = atoi(tmp);
 			g_free(tmp);
+
+			sfb_client_from_state(sipe_private, uri, xn_node);
 
 			sbuddy->is_mobile = FALSE;
 			xn_device = sipe_xml_child(xn_node, "device");
@@ -1671,6 +1769,177 @@ void process_incoming_notify(struct sipe_core_private *sipe_private,
 			}
 		}
 	}
+}
+
+/*
+ * SfbMac: status of people outside the contact list.
+ *
+ * One request with "Expires: 0" for all of them [MS-PRES]: the server answers with
+ * the current state and keeps no subscription. It is sent outside of any dialog and
+ * has its own callback, so the subscription to the contacts, which has the same
+ * To-URI, is not touched.
+ */
+#define SFB_POLL_SECONDS 30
+
+static void sfb_poll_presence_to(struct sipe_core_private *sipe_private,
+				 const gchar *to,
+				 const gchar *resources);
+
+struct sfb_poll {
+	struct sipe_core_private *sipe_private;
+	GHashTable *routed; /* where to ask -> <resource/> elements; NULL: ask no further */
+};
+
+static void sfb_poll_mime_cb(gpointer user_data,
+			     const GSList *fields,
+			     const gchar *body,
+			     gsize length)
+{
+	struct sfb_poll *poll = user_data;
+	const gchar *type = sipe_utils_nameval_find(fields, "Content-Type");
+	const sipe_xml *resource;
+	sipe_xml *list;
+
+	if (!type)
+		return;
+	if (!strstr(type, "application/rlmi+xml")) {
+		sipe_presence_mime_cb(poll->sipe_private, fields, body, length);
+		return;
+	}
+	list = sipe_xml_parse(body, length);
+	for (resource = sipe_xml_child(list, "resource");
+	     resource;
+	     resource = sipe_xml_twin(resource)) {
+		const sipe_xml *instance = sipe_xml_child(resource, "instance");
+		const gchar *uri   = sipe_xml_attribute(resource, "uri");
+		const gchar *state = instance ? sipe_xml_attribute(instance, "state") : NULL;
+
+		if (instance)
+			sfb_check_disabled(poll->sipe_private, uri, instance);
+
+		/* people on another pool have to be asked there */
+		if (poll->routed && uri && state && strstr(state, "resubscribe")) {
+			const gchar *pool = sipe_xml_attribute(instance, "poolFqdn");
+			const gchar *to   = pool ? pool : uri;
+			const gchar *old  = g_hash_table_lookup(poll->routed, to);
+			gchar *element    = g_markup_printf_escaped("<resource uri=\"%s\"/>\n", uri);
+
+			g_hash_table_insert(poll->routed,
+					    g_strdup(to),
+					    g_strconcat(old ? old : "", element, NULL));
+			g_free(element);
+		}
+	}
+	sipe_xml_free(list);
+}
+
+static gboolean sfb_poll_answer(struct sipe_core_private *sipe_private,
+				struct sipmsg *msg,
+				struct transaction *trans)
+{
+	const gchar *type = sipmsg_find_content_type_header(msg);
+	gchar *self = sip_uri_self(sipe_private);
+	struct sfb_poll poll = { sipe_private, NULL };
+
+	SIPE_DEBUG_INFO("sfb_poll_presence: answered %d", msg->response);
+
+	if ((msg->response == 200) && type && msg->bodylen) {
+		/* only the first request is followed, otherwise it could go round in circles */
+		if (sipe_strcase_equal(trans->msg->target, self))
+			poll.routed = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, g_free);
+
+		if (strstr(type, "multipart"))
+			sipe_mime_parts_foreach(type, msg->body, sfb_poll_mime_cb, &poll);
+		else if (strstr(type, "application/msrtc-event-categories+xml"))
+			process_incoming_notify_rlmi(sipe_private, msg->body, msg->bodylen);
+
+		if (poll.routed) {
+			GHashTableIter iter;
+			gpointer to, resources;
+
+			g_hash_table_iter_init(&iter, poll.routed);
+			while (g_hash_table_iter_next(&iter, &to, &resources))
+				sfb_poll_presence_to(sipe_private, to, resources);
+			g_hash_table_destroy(poll.routed);
+		}
+	}
+	g_free(self);
+
+	return TRUE;
+}
+
+/* forget the request before it is taken for a dead connection */
+static gboolean sfb_poll_timeout(SIPE_UNUSED_PARAMETER struct sipe_core_private *sipe_private,
+				 SIPE_UNUSED_PARAMETER struct sipmsg *msg,
+				 SIPE_UNUSED_PARAMETER struct transaction *trans)
+{
+	SIPE_DEBUG_INFO_NOFORMAT("sfb_poll_presence: no answer");
+	return TRUE;
+}
+
+static void sfb_poll_presence_to(struct sipe_core_private *sipe_private,
+				 const gchar *to,
+				 const gchar *resources)
+{
+	gchar *contact = get_contact(sipe_private);
+	gchar *headers = g_strdup_printf("Require: adhoclist, categoryList\r\n"
+					 "Supported: eventlist\r\n"
+					 "Accept: application/msrtc-event-categories+xml, application/rlmi+xml, multipart/related\r\n"
+					 "Supported: ms-piggyback-first-notify\r\n"
+					 "Supported: ms-benotify\r\n"
+					 "Proxy-Require: ms-benotify\r\n"
+					 "Event: presence\r\n"
+					 "Expires: 0\r\n"
+					 "Content-Type: application/msrtc-adrl-categorylist+xml\r\n"
+					 "Contact: %s\r\n",
+					 contact);
+	gchar *content = g_strdup_printf("<batchSub xmlns=\"http://schemas.microsoft.com/2006/01/sip/batch-subscribe\" uri=\"sip:%s\" name=\"\">\n"
+					 "<action name=\"subscribe\" id=\"63792025\">\n"
+					 "<adhocList>\n%s</adhocList>\n"
+					 "<categoryList xmlns=\"http://schemas.microsoft.com/2006/09/sip/categorylist\">\n"
+					 "<category name=\"contactCard\"/>\n"
+					 "<category name=\"state\"/>\n"
+					 "</categoryList>\n"
+					 "</action>\n"
+					 "</batchSub>",
+					 sipe_private->username,
+					 resources);
+
+	sip_transport_request_timeout(sipe_private, "SUBSCRIBE", to, to,
+				      headers, content, NULL,
+				      sfb_poll_answer,
+				      SFB_POLL_SECONDS,
+				      sfb_poll_timeout);
+	g_free(content);
+	g_free(headers);
+	g_free(contact);
+}
+
+void sfb_poll_presence(struct sipe_core_public *sipe_public, gchar **uris);
+void sfb_poll_presence(struct sipe_core_public *sipe_public, gchar **uris)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	GString *resources;
+
+	/* no batches before OCS 2007 */
+	if (!sipe_private->transport || !SIPE_CORE_PRIVATE_FLAG_IS(OCS2007))
+		return;
+
+	resources = g_string_new(NULL);
+	for (; *uris; uris++) {
+		/* contacts have a real subscription */
+		if (!sipe_buddy_find_by_uri(sipe_private, *uris)) {
+			gchar *element = g_markup_printf_escaped("<resource uri=\"%s\"/>\n", *uris);
+			g_string_append(resources, element);
+			g_free(element);
+		}
+	}
+	if (resources->len) {
+		gchar *self = sip_uri_self(sipe_private);
+		sfb_poll_presence_to(sipe_private, self, resources->str);
+		g_free(self);
+	}
+	g_string_free(resources, TRUE);
 }
 
 /*

@@ -105,8 +105,18 @@ ColumnLayout {
             Layout.fillWidth:true; spacing:2
             TapHandler { onTapped:chat.info() }
             TapHandler { acceptedButtons:Qt.RightButton; onTapped:headerMenu.popup() }
-            Caption { Layout.fillWidth:true; text:chat.person.title||""; font.pixelSize:13; font.weight:Font.Bold }
-            Caption { Layout.fillWidth:true; text:chat.person.audioConference?qsTr("Call log"):chat.person.multi?qsTr("%n participant(s)","",(chat.person.members||[]).length):chat.person.typing?qsTr("Typing…"):win.activity(chat.person.status); color:win.sub; font.pixelSize:10 }
+            RowLayout {
+                Layout.fillWidth:true; spacing:6
+                Caption { objectName:"chatTitle"; Layout.fillWidth:true; Layout.maximumWidth:Math.ceil(implicitWidth); text:chat.person.title||""; font.pixelSize:13; font.weight:Font.Bold }
+                ClientBadge {
+                    objectName:"chatClientBadge"; person:chat.person
+                    Layout.preferredWidth:13; Layout.preferredHeight:13
+                    HoverHandler { id:clientHover }
+                    ToolTip.visible:clientHover.hovered; ToolTip.delay:400; ToolTip.text:hint
+                }
+                Item { Layout.fillWidth:true; Layout.preferredWidth:0 }
+            }
+            Caption { Layout.fillWidth:true; text:chat.person.audioConference?qsTr("Call log"):chat.person.multi?qsTr("%n participant(s)","",(chat.person.members||[]).length):chat.person.typing?qsTr("Typing…"):chat.person.fields?.disabled?qsTr("Account disabled"):win.activity(chat.person.status); color:win.sub; font.pixelSize:10 }
         }
         IconButton { visible:!chat.person.audioConference; glyph:"team"; iconSize:27; tip:qsTr("Add a participant"); onClicked:chat.person.multi?page.prompt("invite",qsTr("Invite a participant"),""):page.prompt("new",qsTr("Create a group chat?"),"") }
         IconButton { visible:!chat.person.audioConference; glyph:"call"; tip:qsTr("Audio call"); enabled:!!biz.data.media; onClicked:biz.media(chat.person.multi?"conference":"audio",dropZone.peerId) }

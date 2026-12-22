@@ -27,7 +27,8 @@ while n < (1 if message else 2):
                 'WWW-Authenticate: NTLM realm="SIP Communications Service", targetname="fake.local", version=4\r\n'
                 "Content-Length: 0\r\n\r\n")
     elif "--accept" in sys.argv:
-        resp = "SIP/2.0 200 OK\r\n" + common + "Expires: 3600\r\nContent-Length: 0\r\n\r\n"
+        resp = "SIP/2.0 200 OK\r\n" + (common + "Expires: 3600\r\n" +
+                ("Supported: msrtc-event-categories\r\n" if message else "") + "Content-Length: 0\r\n\r\n")
     else:
         resp = "SIP/2.0 403 Forbidden\r\n" + common + "Content-Length: 0\r\n\r\n"
     conn.sendall(resp.encode()); n += 1
@@ -106,14 +107,54 @@ if message:
             break
         buf += chunk
         # "Which client do you use": answered as the person's client would.
-        start = buf.find(b"OPTIONS sip:quiet@example.org")
-        end = buf.find(b"\r\n\r\n", start)
-        if start >= 0 and end >= 0:
-            lines = buf[start:end].decode().split("\r\n")[1:]
-            buf = buf[:start] + buf[end + 4:]
+        # Skype on a phone is answered for by the server.
+        for who, status, agent in ((b"quiet", "200 OK", "User-Agent: SkyWork-Business/0.1.0"),
+                                   (b"mobile", "405 Method Not Allowed", "Server: RTCC/7.0.0.0 UCWA/7.0.0.0 AndroidLync/6.40.0.32")):
+            start = buf.find(b"OPTIONS sip:" + who + b"@example.org")
+            end = buf.find(b"\r\n\r\n", start)
+            if start >= 0 and end >= 0:
+                lines = buf[start:end].decode().split("\r\n")[1:]
+                buf = buf[:start] + buf[end + 4:]
+                keep = [line for line in lines if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq")]
+                conn.sendall((f"SIP/2.0 {status}\r\n" + "\r\n".join(keep) +
+                              f"\r\n{agent}\r\nContent-Length: 0\r\n\r\n").encode())
+        # Status of people outside the contact list: one is here, one on another pool.
+        mark = buf.find(b'id="63792025"')
+        end = buf.find(b"</batchSub>", mark)
+        if mark >= 0 and end >= 0:
+            start = buf.rfind(b"SUBSCRIBE sip:", 0, mark)
+            head, asked = buf[start:end].decode().split("\r\n\r\n", 1)
+            buf = buf[:start] + buf[end + len(b"</batchSub>"):]
+            lines = head.split("\r\n")
+            assert "Expires: 0" in lines and not any(line.startswith("To:") and "tag=" in line for line in lines)
+            here = "sip:near@example.org" in asked
+            who, name, availability = (("near", "Near Person", 6500) if here else ("far", "Far Person", 3500))
+            assert lines[0].split()[1] == ("sip:test@example.org" if here else "sip:pool2@example.org")
+            print("POLL", who, flush=True)
+            card = (f'<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:{who}@example.org">'
+                    '<category name="contactCard" instance="0" publishTime="2026-12-22T00:00:00Z"><contactCard><identity><name>'
+                    f'<displayName>{name}</displayName></name></identity></contactCard></category>'
+                    '<category name="state" instance="1" publishTime="2026-12-22T00:00:00Z"><state>'
+                    f'<availability>{availability}</availability>'
+                    + ('<device>computer</device><timeZoneName>RTZ 9</timeZoneName>' if here else '<device>web</device>') +
+                    '</state></category></categories>')
+            # Always sends the other one elsewhere: the client must not follow that twice.
+            away = ('<list xmlns="urn:ietf:params:xml:ns:rlmi" uri="sip:test@example.org" version="0" fullState="false">'
+                    '<resource uri="sip:far@example.org"><instance id="0" state="resubscribe" '
+                    'poolFqdn="sip:pool2@example.org"/></resource>'
+                    '<resource uri="sip:gone@example.org"><instance id="0" state="terminated" reason="Target is disabled" statusCode="480"/>'
+                    '</resource></list>')
+            if here:   # an account nobody is signed in to
+                card += ("\r\n--b1\r\nContent-Type: application/msrtc-event-categories+xml\r\n\r\n"
+                         '<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:idle@example.org">'
+                         '<category name="state"/></categories>')
+            body = ("--b1\r\nContent-Type: application/rlmi+xml\r\n\r\n" + away +
+                    "\r\n--b1\r\nContent-Type: application/msrtc-event-categories+xml\r\n\r\n" + card + "\r\n--b1--\r\n")
             keep = [line for line in lines if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq")]
             conn.sendall(("SIP/2.0 200 OK\r\n" + "\r\n".join(keep) +
-                          "\r\nUser-Agent: BizLink 0.2 Sipe/1.25.0 (win-x86_64)\r\nContent-Length: 0\r\n\r\n").encode())
+                          "\r\nEvent: presence\r\nExpires: 0\r\nms-piggyback-cseq: 1\r\nsubscription-state: terminated;expires=0\r\n"
+                          'Content-Type: multipart/related; type="application/rlmi+xml";boundary=b1\r\n'
+                          f"Content-Length: {len(body)}\r\n\r\n" + body).encode())
     if "--readonly" in sys.argv:
         if b"private-draft" in buf or any(line.startswith((b"MESSAGE ", b"INVITE ", b"INFO "))
                                          for line in buf.splitlines()):

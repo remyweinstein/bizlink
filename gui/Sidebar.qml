@@ -221,12 +221,10 @@ Item {
                                     font.weight:page.tab===3 || p.unread?Font.DemiBold:Font.Normal
                                     color:chosen?"white":p.cancelled?win.muted:page.tab===3 && !win.dark?"#484848":win.ink
                                 }
-                                Glyph {
+                                ClientBadge {
                                     id:badge; objectName:"bizlinkBadge"+index
-                                    visible:!!p.bizlink && (page.tab===0 || page.tab===3)
-                                    name:"logo"; tint:chosen?"white":win.blue
+                                    person:p; onAccent:chosen; visible:known && (page.tab===0 || page.tab===3)
                                     Layout.preferredWidth:13; Layout.preferredHeight:13
-                                    Accessible.role:Accessible.Graphic; Accessible.name:qsTr("Uses BizLink")
                                 }
                                 Caption { visible:page.tab===3; text:"- "+win.statusText(p); font.pixelSize:12; color:chosen?"#cfffffff":win.sub }
                                 Item { Layout.fillWidth:true; Layout.preferredWidth:0 }
@@ -250,7 +248,7 @@ Item {
                         id:mouse; objectName:"personRow"+index; anchors.fill:parent; hoverEnabled:true
                         // The row takes the hover, so the badge's hint is shown from here.
                         readonly property bool onBadge:containsMouse && badge.visible && badge.contains(mapToItem(badge,mouseX,mouseY))
-                        ToolTip.visible:onBadge; ToolTip.delay:400; ToolTip.text:qsTr("Uses BizLink")
+                        ToolTip.visible:onBadge; ToolTip.delay:400; ToolTip.text:badge.hint
                         onClicked:{
                             if(page.tab===1) page.meetingId=p.id
                             else if(page.tab===2) page.recent=p

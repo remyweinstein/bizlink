@@ -364,6 +364,30 @@ void sfb_buddy_probe(sfb_client *c, const char *uri_in)
 	ASYNC({ sfb_peer_probe(c->public, uri); g_free(uri); });
 }
 
+void sfb_poll_presence(struct sipe_core_public *sipe_public, gchar **uris); /* sipe-notify.c */
+void sfb_poll_status(sfb_client *c, const char *uris_in)
+{
+	gchar **uris = g_strsplit(uris_in, "\n", 100);
+	for (guint i = 0; uris[i]; i++) {
+		gchar *uri = normalize_uri(uris[i]);
+		g_free(uris[i]);
+		uris[i] = uri;
+	}
+	ASYNC({ sfb_poll_presence(c->public, uris); g_strfreev(uris); });
+}
+
+void sfb_backend_peer_name(struct sipe_core_public *sipe_public, const gchar *uri, const gchar *name);
+void sfb_backend_peer_name(struct sipe_core_public *sipe_public, const gchar *uri, const gchar *name)
+{
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_BUDDY_INFO, uri, "display_name", name, NULL, 0, 0, NULL);
+}
+
+void sfb_backend_peer_disabled(struct sipe_core_public *sipe_public, const gchar *uri);
+void sfb_backend_peer_disabled(struct sipe_core_public *sipe_public, const gchar *uri)
+{
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_BUDDY_INFO, uri, "disabled", "1", NULL, 0, 0, NULL);
+}
+
 int64_t sfb_search(sfb_client *c, const char *given_name, const char *surname,
 		   const char *email, const char *sipid, const char *company)
 {
@@ -770,11 +794,11 @@ void sipe_backend_user_feedback_typing_stop(struct sipe_core_public *sipe_public
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_TYPING, from, NULL, NULL, NULL, 0, 0, NULL);
 }
 
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, gboolean bizlink);
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, gboolean bizlink)
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess);
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess)
 {
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
-	sfb_emit(sfb_client_of(sipe_public), SFB_EV_CLIENT, uri, NULL, NULL, NULL, bizlink ? 1 : 0, 0, NULL);
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_CLIENT, uri, NULL, NULL, NULL, kind, guess ? 1 : 0, NULL);
 #else
 	(void) sipe_public; (void) uri; (void) bizlink;
 #endif

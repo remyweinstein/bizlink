@@ -7,7 +7,8 @@ client, scenario = sys.argv[1:]
 accept = scenario != "reject"
 message = scenario == "message"
 flags = ["--accept", "--message"] if message else ["--" + scenario]
-monitor = ["--watch", "1", "--probe", "quiet@example.org"] if message else []
+monitor = ["--watch", "1", "--probe", "quiet@example.org,mobile@example.org",
+                                                    "--poll", "near@example.org,far@example.org,gone@example.org,idle@example.org"] if message else []
 expected_code, expected_text = (0, "CONNECTED sip:test@example.org") if accept else (3, "ERROR ")
 server = Path(__file__).with_name("fake_sip_server.py")
 with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subprocess.PIPE,
@@ -26,6 +27,16 @@ with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subproc
             or (message and ("IM sip:sender@example.org Local message" not in run.stdout
                              or "incoming=1" not in run.stdout
                              or "CLIENT sip:sender@example.org BizLink" not in run.stdout
-                             or "CLIENT sip:quiet@example.org BizLink" not in run.stdout
+                             or "CLIENT sip:quiet@example.org SkyWork" not in run.stdout
+                             or "CLIENT sip:mobile@example.org Skype" not in run.stdout
+                             or "NAME sip:near@example.org Near Person" not in run.stdout
+                             or "STATUS sip:near@example.org" not in run.stdout
+                             or "NAME sip:far@example.org Far Person" not in run.stdout
+                             or "STATUS sip:far@example.org" not in run.stdout
+                             or "CLIENT sip:near@example.org Skype" not in run.stdout
+                             or "CLIENT sip:far@example.org" in run.stdout
+                             or "DISABLED sip:gone@example.org" not in run.stdout
+                             or "STATUS sip:idle@example.org" not in run.stdout
+                             or output.count("POLL near") != 1 or output.count("POLL far") != 1
                              or "MESSAGE acknowledged" not in output))):
         sys.exit(f"Unexpected SIP exchange ({run.returncode})\n{output}{run.stdout}{run.stderr}")

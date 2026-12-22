@@ -40,6 +40,16 @@ Client::Client()
     connect(&reconnect, &QTimer::timeout, this, &Client::retry);
     persist.setSingleShot(true);
     connect(&persist, &QTimer::timeout, this, &Client::saveHistory);
+    // All contacts online, one at a time so as not to burden the server.
+    // Started by their statuses, stops when there is nobody left to ask.
+    probing.setInterval(2500);
+    connect(&probing, &QTimer::timeout, this, [this] {
+        const auto id=mode=="online" ? nextProbe() : QString();
+        if (id.isEmpty()) probing.stop(); else probe(id);
+    });
+    // Contacts tell their status themselves; other people are asked, all at once.
+    asking.setSingleShot(true);
+    connect(&asking, &QTimer::timeout, this, &Client::askStrangers);
     refresh.setSingleShot(true);
     connect(&refresh, &QTimer::timeout, this, &Client::peopleChanged);
     deadline.setSingleShot(true);
@@ -108,7 +118,11 @@ void Client::reset(bool keepLog)
     user.clear();
     peers.clear();
     bizlinkUsers.clear();
+    skyworkUsers.clear();
+    skypeUsers.clear();
     probed.clear();
+    probing.stop();
+    asking.stop();
     readingCallChats.clear();
     callChats.clear();
     callRooms.clear();
@@ -190,6 +204,13 @@ void Client::login(QString id, QString loginName, QString password, QString host
     sfb_client_connect(client);
 }
 
+// A person, not a chat or a service, whose client has not told its name yet.
+bool Client::unknownClient(const QString &id, const Person &p) const
+{
+    return !p.multi && !p.fields.contains("disabled") && id!=user && id.contains('@') && !id.contains(';')
+        && !bizlinkUsers.contains(id) && !skyworkUsers.contains(id) && !skypeUsers.contains(id);
+}
+
 QVariantMap Client::info(const QString &id, const Person &p) const
 {
     auto last = p.items.isEmpty() ? QVariantMap{} : p.items.last().toMap();
@@ -199,7 +220,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
     if (title.isEmpty())
         title=audioConference ? tr("Audio conference") : (p.name.isEmpty() ? id : p.name);
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
-            {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"multi",p.multi},{"meeting",p.meeting},
+            {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
             {"members",QStringList(p.members.values())},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"hasDraft", !p.draft.isEmpty()},
             {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(last.value("text").toString())) : tr("Draft · %1").arg(p.draft)},
@@ -253,21 +274,59 @@ void Client::select(QString id)
     active = id;
     if (focused) { peers[id].unread = 0; sendReceipt(id); }
     probe(id);
+    if (peers[id].groups.isEmpty()) asking.start(300);
     Q_EMIT selectedChanged();
     Q_EMIT peopleChanged();
     Q_EMIT messagesChanged();
 }
 
-// The badge of someone we have not talked to yet: ask their client when they are
-// opened and online. Nothing shows on their side; the server may not pass it on.
-void Client::probe(const QString &id)
+// The badge of people we have not talked to yet: their client is asked for its
+// name, once a session. Nothing shows on their side; Skype for Business on a
+// desktop does not answer, its status gives it away.
+bool Client::canProbe(const QString &id) const
 {
     const auto p=peers.constFind(id);
-    if (!client || mode!="online" || p==peers.cend() || p->multi || id==user || !id.contains('@') || id.contains(';')) return;
-    if (p->status==0 || p->status==10 || p->status==11) return;   // unknown, invisible, offline
-    if (bizlinkUsers.contains(id) || probed.contains(id)) return;
+    if (p==peers.cend() || p->multi || id==user || !id.contains('@') || id.contains(';')) return false;
+    if (p->status==0 || p->status==10 || p->status==11) return false;   // unknown, invisible, offline
+    return !bizlinkUsers.contains(id) && !skyworkUsers.contains(id) && !probed.contains(id);
+}
+
+void Client::probe(const QString &id)
+{
+    if (!client || mode!="online" || !canProbe(id)) return;
     probed.insert(id);
     sfb_buddy_probe(client,id.toUtf8().constData());
+}
+
+// The next contact to ask, or an empty string. Others are asked when opened.
+QString Client::nextProbe() const
+{
+    for (auto it=peers.cbegin();it!=peers.cend();++it)
+        if (!it->groups.isEmpty() && canProbe(it.key())) return it.key();
+    return {};
+}
+
+// The open conversation and the people found come first: a request takes 100.
+QStringList Client::strangers() const
+{
+    QStringList ids;
+    const auto add=[&](const QString &id) {
+        const auto p=peers.constFind(id);
+        if (ids.size()<100 && p!=peers.cend() && !p->multi && p->groups.isEmpty() && id!=user && id.contains('@')
+            && !id.contains(';') && !id.contains(QChar::Space) && !ids.contains(id)) ids.append(id);
+    };
+    add(active);
+    for (const auto &found:directory) add(found.toMap().value("uri").toString());
+    for (auto it=peers.cbegin();it!=peers.cend();++it) add(it.key());
+    return ids;
+}
+
+void Client::askStrangers()
+{
+    if (!client || mode!="online") return;
+    const auto ids=strangers();
+    if (!ids.isEmpty()) sfb_poll_status(client,ids.join('\n').toUtf8().constData());
+    asking.start(60000);
 }
 
 void Client::append(const QString &id, QString text, bool mine, QString time, QString receipt, QVariantMap fields)
@@ -510,6 +569,7 @@ void Client::handle(const sfb_event &e)
         deadline.stop();
         user = id;
         mode = "online";
+        asking.start(5000);   // the contact list comes first
         connected();
         Q_EMIT stateChanged();
         break;
@@ -540,7 +600,12 @@ void Client::handle(const sfb_event &e)
         } else p.groups.remove(group);
         break;
     }
-    case SFB_EV_BUDDY_STATUS: peers[id].status = int(e.n1); peers[id].lastActive=e.n2; break;
+    case SFB_EV_BUDDY_STATUS:
+        peers[id].status = int(e.n1); peers[id].lastActive=e.n2;
+        peers[id].fields.remove("disabled");   // said again right after, if it still is
+        if (!probing.isActive()) probing.start();
+        if (id==active) probe(id);
+        break;
     case SFB_EV_IM:
         peers[id].typing = false;
         markRead(id);
@@ -613,6 +678,8 @@ void Client::startDemo()
     peers[a].items.last()=attachment;
     append(a, tr("Yes, I booked the meeting room by the window ☀️"), false, "10:42");
     bizlinkUsers={a,"lena@example.org"};
+    skyworkUsers={"ira@example.org"};
+    skypeUsers={"max@example.org"};
     demoExtras();
     select(a);
     mode = "online";

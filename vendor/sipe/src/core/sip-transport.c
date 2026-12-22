@@ -1530,7 +1530,7 @@ guint sip_transport_port(struct sipe_core_private *sipe_private)
 }
 
 /* SfbMac: implemented by the backend, tells the UI which client a person uses */
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, gboolean bizlink);
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess);
 
 /* SfbMac: conversation messages carry the User-Agent of the person's client.
  * Servers and unknown clients say nothing about the person: ignored. */
@@ -1541,23 +1541,30 @@ static void sfb_peer_agent(struct sipe_core_private *sipe_private,
 	const gchar *agent = sipmsg_find_header(msg, "User-Agent");
 	const gchar *cseq  = sipmsg_find_header(msg, "CSeq");
 	const gchar *method = cseq ? strchr(cseq, ' ') : NULL;
-	gboolean bizlink;
+	guint kind; /* 1 BizLink, 2 SkyWork Business, 3 Microsoft's own client */
+	gboolean options;
 	gchar *uri;
 	guint i;
 
-	if (!agent || !method || (msg->response && (msg->response / 100 != 2)))
+	/* Skype on phones and in browsers lives on the server (UCWA), which answers
+	 * OPTIONS for it, also with 405, and names itself in "Server" */
+	options = msg->response && method && sipe_strequal(method + 1, "OPTIONS");
+	if (!agent && options)
+		agent = sipmsg_find_header(msg, "Server");
+	if (!agent || !method || (msg->response && !options && (msg->response / 100 != 2)))
 		return;
 	for (i = 0; methods[i] && !sipe_strequal(methods[i], method + 1); i++);
 	if (!methods[i])
 		return;
 
-	bizlink = strstr(agent, "BizLink") != NULL;
-	if (!bizlink && !strstr(agent, "UCCAPI/") && !strstr(agent, "UCCP/") && !strstr(agent, "UCWA/"))
+	kind = strstr(agent, "BizLink") ? 1 : strstr(agent, "SkyWork-Business") ? 2 :
+		(strstr(agent, "UCCAPI/") || strstr(agent, "UCCP/") || strstr(agent, "UCWA/")) ? 3 : 0;
+	if (!kind)
 		return;
 
 	uri = msg->response ? sipmsg_parse_to_address(msg) : sipmsg_parse_from_address(msg);
 	if (uri && !strstr(uri, "opaque="))
-		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, bizlink);
+		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, kind, FALSE);
 	g_free(uri);
 }
 

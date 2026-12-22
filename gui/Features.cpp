@@ -325,8 +325,15 @@ QVariantMap Client::data() const
     std::sort(rows.begin(),rows.end(),[](const QVariantMap &a,const QVariantMap &b){
         return a.value("serial").toLongLong()<b.value("serial").toLongLong(); });
     for (auto &v:rows) files.append(v);
+    // People found: as they are now, their status comes after the search.
+    QVariantList found;
+    for (const auto &row:directory) {
+        const auto id=row.toMap().value("uri").toString();
+        const auto p=peers.constFind(id);
+        found.append(p==peers.cend()?row:QVariant(info(id,*p)));
+    }
     QVariantMap d{{"name",ownName.isEmpty()?user:ownName},{"note",ownNote},{"meetings",meetings},{"invitation",invitation},
-        {"calls",live},{"files",files},{"results",directory},
+        {"calls",live},{"files",files},{"results",found},
         {"calendarError",calendarError},{"updated",updated},{"photo",peers.value(user).photo},
         {"screens",screens},{"screensState",screensState},{"screensError",screensError}};
 #if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
@@ -445,6 +452,7 @@ void Client::contact(QString action,QString id,QString groupName)
     } else if (action=="info" && client) {
         sfb_buddy_get_info(client,id.toUtf8());
         probe(id);
+        if (peers[id].groups.isEmpty()) asking.start(300);
     }
     Q_EMIT peopleChanged();
 }
@@ -539,8 +547,14 @@ void Client::handleExtra(const sfb_event &e)
         if (peers.contains(id)) markRead(id,b.isEmpty()?QStringLiteral("-"):b);
         return;
     case SFB_EV_CLIENT:
-        if (id==user || bizlinkUsers.contains(id)==(e.n1!=0)) return;
-        if (e.n1) bizlinkUsers.insert(id); else bizlinkUsers.remove(id);
+        if (id==user || (bizlinkUsers.contains(id)==(e.n1==1) && skyworkUsers.contains(id)==(e.n1==2)
+                         && skypeUsers.contains(id)==(e.n1==3))) return;
+        // The status is of the computer in use now; what a client said itself weighs more.
+        if (e.n2 && (bizlinkUsers.contains(id) || skyworkUsers.contains(id))) return;
+        bizlinkUsers.remove(id); skyworkUsers.remove(id); skypeUsers.remove(id);
+        if (e.n1==1) bizlinkUsers.insert(id);
+        else if (e.n1==2) skyworkUsers.insert(id);
+        else if (e.n1==3) skypeUsers.insert(id);
         saveSoon();
         break;
     case SFB_EV_TYPING:
@@ -550,6 +564,7 @@ void Client::handleExtra(const sfb_event &e)
     case SFB_EV_BUDDY_INFO:
         peers[id].fields[b]=c;
         if (id==user && b=="display_name") ownName=c;
+        else if (b=="display_name" && peers[id].name.isEmpty()) peers[id].name=c;
         break;
     case SFB_EV_PHOTO: {
         const auto source=avatarSource(b);
@@ -565,6 +580,7 @@ void Client::handleExtra(const sfb_event &e)
             if (!b.isEmpty()) p.name=b;
             p.fields["company"]=c;
             directory.append(info(id,p));
+            asking.start(300);
         }
         break;
     case SFB_EV_SEARCH_DONE: if (e.n1==searchToken && e.n2) warn(a); break;
@@ -663,7 +679,7 @@ void Client::saveHistory()
     QSaveFile file(historyFile);
     if (!file.open(QIODevice::WriteOnly)) { warn(tr("Could not open the history.")); return; }
     file.setPermissions(QFile::ReadOwner|QFile::WriteOwner);
-    file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",threads},{"calls",recentCalls},{"conferenceTitles",titles},{"bizlink",QStringList(bizlinkUsers.values())}}).toJson(QJsonDocument::Compact));
+    file.write(QJsonDocument::fromVariant(QVariantMap{{"threads",threads},{"calls",recentCalls},{"conferenceTitles",titles},{"bizlink",QStringList(bizlinkUsers.values())},{"skywork",QStringList(skyworkUsers.values())},{"skype",QStringList(skypeUsers.values())}}).toJson(QJsonDocument::Compact));
     if (!file.commit()) warn(tr("Could not save the history."));
 }
 
@@ -745,6 +761,8 @@ void Client::loadHistory()
     auto root=data.toVariant().toMap();
     recentCalls=root.value("calls").toList();
     for (const auto &id:root.value("bizlink").toStringList()) bizlinkUsers.insert(id);
+    for (const auto &id:root.value("skywork").toStringList()) skyworkUsers.insert(id);
+    for (const auto &id:root.value("skype").toStringList()) skypeUsers.insert(id);
     const auto titles=root.value("conferenceTitles").toMap();
     for (auto it=titles.cbegin();it!=titles.cend();++it)
         conferenceTopics.insert(it.key(),it.value().toString());

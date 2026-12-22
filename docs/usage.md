@@ -44,10 +44,16 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   of audio conferences in the call log and chats against the calendar for the
   previous seven days. The EWS address must use HTTPS and match the SIP domain
   or a subdomain of it. Links in invitation text depend on the platform.
-- A small BizLink badge by a name in the chats and contacts marks a person whose
-  last message or call came from BizLink. It appears after the first exchange;
-  when you open an online contact you have not talked to, BizLink also asks their
-  client with a silent SIP OPTIONS request, if the server passes it on.
+- Contacts tell their status as it changes. For people outside the contact list
+  (conversations, search results) BizLink asks the server when you open or find
+  them and then once a minute.
+- A small BizLink badge by a name in the chats, contacts and the chat header marks a person whose
+  last message or call came from BizLink; an orange bubble marks SkyWork Business,
+  a light blue "S" the Microsoft client. Skype for Business on a computer is
+  recognised by its status or by a message or a call.
+  A grey "?" means the client is not known yet. Contacts online whose client is not
+  known yet are asked with a silent SIP OPTIONS request, one every 2.5 seconds and
+  once per session; opening a contact asks at once.
 - The last 200 messages of each one-to-one conversation and 500 calls are kept
   in unencrypted local JSON, per profile, in `AppDataLocation/History`. Drafts
   and group chats are kept in memory. The diagnostic log may contain the names

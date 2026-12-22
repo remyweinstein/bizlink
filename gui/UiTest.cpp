@@ -517,9 +517,82 @@ private Q_SLOTS:
         agent.kind=SFB_EV_CLIENT; agent.a="sip:Bob@example.org"; agent.n1=1;
         client.handle(agent);
         QVERIFY(badge());
+        const auto skywork=[&]{ return client.info(id,client.peers[id]).value("skywork").toBool(); };
+        QVERIFY(!skywork());
+        agent.n1=2;                               // one badge at a time
+        client.handle(agent);
+        QVERIFY(skywork() && !badge());
+        agent.n1=3; agent.n2=1;                   // the status does not outweigh the client's own word
+        client.handle(agent);
+        QVERIFY(skywork());
+        client.skyworkUsers.clear();
+        client.handle(agent);
+        QVERIFY(client.skypeUsers.contains(id));
+        agent.n2=0;
+        const auto unknown=[&](const QString &who){ return client.info(who,client.peers.value(who)).value("unknownClient").toBool(); };
+        QVERIFY(!unknown(id));
+        QVERIFY(unknown("stranger@example.org"));
+        QVERIFY(!unknown(client.user) && !unknown("room@example.org;opaque=app:conf"));
+        const auto skype=[&]{ return client.info(id,client.peers[id]).value("skype").toBool(); };
+        agent.n1=3;
+        client.handle(agent);
+        QVERIFY(skype() && !badge() && !skywork());
         agent.n1=0;
         client.handle(agent);
-        QVERIFY(!badge());
+        QVERIFY(!badge() && !skywork() && !skype() && unknown(id));
+        // Contacts online are asked for their client, once each; not strangers, not those offline or known.
+        QCOMPARE(client.nextProbe(),QString());
+        client.peers[id].groups.insert("Team");
+        QCOMPARE(client.nextProbe(),QString());   // no status yet
+        sfb_event status{};
+        status.kind=SFB_EV_BUDDY_STATUS; status.a="sip:bob@example.org"; status.n1=11;
+        client.handle(status);
+        QCOMPARE(client.nextProbe(),QString());
+        status.n1=1;
+        client.handle(status);
+        QVERIFY(client.probing.isActive());
+        QCOMPARE(client.nextProbe(),id);
+        client.bizlinkUsers={id};
+        QCOMPARE(client.nextProbe(),QString());
+        client.bizlinkUsers.clear();
+        client.skyworkUsers={id};
+        QCOMPARE(client.nextProbe(),QString());
+        client.skyworkUsers.clear();
+        client.skypeUsers={id};                   // may have moved to BizLink since
+        QCOMPARE(client.nextProbe(),id);
+        client.skypeUsers.clear();
+        client.probed.insert(id);
+        QCOMPARE(client.nextProbe(),QString());
+        // People outside the contact list are asked for their status; contacts tell it themselves.
+        QVERIFY(!client.strangers().contains(id));
+        client.peers["zoe@example.org"].status=0;
+        client.peers["found@example.org"].status=0;
+        client.peers["room@example.org;opaque=app:conf"].status=0;
+        client.directory={client.info("found@example.org",client.peers["found@example.org"])};
+        client.active="zoe@example.org";
+        QCOMPARE(client.strangers().mid(0,2),QStringList({"zoe@example.org","found@example.org"}));
+        QVERIFY(!client.strangers().contains("room@example.org;opaque=app:conf"));
+        // The answer reaches the search results and names a nameless person.
+        status.a="sip:found@example.org"; status.n1=4;
+        client.handle(status);
+        const auto results=client.data().value("results").toList();
+        QCOMPARE(results.size(),1);
+        QCOMPARE(results.first().toMap()["status"].toInt(),4);
+        sfb_event named{};
+        named.kind=SFB_EV_BUDDY_INFO; named.a="sip:zoe@example.org"; named.b="display_name"; named.c="Zoe Z";
+        client.handle(named);
+        QCOMPARE(client.peers["zoe@example.org"].name,QString("Zoe Z"));
+        // A disabled account: said in words, no client to look for; a status takes it back.
+        status.n1=11; client.handle(status);
+        named.a="sip:found@example.org"; named.b="disabled"; named.c="1";
+        client.handle(named);
+        QVERIFY(client.info("found@example.org",client.peers["found@example.org"])["fields"].toMap().contains("disabled"));
+        QVERIFY(!client.unknownClient("found@example.org",client.peers["found@example.org"]));
+        status.n1=1; client.handle(status);
+        QVERIFY(!client.peers["found@example.org"].fields.contains("disabled"));
+        client.peers.remove("zoe@example.org"); client.peers.remove("found@example.org");
+        client.peers.remove("room@example.org;opaque=app:conf");
+        client.directory.clear(); client.active=id;
         // Group chats have no receipts to mark.
         client.peers["chat:1"].multi=true;
         client.append("chat:1","Всем",true,{},"ok");
@@ -604,10 +677,16 @@ private Q_SLOTS:
         QCOMPARE(alerts.size(),3);
         client.setCallChatReading("window",id,false);
         client.bizlinkUsers={id};
+        client.skyworkUsers={"sky@example.org"};
+        client.skypeUsers={"ms@example.org"};
         client.saveHistory();
         QFile saved(client.historyFile);
         QVERIFY(saved.open(QIODevice::ReadOnly));
         QCOMPARE(QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["bizlink"].toStringList(),QStringList{id});
+        saved.seek(0);
+        QCOMPARE(QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["skywork"].toStringList(),QStringList{"sky@example.org"});
+        saved.seek(0);
+        QCOMPARE(QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["skype"].toStringList(),QStringList{"ms@example.org"});
         saved.seek(0);
         auto threads=QJsonDocument::fromJson(saved.readAll()).toVariant().toMap()["threads"].toMap();
         QCOMPARE(threads[id].toMap()["items"].toList().at(client.messages().size()-2).toMap()["file"].toString(),path);
@@ -931,7 +1010,19 @@ private Q_SLOTS:
         QTRY_VERIFY(item("preview4") && item("preview4")->isVisible());
         // People who use BizLink have its badge by the name.
         QVERIFY(item("bizlinkBadge0") && item("bizlinkBadge0")->isVisible());
-        QVERIFY(item("bizlinkBadge1") && !item("bizlinkBadge1")->isVisible());
+        // The open chat has it in the header too, right after the name.
+        const auto *title=item("chatTitle"), *mark=item("chatClientBadge");
+        QVERIFY(title && mark && mark->isVisible());
+        QCOMPARE(mark->property("name").toString(),QString("logo"));
+        QVERIFY(mark->x()-title->x()-title->width()<8);
+        // SkyWork Business and Skype have their own, the rest are unknown (Anna, Irina, Maxim, Elena, Oleg, Vera).
+        const char *marks[]={"logo","chat","skype","logo","unknown","unknown"};
+        for (int i=0;i<6;++i) {
+            const auto *mark=item("bizlinkBadge"+QString::number(i));
+            QVERIFY(mark);
+            QCOMPARE(mark->isVisible(),*marks[i]!=0);
+            if (*marks[i]) QCOMPARE(mark->property("name").toString(),QString(marks[i]));
+        }
         capture("chats");
         {
             // Not delivered: a red mark, and "send again" next to "quote" on hover.

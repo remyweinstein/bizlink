@@ -148,9 +148,19 @@ private:
     QMap<QString, Person> peers;
     // People whose last message or call came from BizLink, kept with the history.
     QSet<QString> bizlinkUsers;
+    // The same for SkyWork Business, another client with its own badge.
+    QSet<QString> skyworkUsers;
+    // And for the Microsoft client. They are still asked: people do move to BizLink.
+    QSet<QString> skypeUsers;
+    bool unknownClient(const QString &id, const Person &p) const;
     // Asked for their client in this session (once each).
     QSet<QString> probed;
+    bool canProbe(const QString &id) const;
     void probe(const QString &id);
+    QString nextProbe() const;
+    // People outside the contact list whose status is asked for.
+    QStringList strangers() const;
+    void askStrangers();
     QMap<QString, QString> readingCallChats;
     // Audio calls waiting for their new conversation to open: person, asked at.
     QList<QPair<QString, qint64>> callChats;
@@ -193,7 +203,7 @@ private:
     bool focused = true, wasOnline = false, idleAway = false;
     int attempts = 0;
     std::atomic_uint epoch{0};
-    QTimer periodic, reconnect, persist;
+    QTimer periodic, reconnect, persist, probing, asking;
     void reset(bool keepLog = false);
     void disconnectCore();
     void connected();
