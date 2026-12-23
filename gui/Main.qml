@@ -60,10 +60,11 @@ ApplicationWindow {
     readonly property var chatColors: Themes.colors(Themes.find(biz.settings.chatTheme || ""), dark)
     readonly property color mine: chatColors ? chatColors.mine : dark ? "#0b73df" : "#398aff"
     readonly property color theirs: chatColors ? chatColors.theirs : dark ? "#39393d" : "#dfdede"
-    // A colour theme or own picture: the wallpaper fills the window and the panels float over it, half see-through.
+    // The panels float over the background of the window as half see-through cards: over the wallpaper of
+    // a colour theme or an own picture, or over the plain colour, where they must differ from it by themselves.
     readonly property bool wallpaperOn: !!Themes.find(biz.settings.chatTheme || "") || (biz.settings.wallpaper === "custom" && !!biz.settings.wallpaperUrl)
-    readonly property color glass: dark ? Qt.rgba(0.13, 0.13, 0.14, 0.64) : Qt.rgba(1, 1, 1, 0.6)
-    readonly property color glassEdge: dark ? Qt.rgba(1, 1, 1, 0.10) : Qt.rgba(1, 1, 1, 0.55)
+    readonly property color glass: dark ? (wallpaperOn ? Qt.rgba(0.13, 0.13, 0.14, 0.64) : Qt.rgba(1, 1, 1, 0.06)) : Qt.rgba(1, 1, 1, 0.6)
+    readonly property color glassEdge: dark ? Qt.rgba(1, 1, 1, 0.10) : wallpaperOn ? Qt.rgba(1, 1, 1, 0.55) : Qt.rgba(0, 0, 0, 0.08)
     readonly property int messageFont: Math.max(11, Math.min(20, Number(biz.settings.messageFont) || 13))
     function openSettings() { settingsDialog.open() }
     SettingsDialog { id: settingsDialog }

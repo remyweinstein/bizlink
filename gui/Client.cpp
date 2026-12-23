@@ -161,7 +161,7 @@ void Client::logout(bool explicitExit)
 
 void Client::login(QString id, QString loginName, QString password, QString host, QString port)
 {
-    if (mode != "login" && mode != "retry") return;
+    if (mode != "login" && mode != "retry" && !(mode == "connecting" && !client)) return;
     id = address(id);
     host = host.trimmed();
     port = port.trimmed();
@@ -197,6 +197,7 @@ void Client::login(QString id, QString loginName, QString password, QString host
         if (wasOnline) { lost(reason ? QString::fromUtf8(reason) : tr("Could not restore the connection.")); return; }
         OPENSSL_cleanse(credential.data(),credential.size());
         credential.clear();
+        if (mode == "connecting") reset(true);
         warn(reason ? QString::fromUtf8(reason) : tr("Could not create the client."));
         return;
     }
@@ -783,7 +784,9 @@ void Client::handle(const sfb_event &e)
         const auto reason = QString::fromUtf8(e.a);
         // SIPE_CONNECTION_ERROR_NETWORK (0) and _INVALID_SETTINGS (2, e.g. DNS) can pass;
         // a rejected password or account will not fix itself.
-        lost(reason.isEmpty() ? tr("The server closed the connection.") : reason, e.n1 == 0 || e.n1 == 2);
+        const bool network = e.n1 == 0 || e.n1 == 2;
+        const auto text = reason.isEmpty() ? tr("The server closed the connection.") : reason;
+        if (!network || !signInAgain(text)) lost(text, network);
         break;
     }
     case SFB_EV_SELF_STATUS:

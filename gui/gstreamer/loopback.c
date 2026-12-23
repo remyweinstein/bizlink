@@ -26,6 +26,41 @@ static void decoded(void *ctx,const uint8_t *pixels,int width,int height,int str
     ++videoFrames;
 }
 
+void sfb_video_request_keyframe(sfb_client *client,void *call) {}
+
+// A screen over RDP: whole pictures, with the video pipeline idle.
+static int screens,screenWidth;
+static void screen(void *ctx,const uint8_t *pixels,int width,int height,int stride)
+{
+    g_assert_cmpint(stride,==,width*4);
+    g_assert_cmpint(pixels[(height-1)*stride],==,0x5a);
+    screenWidth=width;
+    ++screens;
+}
+static void check_screen(void)
+{
+    int call=0;
+    guint8 *pixels=g_malloc(100*60*4);
+    memset(pixels,0x5a,100*60*4);
+    receiveVideo(sinkCtx,&call,SFB_VIDEO_PIXELS,pixels,100*60*4,100,60);   // nobody looks yet
+    gst_take_video_frame(&call,screen,NULL,true);
+    g_assert_cmpint(screens,==,0);
+    g_assert_true(gst_video_control(&call,1));
+    receiveVideo(sinkCtx,&call,SFB_VIDEO_PIXELS,pixels,100*60*4,100,60);
+    gst_take_video_frame(&call,screen,NULL,false);
+    gst_take_video_frame(&call,screen,NULL,false);   // nothing new
+    g_assert_cmpint(screens,==,1);
+    gst_take_video_frame(&call,screen,NULL,true);    // a window opened later
+    g_assert_cmpint(screens,==,2);
+    receiveVideo(sinkCtx,&call,SFB_VIDEO_PIXELS,pixels,50*40*4,50,40);
+    gst_take_video_frame(&call,screen,NULL,false);
+    g_assert_cmpint(screenWidth,==,50);
+    gst_video_control(&call,0);
+    gst_take_video_frame(&call,screen,NULL,true);
+    g_assert_cmpint(screens,==,3);
+    g_free(pixels);
+}
+
 static void captured(void *ctx,const int16_t *pcm,size_t n)
 {
     g_assert_cmpuint(n,==,320);
@@ -45,6 +80,7 @@ int main(void)
     GstElement *speakers=pipeline("audiotestsrc ! " AUTO_AUDIO_OUT);
     g_assert_nonnull(speakers);
     gst_object_unref(speakers);
+    check_screen();
     const char *err=NULL;
     struct sfb_audio *audio=sfb_audio_start(16000,captured,NULL,&err);
     g_assert_nonnull(audio);
@@ -58,7 +94,7 @@ int main(void)
     for (int i=0;i<200 && (g_atomic_int_get(&audioFrames)<3 ||
                           g_atomic_int_get(&playedFrames)<1 || videoFrames<3);++i) {
         while (g_main_context_iteration(NULL,FALSE)) {}   // the next microphone opens from here
-        gst_take_video_frame(&id,decoded,NULL);
+        gst_take_video_frame(&id,decoded,NULL,false);
         g_usleep(50000);
     }
     gst_video_control(&id,0);

@@ -123,6 +123,10 @@ struct rtp {
 	sfb_g722_state g722_enc, g722_dec;
 	int16_t up_last;           /* last 8 kHz sample, for 8 -> 16 kHz interpolation */
 	guint64 rx_packets, rx_dropped;
+	guint rx_any, rx_rtcp, reports, reports_failed;   /* for the log when no picture comes */
+	guint asked;               /* which video request is in use, see screen_request_write() */
+	gboolean watched;          /* tell sfb-appshare.c about the next picture */
+	guint32 peer_sent;         /* packets the peer says it has sent (its SR) */
 	struct rxbuf *rx;          /* data streams: depayloaded bytes */
 
 	/* video (X-H264UC) */
@@ -218,6 +222,7 @@ struct sipe_backend_media {
 	gboolean no_ui;
 	gboolean share;            /* screen sharing (VbSS): events go to the UI with n2 = 1 */
 	gboolean share_active;
+	gboolean meeting;          /* the screen of a meeting: we call its server, but only to look */
 	gboolean accepted;
 	gboolean ending;
 	gboolean ended_emitted;
@@ -359,6 +364,12 @@ static void call_event(struct sipe_backend_media *m, sfb_call_state state, const
 	sfb_emit(m->client, SFB_EV_CALL, m->with, msg, NULL, NULL, state, m->share ? 1 : 0, m->call);
 }
 
+/* a sharing call: is it our screen? */
+static gboolean shows_screen(const struct sipe_backend_media *m)
+{
+	return m->initiator && !m->meeting;
+}
+
 /* Our screen sharing (VbSS) is a media call with an applicationsharing line.
  * The presence code asks for the role: while we present, it publishes
  * "Presenting" (availability 9000, Do not disturb) for the call, and the
@@ -367,8 +378,23 @@ sipe_appshare_role sipe_appshare_get_role(struct sipe_media_call *call)
 {
 	struct sipe_backend_media *m = call ? call->backend_private : NULL;
 	if (!m || !m->share) return SIPE_APPSHARE_ROLE_NONE;
-	return m->initiator ? SIPE_APPSHARE_ROLE_PRESENTER : SIPE_APPSHARE_ROLE_VIEWER;
+	return shows_screen(m) ? SIPE_APPSHARE_ROLE_PRESENTER : SIPE_APPSHARE_ROLE_VIEWER;
 }
+
+#ifdef SFB_RDP_SHOW
+#define SHOWS_OVER_RDP TRUE
+#else
+#define SHOWS_OVER_RDP FALSE
+#endif
+
+#ifdef SFB_RDP
+static gboolean has_video(const struct sipe_backend_media *m)
+{
+	for (GList *l = m->streams; l; l = l->next)
+		if (((struct sipe_backend_media_stream *) l->data)->type == SIPE_MEDIA_VIDEO) return TRUE;
+	return FALSE;
+}
+#endif
 
 /* sharing call: active once accepted and the video stream has its pair */
 static void maybe_share_active(struct sipe_backend_media *m)
@@ -376,13 +402,47 @@ static void maybe_share_active(struct sipe_backend_media *m)
 	if (!m->share || m->share_active || !m->accepted) return;
 	for (GList *l = m->streams; l; l = l->next) {
 		struct sipe_backend_media_stream *s = l->data;
-		if (s->type == SIPE_MEDIA_VIDEO && s->selected[SIPE_COMPONENT_RTP]) {
+		gboolean carries = s->type == SIPE_MEDIA_VIDEO;
+#ifdef SFB_RDP
+		/* what we are shown can come over either line; ours goes over RDP to
+		 * those who have declined the video */
+		if ((!shows_screen(m) || (SHOWS_OVER_RDP && !has_video(m))) &&
+		    sipe_strequal(s->stream->id, "applicationsharing")) carries = TRUE;
+#endif
+		if (carries && s->selected[SIPE_COMPONENT_RTP]) {
 			m->share_active = TRUE;
+#ifdef SFB_RDP_SHOW
+			if (shows_screen(m) && s->type == SIPE_MEDIA_VIDEO) sfb_appshare_shown_as_video(m->call);
+#endif
 			call_event(m, SFB_CALL_ACTIVE, NULL);
 			return;
 		}
 	}
 }
+
+#ifdef SFB_RDP
+gboolean sfb_media_stream_failed(struct sipe_media_stream *stream)
+{
+	return !stream->backend_private || stream->backend_private->failed;
+}
+
+void sfb_media_share_check(struct sipe_media_call *call)
+{
+	if (call->backend_private) maybe_share_active(call->backend_private);
+}
+
+void sfb_media_watch_video(struct sipe_media_call *call)
+{
+	if (!call->backend_private) return;
+	for (GList *l = call->backend_private->streams; l; l = l->next) {
+		struct sipe_backend_media_stream *s = l->data;
+		if (s->type != SIPE_MEDIA_VIDEO || !s->rtp) continue;
+		g_mutex_lock(&s->rtp->lock);
+		s->rtp->watched = TRUE;
+		g_mutex_unlock(&s->rtp->lock);
+	}
+}
+#endif
 
 /* ------------------------------------------------------------------ */
 /* RTP / SRTP                                                          */
@@ -417,6 +477,38 @@ static void rtp_set_keys(struct rtp *r, const guchar *enc, const guchar *dec)
 static void put32(guint8 *p, uint32_t v) { p[0] = v >> 24; p[1] = v >> 16; p[2] = v >> 8; p[3] = v; }
 
 /* RTCP SR + SDES(CNAME), every 5 s. Called with r->lock held. */
+/* The request for a screen ([MS-RTP] 2.2.12.2). The first one is what gives a
+ * readable picture. SfB 16 in another network was seen to send nothing at all
+ * after it, and to give up the video after 15 s: while nothing comes, ask in
+ * another way. What worked stays in use. */
+static void screen_request_write(struct rtp *r, guint8 *fci)
+{
+	static const struct { const char *name; guint until; } ask[] = {
+		{ "as SfB asks",                      4 },
+		{ "the same, in a packet of its own", 7 },
+		{ "by the specification",             10 },
+		{ "as for a camera",                  G_MAXUINT },
+	};
+	if (!r->rx_packets && !r->packets && r->reports >= ask[r->asked].until) {
+		r->asked++;
+		media_log("video: still nothing, asking in another way (%u): %s", r->asked, ask[r->asked].name);
+	}
+	if (r->asked < 3)
+		sfb_core_msrtp_write_video_source_request_sized(fci, (guint8) r->pt, 1920, 1920, 1920 * 1280,
+								r->asked ? 350000 : 4000000);
+	else
+		sfb_core_msrtp_write_video_source_request_sized(fci, (guint8) r->pt, 1280, 1280, 1280 * 720, 350000);
+	if (!r->asked) return;
+	put32(fci + 8, (r->asked + 1) << 16);    /* another request has another id */
+	fci[13] |= 0x80;                         /* and wants a key frame */
+	if (r->asked == 2) {
+		guint8 *entry = fci + SIPE_MSRTP_VSR_HEADER_LEN;
+		entry[3] = 0x0e;                 /* shorter side 540, 810 or 1080 */
+		put32(entry + 12, 0x7ff);        /* any macroblock rate */
+		put32(entry + 40, 0x187);        /* up to 15 frames per second */
+	}
+}
+
 static void rtcp_send_report_locked(struct rtp *r)
 {
 	guint8 buf[512 + SRTP_MAX_TRAILER_LEN];
@@ -424,7 +516,7 @@ static void rtcp_send_report_locked(struct rtp *r)
 	uint64_t ntp_sec = (uint64_t) (now_us / 1000000) + 2208988800ULL;
 	uint32_t ntp_frac = (uint32_t) (((uint64_t) (now_us % 1000000) << 32) / 1000000);
 	size_t cl = r->cname ? MIN(strlen(r->cname), 200) : 0;
-	int len;
+	int len, alone = 0;   /* where the part that goes separately begins */
 
 	/* SR when we send, RR when we only receive; one report block about the
 	 * peer's stream once it flows. Without it SfB has no idea how well its
@@ -488,13 +580,24 @@ static void rtcp_send_report_locked(struct rtp *r)
 		v[2] = 0; v[3] = (guint8) (2 + fci / 4);
 		put32(v + 4, r->ssrc);
 		put32(v + 8, SIPE_MSRTP_VSR_SOURCE_ANY);
-		if (r->screen)       /* screen: full HD, the text must stay readable */
-			sfb_core_msrtp_write_video_source_request_sized(v + 12, (guint8) r->pt,
-									1920, 1920, 1920 * 1280, 4000000);
-		else                 /* camera: up to 720p */
+		if (r->screen) {     /* screen: full HD, the text must stay readable */
+			screen_request_write(r, v + 12);
+			if (r->asked) alone = len;
+		} else               /* camera: up to 720p */
 			sfb_core_msrtp_write_video_source_request_sized(v + 12, (guint8) r->pt,
 									1280, 1280, 1280 * 720, 1500000);
 		len += 12 + fci;
+	}
+
+	if (alone) {
+		/* [MS-RTP] 2.2.12 wants feedback as reduced-size RTCP (RFC 5506) */
+		guint8 vsr[128 + SRTP_MAX_TRAILER_LEN];
+		int n = len - alone;
+		g_assert(n <= 128);
+		memcpy(vsr, buf + alone, (size_t) n);
+		len = alone;
+		if (r->out ? srtp_protect_rtcp(r->out, vsr, &n) == srtp_err_status_ok : !r->require_encryption)
+			nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTP, n, (const gchar *) vsr);
 	}
 
 	if (r->out) {
@@ -503,8 +606,11 @@ static void rtcp_send_report_locked(struct rtp *r)
 		return;
 	}
 	nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTCP, len, (const gchar *) buf);
-	if (r->mux)   /* rtcp-mux offered: the peer may only listen on the RTP component */
-		nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTP, len, (const gchar *) buf);
+	if (r->mux) {   /* rtcp-mux offered: the peer may only listen on the RTP component */
+		r->reports++;
+		if (nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTP, len, (const gchar *) buf) != len)
+			r->reports_failed++;
+	}
 }
 
 /* ---------------- video: RFC 6184 + [MS-H264PF] ---------------- */
@@ -671,6 +777,20 @@ static void video_request_keyframe_locked(struct rtp *r)
 	if (r->mux) nice_agent_send(r->agent, r->sid, SIPE_COMPONENT_RTP, len, (const gchar *) buf);
 }
 
+#ifdef SFB_RDP
+/* a picture that can be shown without the ones before it */
+static gboolean au_has_key_frame(const GByteArray *au)
+{
+	for (guint i = 0; i + 4 < au->len;) {
+		guint32 len = (guint32) au->data[i] << 24 | au->data[i + 1] << 16 | au->data[i + 2] << 8 | au->data[i + 3];
+		if ((au->data[i + 4] & 0x1f) == 5) return TRUE;
+		if (len > au->len - i - 4) break;
+		i += 4 + len;
+	}
+	return FALSE;
+}
+#endif
+
 /* nice thread, r->lock held: hand a complete access unit to the app */
 static gboolean sps_size(const guint8 *nal, size_t len, guint *w, guint *h);
 
@@ -699,10 +819,22 @@ static void video_flush_locked(struct rtp *r)
 			r->rx_t0 = now; r->rx_octets = 0; r->rx_frames = 0;
 		}
 	}
-	if (r->au->len && !r->au_broken && r->fu_pos < 0 && r->client && r->client->video_cb)
+	if (r->au->len && !r->au_broken && r->fu_pos < 0 && r->client && r->client->video_cb) {
 		r->client->video_cb(r->client->video_ctx, r->call, SFB_VIDEO_FRAME,
 				    r->au->data, r->au->len, 0, 0);
-	else if (r->au->len)
+#ifdef SFB_RDP
+		if (r->watched && au_has_key_frame(r->au)) {
+			sfb_client *c = r->client;
+			struct sipe_media_call *call = r->call;
+			r->watched = FALSE;
+			dispatch_async(sfb_queue(), ^{
+				if (g_list_find(c->calls, call) && call->backend_private) sfb_appshare_video_came(call);
+			});
+		} else if (r->watched) {
+			video_request_keyframe_locked(r);   /* once a second at most */
+		}
+#endif
+	} else if (r->au->len)
 		video_request_keyframe_locked(r);
 	g_byte_array_set_size(r->au, 0);
 	r->au_broken = FALSE;
@@ -811,6 +943,7 @@ static void video_rtcp_locked(struct rtp *r, const guint8 *b, int n)
 		if (pt == 200 && plen >= 28) {               /* the peer's SR: for LSR/DLSR in our RR */
 			r->rr_lsr = (guint32) b[i + 10] << 24 | b[i + 11] << 16 | b[i + 12] << 8 | b[i + 13];
 			r->rr_lsr_at = g_get_monotonic_time();
+			r->peer_sent = (guint32) b[i + 20] << 24 | b[i + 21] << 16 | b[i + 22] << 8 | b[i + 23];
 		}
 		if ((pt == 200 || pt == 201) && fmt > 0) {   /* SR / RR: how much of our video arrives */
 			int off = i + (pt == 200 ? 28 : 8);
@@ -946,6 +1079,7 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 			   (buf[1] >= 192 && buf[1] <= 223);   /* rtcp-mux */
 
 	g_mutex_lock(&r->lock);
+	r->rx_any++;
 	if (r->in) {
 		srtp_err_status_t st = is_rtcp ? srtp_unprotect_rtcp(r->in, buf, &n)
 					       : srtp_unprotect(r->in, buf, &n);
@@ -962,6 +1096,14 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 		return;
 	}
 	if (is_rtcp) {
+		if (r->screen && !r->rx_packets && r->rx_rtcp < 4) {   /* what comes instead of a picture */
+			GString *types = g_string_new(NULL);
+			for (int i = 0; i + 4 <= n; i += 4 * ((buf[i + 2] << 8 | buf[i + 3]) + 1))
+				g_string_append_printf(types, " %u/%u", buf[i + 1], buf[i] & 0x1f);
+			media_log("video: RTCP from the peer before the picture:%s", types->str);
+			g_string_free(types, TRUE);
+		}
+		r->rx_rtcp++;
 		if (r->video) video_rtcp_locked(r, buf, n);
 		g_mutex_unlock(&r->lock);
 		return;
@@ -980,7 +1122,7 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 
 	if (r->video) {
 		if (r->rx_packets++ == 0)
-			media_log("first video packet received: pt %d", pt);
+			media_log("first video packet received: pt %d, request %u", pt, r->asked);
 		if (!r->held) video_rx_locked(r, buf, off, end);
 		g_mutex_unlock(&r->lock);
 		return;
@@ -1274,6 +1416,18 @@ static void on_selected_pair(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 	});
 }
 
+static void connection_failed(struct sipe_backend_media *m)
+{
+	sfb_client *c = m->client;
+	struct sipe_media_call *call = m->call;
+	gchar *msg = g_strdup("Could not set up the media connection (ICE)");
+	call_event(m, SFB_CALL_ERROR, msg);
+	if (call->error_cb) call->error_cb(call, msg);
+	g_free(msg);
+	if (media_alive(c, call))
+		sipe_backend_media_hangup(m, TRUE);
+}
+
 static void on_component_state(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 			       SIPE_UNUSED_PARAMETER guint sid, guint component,
 			       guint state, gpointer data)
@@ -1297,7 +1451,6 @@ static void on_component_state(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 		if (component == SIPE_COMPONENT_RTCP && s->rtp && s->rtp->mux) return;
 		s->failed = TRUE;
 		struct sipe_backend_media *m = s->media;
-		struct sipe_media_call *call = m->call;
 		/* VbSS: the picture goes over the video line; the RDP line is only
 		 * negotiated and drained. It is ICE-TCP, which libnice cannot relay,
 		 * so between home and office it never connects: keep the call. */
@@ -1311,12 +1464,28 @@ static void on_component_state(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 				}
 			}
 		}
-		gchar *msg = g_strdup("Could not set up the media connection (ICE)");
-		call_event(m, SFB_CALL_ERROR, msg);
-		if (call->error_cb) call->error_cb(call, msg);
-		g_free(msg);
-		if (media_alive(m->client, call))
-			sipe_backend_media_hangup(m, TRUE);
+#ifdef SFB_RDP
+		/* and the other way round: the screen we are shown can come over RDP */
+		if (m->share && !shows_screen(m) && s->type == SIPE_MEDIA_VIDEO) {
+			for (GList *l = m->streams; l; l = l->next) {
+				struct sipe_backend_media_stream *o = l->data;
+				if (sipe_strequal(o->stream->id, "applicationsharing") && !o->failed) {
+					media_log("video line failed, RDP can carry the screen: call kept");
+					sfb_core_media_stream_give_up(s->stream);
+					return;
+				}
+			}
+		}
+#endif
+		/* The other side has closed a line that worked: most likely it hangs up,
+		 * and its BYE takes longer, by way of the server. */
+		if (s->reliable && component <= 2 && s->selected[component])
+			dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), sfb_queue(), ^{
+				struct sipe_backend_media_stream *late = stream_by_uid(uid);
+				if (late) connection_failed(late->media);
+			});
+		else
+			connection_failed(m);
 	});
 }
 
@@ -1348,6 +1517,9 @@ void sipe_backend_media_free(struct sipe_backend_media *m)
 	if (!m) return;
 	m->client->calls = g_list_remove(m->client->calls, m->call);
 	call_event(m, SFB_CALL_ENDED, NULL);
+#ifdef SFB_RDP
+	if (m->meeting) sfb_appshare_meeting_ended(m->client, m->call, FALSE);
+#endif
 	g_free(m->with);
 	g_free(m->cname);
 	g_free(m);
@@ -1377,13 +1549,33 @@ static void media_end(struct sipe_backend_media *m)
 		call->media_end_cb(call);                /* frees call and m */
 }
 
+#ifdef SFB_RDP
+/* again: the user has agreed already */
+void sfb_media_meeting_offer(struct sipe_media_call *call, gboolean again)
+{
+	struct sipe_backend_media *m = call->backend_private;
+	m->share = m->meeting = TRUE;
+	call_event(m, SFB_CALL_INCOMING, again ? "again" : NULL);
+	if (!again) return;
+	call_event(m, SFB_CALL_CONNECTING, NULL);
+	sfb_appshare_meeting_join(call);
+}
+
+void sfb_media_meeting_drop(struct sipe_media_call *call)
+{
+	struct sipe_backend_media *m = call->backend_private;
+	if (m->streams) sipe_backend_media_hangup(m, TRUE);
+	else media_end(m);   /* nothing was sent: there is nobody to tell */
+}
+#endif
+
 static void apply_deferred_candidates(struct sipe_backend_media_stream *s);
 
 void sipe_backend_media_accept(struct sipe_backend_media *m, gboolean local)
 {
 	if (!m || m->ending) return;
 	m->accepted = TRUE;
-	call_event(m, SFB_CALL_CONNECTING, NULL);
+	if (!m->meeting) call_event(m, SFB_CALL_CONNECTING, NULL);   /* told when the user agreed */
 	for (GList *l = m->streams; l; l = l->next)
 		apply_deferred_candidates(l->data);
 
@@ -1640,10 +1832,31 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 	}
 	if (s->video_announced && m && m->call)
 		sfb_emit(m->client, SFB_EV_CALL_VIDEO, NULL, NULL, NULL, NULL, 0, 0, m->call);
-	if (m && m->share && s->type == SIPE_MEDIA_VIDEO && !m->share_active && !m->ending) {
-		/* the peer declined the picture (VbSS) and kept only RDP, which we cannot
-		 * serve: end it instead of leaving the viewer with an empty window */
-		SIPE_DEBUG_INFO_NOFORMAT("appshare: peer declined the VbSS video line, ending");
+	gboolean follow = FALSE;
+#ifdef SFB_RDP
+	follow = m && m->share && !shows_screen(m);   /* the RDP line can take over */
+	if (follow && s->type == SIPE_MEDIA_VIDEO && !m->ending) {
+		/* asked every second since the line connected, which may itself take some of the 15 */
+		gboolean silent = s->rtp && !s->rtp->rx_packets && s->rtp->reports >= 6;
+		if (silent) media_log("video: nothing has come, asked %u times", s->rtp->reports);
+		sfb_client *c = m->client;
+		struct sipe_media_call *call = m->call;
+		dispatch_async(sfb_queue(), ^{
+			if (!media_alive(c, call) || !call->backend_private) return;
+			struct sipe_backend_media *mm = call->backend_private;
+			if (mm->ending || !mm->streams) return;
+			if (silent) sfb_appshare_video_silent(call);
+			sfb_appshare_follow(call);
+		});
+	}
+#endif
+	gboolean declined = !follow && m && m->share && s->type == SIPE_MEDIA_VIDEO && !m->ending;
+#ifndef SFB_RDP_SHOW
+	if (declined && m->share_active) declined = FALSE;
+#endif
+	if (declined) {
+		/* the peer declined the picture (VbSS) and kept only RDP: serve that, and
+		 * where we cannot end it instead of leaving the viewer with an empty window */
 		sfb_client *c = m->client;
 		struct sipe_media_call *call = m->call;
 		const char *why = m->initiator ? "The other person does not accept video screen sharing (RDP only)"
@@ -1653,6 +1866,14 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 			if (!media_alive(c, call) || !call->backend_private) return;
 			struct sipe_backend_media *mm = call->backend_private;
 			if (mm->ending || !mm->streams) return;
+#ifdef SFB_RDP_SHOW
+			if (shows_screen(mm) && sfb_appshare_show_over_rdp(call)) {
+				maybe_share_active(mm);
+				return;
+			}
+			if (mm->share_active) return;
+#endif
+			SIPE_DEBUG_INFO_NOFORMAT("appshare: peer declined the VbSS video line, ending");
 			call_event(mm, SFB_CALL_ERROR, why);
 			sipe_backend_media_hangup(mm, TRUE);
 		});
@@ -1948,7 +2169,14 @@ static void video_start(struct sipe_backend_media_stream *s)
 		struct sipe_backend_media_stream *v = stream_by_uid(uid);
 		if (!v || !v->selected[SIPE_COMPONENT_RTP]) return;
 		g_mutex_lock(&v->rtp->lock);
-		if (!v->rtp->held) rtcp_send_report_locked(v->rtp);
+		struct rtp *vr = v->rtp;
+		if (!vr->held) rtcp_send_report_locked(vr);
+		/* SfB gives up the video of a screen after 15 s and goes over to RDP */
+		if (vr->screen && !vr->packets && !vr->rx_packets && (vr->reports == 3 || vr->reports == 12))
+			media_log("video: nothing to show yet; requests sent %u (failed %u), "
+				  "received %u (RTCP %u, bad SRTP %llu), the peer says it sent %u", vr->reports,
+				  vr->reports_failed, vr->rx_any, vr->rx_rtcp,
+				  (unsigned long long) vr->rx_dropped, vr->peer_sent);
 		g_mutex_unlock(&v->rtp->lock);
 	});
 	dispatch_resume(s->video_timer);
@@ -1990,6 +2218,9 @@ void sfb_video_request_keyframe(sfb_client *c, void *call)
 	dispatch_async(sfb_queue(), ^{
 		struct sipe_media_call *mc = call;
 		if (!media_alive(c, mc) || !mc->backend_private) return;
+#ifdef SFB_RDP
+		sfb_appshare_refresh(mc);
+#endif
 		for (GList *l = ((struct sipe_backend_media *) mc->backend_private)->streams; l; l = l->next) {
 			struct sipe_backend_media_stream *s = l->data;
 			if (s->type != SIPE_MEDIA_VIDEO) continue;
@@ -2215,13 +2446,13 @@ static struct sipe_backend_candidate *cand_from_nice(const NiceCandidate *n,
 {
 	gchar ip[NICE_ADDRESS_STRING_LEN], base[NICE_ADDRESS_STRING_LEN];
 	nice_address_to_string(&n->addr, ip);
-	nice_address_to_string(&n->base_addr, base);
 
 	struct sipe_backend_candidate *c = sipe_backend_candidate_new(
 		n->foundation, n->component_id, type_from_nice(n->type),
 		proto_from_nice(n->transport), ip, nice_address_get_port(&n->addr),
 		n->username ? n->username : ufrag, n->password ? n->password : pwd);
-	if (nice_address_is_valid(&n->base_addr)) {
+	if (nice_address_is_valid(&n->base_addr)) {   /* the other side's candidates have none */
+		nice_address_to_string(&n->base_addr, base);
 		c->base_ip = g_strdup(base);
 		c->base_port = nice_address_get_port(&n->base_addr);
 	}
@@ -2426,8 +2657,16 @@ void sfb_call_accept(sfb_client *c, void *call)
 	if (!c) return;
 	dispatch_async(sfb_queue(), ^{
 		struct sipe_media_call *mc = call;
-		if (c->valid && media_alive(c, mc) && !mc->backend_private->accepted)
-			sipe_backend_media_accept(mc->backend_private, TRUE);
+		if (!c->valid || !media_alive(c, mc) || mc->backend_private->accepted) return;
+#ifdef SFB_RDP
+		if (mc->backend_private->meeting) {
+			if (mc->backend_private->streams) return;   /* on its way */
+			call_event(mc->backend_private, SFB_CALL_CONNECTING, NULL);
+			sfb_appshare_meeting_join(mc);
+			return;
+		}
+#endif
+		sipe_backend_media_accept(mc->backend_private, TRUE);
 	});
 }
 
@@ -2492,11 +2731,71 @@ void sfb_call_hangup(sfb_client *c, void *call)
 		if (!c->valid || !media_alive(c, mc)) return;
 		struct sipe_backend_media *m = mc->backend_private;
 		SIPE_DEBUG_INFO("media: hangup requested by the UI (%s)", m->with ? m->with : "?");
+#ifdef SFB_RDP
+		if (m->meeting) {
+			sfb_appshare_meeting_ended(c, mc, TRUE);
+			sfb_media_meeting_drop(mc);
+			return;
+		}
+#endif
 		if (!m->initiator && !m->accepted)
 			sipe_backend_media_reject(m, TRUE);
 		else
 			sipe_backend_media_hangup(m, TRUE);
 	});
+}
+
+void sfb_screen_control(sfb_client *c, void *call, bool want)
+{
+#ifdef SFB_RDP
+	if (!c) return;
+	dispatch_async(sfb_queue(), ^{
+		if (c->valid && media_alive(c, call)) sfb_appshare_control(call, want);
+	});
+#else
+	(void) c; (void) call; (void) want;
+#endif
+}
+
+void sfb_screen_input(sfb_client *c, void *call, sfb_input kind, int x, int y, int value)
+{
+#ifdef SFB_RDP
+	if (!c) return;
+	dispatch_async(sfb_queue(), ^{
+		if (c->valid && media_alive(c, call)) sfb_appshare_input(call, kind, x, y, value);
+	});
+#else
+	(void) c; (void) call; (void) kind; (void) x; (void) y; (void) value;
+#endif
+}
+
+void sfb_screen_set_input(sfb_client *c, sfb_input_cb cb, void *ctx)
+{
+	if (!c) return;
+	c->input_cb = cb;
+	c->input_ctx = ctx;
+}
+
+bool sfb_screen_over_rdp(void *call)
+{
+#ifdef SFB_RDP_SHOW
+	return call && sfb_appshare_wants_picture(call);
+#else
+	(void) call;
+	return false;
+#endif
+}
+
+void sfb_screen_frame(sfb_client *c, void *call, const uint8_t *bgrx, size_t stride, unsigned w, unsigned h)
+{
+#ifdef SFB_RDP_SHOW
+	if (!c || !call || !bgrx || !sfb_appshare_picture(call, bgrx, stride, w, h)) return;
+	dispatch_async(sfb_queue(), ^{
+		if (c->valid && media_alive(c, call)) sfb_appshare_picture_came(call);
+	});
+#else
+	(void) c; (void) call; (void) bgrx; (void) stride; (void) w; (void) h;
+#endif
 }
 
 void sfb_call_mute(sfb_client *c, void *call, bool muted)

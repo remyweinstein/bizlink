@@ -10,6 +10,9 @@ final class InkModel {
     var drawing = false
     var color = 0
     var canUndo = false
+    /// sfb_control: 2 = the person asks for the control, 3 = has it
+    var control = 0
+    var person = ""
     static let colors: [NSColor] = [.systemRed, .systemYellow, .systemGreen, .systemBlue, .white, .black]
 }
 
@@ -23,6 +26,35 @@ final class ShareOverlay {
     private var keyMonitor: Any?
     private var observing = true
     private var closed = false
+
+    /// the user lets the person control the screen, or not (any more)
+    var onControl: ((Bool) -> Void)?
+
+    func control(_ state: Int, by person: String?) {
+        if let person { model.person = person }
+        guard model.control != state else { return }
+        model.control = state
+        if state >= 2 {
+            model.drawing = false   // the ink layer would take the clicks
+            panel.orderFrontRegardless()
+        }
+        DispatchQueue.main.async { [weak self] in MainActor.assumeIsolated { self?.fit() } }
+    }
+
+    /// The panel is as big as what it says; its upper edge stays.
+    private func fit() {
+        guard !closed, let view = panel.contentView else { return }
+        view.layoutSubtreeIfNeeded()
+        let size = view.fittingSize, old = panel.frame
+        panel.setContentSize(size)
+        var frame = panel.frame
+        frame.origin = NSPoint(x: old.midX - frame.width / 2, y: old.maxY - frame.height)
+        if let area = panel.screen?.visibleFrame {
+            frame.origin.x = max(area.minX, min(frame.origin.x, area.maxX - frame.width))
+            frame.origin.y = max(area.minY, frame.origin.y)
+        }
+        panel.setFrame(frame, display: true)
+    }
 
     /// windows the capture must leave out (control panel, frame)
     var excluded: [Int] { [panel.windowNumber, border.windowNumber] }
@@ -73,6 +105,7 @@ final class ShareOverlay {
         panel.contentView = NSHostingView(rootView: InkPanel(model: model,
                                                              undo: { [weak canvas] in canvas?.undo() },
                                                              clear: { [weak canvas] in canvas?.clear() },
+                                                             control: { [weak self] yes in self?.onControl?(yes) },
                                                              stop: stop))
         // the width follows the content (the stop button carries a caption)
         panel.setContentSize(NSSize(width: panel.contentView!.fittingSize.width, height: 52))
@@ -148,9 +181,34 @@ struct InkPanel: View {
     @Bindable var model: InkModel
     let undo: () -> Void
     let clear: () -> Void
+    let control: (Bool) -> Void
     let stop: () -> Void
 
     var body: some View {
+        VStack(spacing: 0) {
+            if model.control >= 2 {
+                HStack(spacing: 10) {
+                    Image(systemName: "cursorarrow.rays").foregroundStyle(.orange)
+                    Text(String(format: model.control == 2 ? L("%@ asks for control of the screen")
+                                                           : L("%@ controls the screen"), model.person))
+                        .lineLimit(1).truncationMode(.middle).frame(maxWidth: 420).fixedSize(horizontal: false, vertical: true)
+                    if model.control == 2 {
+                        Button(L("Allow")) { control(true) }
+                        Button(L("Decline")) { control(false) }
+                    } else {
+                        Button(L("Take the control back")) { control(false) }
+                    }
+                }
+                .fixedSize()
+                .padding(.horizontal, 14)
+                .frame(height: 44)
+                Divider()
+            }
+            tools
+        }
+    }
+
+    private var tools: some View {
         HStack(spacing: 10) {
             Toggle(isOn: $model.drawing) { Image(systemName: "pencil.tip") }
                 .toggleStyle(.button)

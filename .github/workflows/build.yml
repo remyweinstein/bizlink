@@ -115,6 +115,7 @@ jobs:
             mingw-w64-clang-x86_64-libblocksruntime-swift
             mingw-w64-clang-x86_64-libsrtp
             mingw-w64-clang-x86_64-libnice
+            mingw-w64-clang-x86_64-freerdp
             mingw-w64-clang-x86_64-gst-plugins-base
             mingw-w64-clang-x86_64-gst-plugins-good
             mingw-w64-clang-x86_64-gst-plugins-bad
@@ -166,7 +167,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config clang dpkg-dev libglib2.0-dev libssl-dev libxml2-dev \
-            libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev \
+            libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev freerdp3-dev \
             libsecret-1-dev qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev
       - name: Build package
         run: CC=clang scripts/make-deb.sh

@@ -23,7 +23,7 @@ Flickable {
     }
     // On a card over the wallpaper: rounded top corners (a rounded piece and a square one
     // under it, so it works without per-corner radii) and a little see-through.
-    readonly property real shade:win.wallpaperOn?0.86:1
+    readonly property real shade:0.86
     component Band:Rectangle {
         gradient:Gradient {
             orientation:Gradient.Horizontal
@@ -34,7 +34,7 @@ Flickable {
     }
     Item {
         id:header; width:profile.width; height:identity.y+Math.max(identity.height,portrait.height)+22
-        readonly property int corner:win.wallpaperOn?16:0
+        readonly property int corner:16
         Item {
             width:parent.width; height:header.corner; clip:true; visible:header.corner>0
             Band { width:parent.width; height:header.corner*2; radius:header.corner }
@@ -53,7 +53,8 @@ Flickable {
                 Presence { status:profile.p.status||0 }
                 Caption { text:win.statusText(profile.p); color:"white"; font.weight:Font.Medium }
             }
-            Caption { visible:!!text; width:parent.width; color:"#bfffffff"; font.pixelSize:12; text:profile.f.note||""; wrapMode:Text.Wrap; maximumLineCount:2 }
+            // the whole of it: the header grows, and the card scrolls
+            Caption { objectName:"contactNote"; visible:!!text; width:parent.width; color:"#bfffffff"; font.pixelSize:12; text:(profile.f.note||"").trim(); wrapMode:Text.Wrap }
             Row {
                 topPadding:18; spacing:Math.min(26,(identity.width-130)/4)
                 component Tool: IconButton { implicitWidth:26; implicitHeight:22; tint:"white"; iconSize:22 }

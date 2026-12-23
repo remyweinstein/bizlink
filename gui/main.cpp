@@ -66,6 +66,9 @@ int main(int argc, char **argv)
             qputenv("SSL_CERT_FILE", "/etc/ssl/cert.pem");
     }
 #endif
+#ifdef SFB_QT_MAC
+    if (!app.arguments().contains("--demo") && apple_other_copy()) return 0;
+#endif
     app.setOrganizationName("BizLink");
 #if defined(Q_OS_WIN)
     app.setWindowIcon(QIcon(QStringLiteral(":/BizLink.ico")));
@@ -108,6 +111,9 @@ int main(int argc, char **argv)
             QT_TRANSLATE_NOOP("Overlay","Stop drawing (Esc)"), QT_TRANSLATE_NOOP("Overlay","Draw over the screen"),
             QT_TRANSLATE_NOOP("Overlay","Undo the last stroke (⌘Z)"), QT_TRANSLATE_NOOP("Overlay","Erase everything"),
             QT_TRANSLATE_NOOP("Overlay","Stop presenting"), QT_TRANSLATE_NOOP("Overlay","Stop sharing the screen"),
+            QT_TRANSLATE_NOOP("Overlay","%@ asks for control of the screen"), QT_TRANSLATE_NOOP("Overlay","%@ controls the screen"),
+            QT_TRANSLATE_NOOP("Overlay","Allow"), QT_TRANSLATE_NOOP("Overlay","Decline"),
+            QT_TRANSLATE_NOOP("Overlay","Take the control back"),
         };
         QJsonObject table;
         for (const char *text:texts) table[QString::fromUtf8(text)]=QCoreApplication::translate("Overlay",text);

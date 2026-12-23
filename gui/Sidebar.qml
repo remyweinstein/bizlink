@@ -173,14 +173,14 @@ Item {
             }
         }
     }
-    // Over the wallpaper the list is a half see-through card; otherwise the plain pane.
+    // The list is a half see-through card.
     Rectangle {
         id:listPanel; objectName:"listPanel"
-        readonly property int inset:win.wallpaperOn?10:0
-        x:84+inset; y:inset; width:parent.width-84-inset-(win.wallpaperOn?4:0); height:parent.height-2*inset
-        radius:win.wallpaperOn?16:0
-        color:win.wallpaperOn?win.glass:win.panel
-        border.width:win.wallpaperOn?1:0; border.color:win.glassEdge
+        readonly property int inset:10
+        x:84+inset; y:inset; width:parent.width-84-inset-4; height:parent.height-2*inset
+        radius:16
+        color:win.glass
+        border.width:1; border.color:win.glassEdge
     }
     ColumnLayout {
         anchors.fill:listPanel; spacing:0
@@ -219,13 +219,13 @@ Item {
             text:biz.data.note; placeholderText:qsTr("What's happening today?"); background:null; placeholderTextColor:win.muted; font.pixelSize:12
             onAccepted:{ biz.status(biz.presence || 1,text); focus=false }
         }
-        Rectangle { Layout.fillWidth:true; Layout.leftMargin:win.wallpaperOn?12:0; Layout.rightMargin:Layout.leftMargin; height:1; color:win.wallpaperOn?(win.dark?"#30ffffff":"#22000000"):win.line }
+        Rectangle { Layout.fillWidth:true; Layout.leftMargin:12; Layout.rightMargin:Layout.leftMargin; height:1; color:win.dark?"#30ffffff":"#22000000" }
         Field {
             id:filter; objectName:"filter"; Layout.margins:12; Layout.topMargin:10; Layout.bottomMargin:8; Layout.fillWidth:true; Layout.preferredHeight:28; leftPadding:29
             placeholderTextColor:win.dark?win.sub:"#aaaaaa"
             background:Rectangle {
-                color:win.wallpaperOn?(win.dark?"#7a39393d":"#8cdedede"):win.dark?"#39393d":"#dedede"
-                radius:win.wallpaperOn?9:7; border.color:filter.activeFocus?win.blue:"transparent"
+                color:win.dark?(win.wallpaperOn?"#7a39393d":"#1affffff"):"#8cdedede"
+                radius:9; border.color:filter.activeFocus?win.blue:"transparent"
             }
             placeholderText:[qsTr("Search chats"),qsTr("Search meetings"),qsTr("Search calls"),qsTr("Search contacts")][page.tab]
             Glyph { x:9; anchors.verticalCenter:parent.verticalCenter; name:"search"; width:14; height:14; tint:win.sub }

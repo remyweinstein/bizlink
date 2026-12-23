@@ -422,9 +422,51 @@ private Q_SLOTS:
         QCOMPARE(titles.value("owner@example.org/abc").toString(),QString("Планёрка"));
         client.setMeetings({});
         QCOMPARE(client.personFor(conference).value("title").toString(),QString("Планёрка"));
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        // The screen shown in the meeting goes to the window of its audio, under the meeting's name.
+        QSignalSpy told(&client,&Client::notification);
+        client.handleMedia({SFB_EV_CALL,"sip:owner@example.org;gruu;opaque=app:conf:applicationsharing:id:ABC",
+                            nullptr,nullptr,nullptr,SFB_CALL_INCOMING,1,reinterpret_cast<void *>(7)});
+        QCOMPARE(client.calls.first().value("uri").toString(),conference);
+        QVERIFY(client.calls.first().value("screen").toBool());
+        QCOMPARE(told.size(),1);
+        QCOMPARE(told.first().at(1).toString(),QString("Планёрка"));
+        client.calls.clear();
+#endif
         client.clearCalls(conference);
         QCOMPARE(client.recentCalls.size(),1);
         QCOMPARE(client.recentCalls.at(0).toMap().value("uri").toString(),user);
+    }
+
+    void meetingIsOneRow()
+    {
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        // Invited to a meeting: its audio starts, then its chat opens, without a subject.
+        const QByteArray audio="sip:owner@example.org;gruu;opaque=app:conf:audio-video:id:ROW1";
+        const QByteArray focus="conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:ROW1";
+        auto *chat=reinterpret_cast<void *>(7), *mcu=reinterpret_cast<void *>(1);
+        for (const bool audioFirst:{true,false}) for (const bool answered:{true,false}) {
+            Client client;
+            const auto call=[&](int state) {
+                client.handleMedia({SFB_EV_CALL,audio.constData(),nullptr,nullptr,nullptr,state,0,mcu});
+            };
+            if (audioFirst) call(SFB_CALL_OUTGOING);
+            client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #2",nullptr,focus.constData(),nullptr,2,0,chat});
+            if (!audioFirst) call(SFB_CALL_OUTGOING);
+            QCOMPARE(client.people().size(),1);
+            QCOMPARE(client.people().first().toMap().value("title").toString(),QString("Собрание"));
+            QCOMPARE(client.selected(),QString("chat:7"));
+            QCOMPARE(client.messagesFor("chat:7").size(),1);
+            QCOMPARE(client.calls.first().value("chat").toString(),QString("chat:7"));
+            if (answered) call(SFB_CALL_ACTIVE);
+            call(SFB_CALL_ENDED);
+            QCOMPARE(client.people().size(),1);
+            QVERIFY(client.messagesFor("chat:7").last().toMap()["text"].toString()
+                    .startsWith(answered?"Call ended":"The call did not take place"));
+            QCOMPARE(client.recentCalls.size(),1);
+            QCOMPARE(client.recentCalls.first().toMap().value("uri").toString(),QString::fromUtf8(audio.mid(4)).toLower());
+        }
+#endif
     }
 
     void callInNewConversation()
@@ -768,6 +810,137 @@ private Q_SLOTS:
         client.mode="retry";
         QCOMPARE(client.callTone(),Tone::Silent);
     }
+
+    void firstSignInIsTriedAgain()
+    {
+        Client client;
+        const auto fails=[&](int why) {
+            sfb_event e{};
+            e.kind=SFB_EV_CONNECTION_ERROR; e.a="Read error"; e.n1=why;
+            client.handle(e);
+        };
+        const auto begin=[&]{ client.mode="connecting"; client.profile="me@example.org"; client.credential="local-test-password"; };
+        begin();
+        for (int i=1;i<=2;++i) {
+            fails(0);
+            QCOMPARE(client.state(),QString("connecting"));
+            QVERIFY(client.error().isEmpty());
+            QCOMPARE(client.credential,QByteArray("local-test-password"));
+            QCOMPARE(client.reconnect.interval(),i*1000);
+            client.reconnect.stop();
+        }
+        fails(0);
+        QCOMPARE(client.state(),QString("login"));
+        QVERIFY(!client.error().isEmpty());
+        QVERIFY(client.credential.isEmpty());
+        // A rejected password is told at once: a repeated one may lock the account.
+        begin();
+        fails(1);
+        QCOMPARE(client.state(),QString("login"));
+        QVERIFY(!client.reconnect.isActive());
+    }
+
+#ifdef SFB_QT_MAC
+    void screenIsControlled()
+    {
+        // The picture is 1000x500 in a square of 400: bands of 100 above and below.
+        QQuickWindow window;
+        window.resize(400,400);
+        VideoSurface surface(window.contentItem());
+        surface.setSize({400,400});
+        surface.setProperty("picture",QSize(1000,500));
+        QSignalSpy input(&surface,&VideoSurface::input);
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        const auto taken=[&]{
+            QStringList all;
+            for (const auto &one:input) {
+                QStringList n;
+                for (const auto &value:one) n << value.toString();
+                all << n.join(',');
+            }
+            input.clear();
+            return all.join(' ');
+        };
+        QTest::mouseClick(&window,Qt::LeftButton,{},{200,200});
+        QTest::keyClick(&window,Qt::Key_A);
+        QCOMPARE(taken(),QString());
+        surface.setControlling(true);
+        QTest::mousePress(&window,Qt::LeftButton,{},{200,50});   // a band
+        QTest::mouseRelease(&window,Qt::LeftButton,{},{200,50});
+        input.clear();
+        QVERIFY(!surface.hasActiveFocus());
+        QTest::mousePress(&window,Qt::RightButton,{},{200,200});
+        QVERIFY(surface.hasActiveFocus());
+        QVERIFY(taken().contains("2,500,250,1"));
+        QTest::mouseMove(&window,{200,390});                      // dragged off the picture
+        QVERIFY(taken().contains("0,500,499,0"));
+        QTest::mouseRelease(&window,Qt::RightButton,{},{200,200});
+        QVERIFY(taken().contains("2,500,250,0"));
+        const auto key=[&](QEvent::Type type,int code,quint32 native) {
+            QKeyEvent e(type,code,{},0,native,0);
+            QCoreApplication::sendEvent(&surface,&e);
+        };
+        input.clear();
+        key(QEvent::KeyPress,Qt::Key_Control,0x37);
+        key(QEvent::KeyPress,Qt::Key_C,8);
+        key(QEvent::KeyRelease,Qt::Key_Control,0x37);             // C is let go with it
+        QCOMPARE(taken(),QString("6,55,0,1 6,8,0,1 6,55,0,0 7,0,0,1"));
+        QKeyEvent shortcut(QEvent::ShortcutOverride,Qt::Key_W,Qt::ControlModifier);
+        shortcut.ignore();
+        QCoreApplication::sendEvent(&surface,&shortcut);
+        QVERIFY(shortcut.isAccepted());
+        for (int i=0;i<3;++i) {
+            QWheelEvent wheel(QPointF(200,200),QPointF(200,200),{},QPoint(0,-50),{},{},Qt::NoScrollPhase,false);
+            QCoreApplication::sendEvent(&surface,&wheel);
+        }
+        QCOMPARE(taken(),QString("4,500,250,-120"));
+        surface.setControlling(false);
+        QCOMPARE(taken(),QString("7,0,0,0"));
+        key(QEvent::KeyPress,Qt::Key_C,8);
+        QCOMPARE(taken(),QString());
+    }
+
+    void controlOfTheScreenIsTold()
+    {
+        Client client;
+        client.mode="online"; client.user="me@example.org";
+        auto call=reinterpret_cast<void*>(quintptr(0x77));
+        const auto told=[&](int state) {
+            sfb_event e{};
+            e.kind=SFB_EV_CALL_CONTROL; e.ptr=call; e.n1=state; e.n2=qint64(1000)<<16|600;
+            client.handle(e);
+        };
+        told(SFB_CONTROL_AVAILABLE);
+        QVERIFY(client.calls.isEmpty());   // not a call of ours
+        client.calls["77"]={{"key","77"},{"screen",true},{"incoming",true},{"state",4}};
+        auto &c=client.calls["77"];
+        told(SFB_CONTROL_AVAILABLE);
+        QCOMPARE(c["control"].toInt(),int(SFB_CONTROL_AVAILABLE));
+        QCOMPARE(c["picture"].toSize(),QSize(1000,600));
+        told(SFB_CONTROL_REQUESTED);
+        told(SFB_CONTROL_REFUSED);
+        told(SFB_CONTROL_AVAILABLE);
+        QCOMPARE(c["control"].toInt(),int(SFB_CONTROL_AVAILABLE));
+        QVERIFY(c["controlRefused"].toBool());
+        told(SFB_CONTROL_REQUESTED);
+        QVERIFY(!c.contains("controlRefused"));
+        told(SFB_CONTROL_GRANTED);
+        QCOMPARE(c["control"].toInt(),int(SFB_CONTROL_GRANTED));
+        // Our own screen: the user is told who asks, once.
+        client.peers["ann@example.org"].name="Ann";
+        client.calls["77"]={{"key","77"},{"uri","ann@example.org"},{"screen",true},{"incoming",false},{"state",4}};
+        QSignalSpy notified(&client,&Client::notification);
+        told(SFB_CONTROL_AVAILABLE);
+        QCOMPARE(notified.size(),0);
+        told(SFB_CONTROL_REQUESTED);
+        QCOMPARE(notified.size(),1);
+        QVERIFY(notified[0][1].toString().startsWith("Ann "));
+        told(SFB_CONTROL_GRANTED);
+        QCOMPARE(notified.size(),1);
+        QCOMPARE(client.calls["77"]["control"].toInt(),int(SFB_CONTROL_GRANTED));
+    }
+#endif
 
     void reconnectKeepsTrying()
     {
@@ -1131,10 +1304,12 @@ private Q_SLOTS:
 
     void rejectPlaintext()
     {
+        QSettings().remove("protocolLog");   // left by a run that failed half way
         QTcpServer server;
         QVERIFY(server.listen(QHostAddress::LocalHost,0));
         Client client;
-        client.login("test@example.org",{},"local-test-password","127.0.0.1",QString::number(server.serverPort()));
+        const auto port=server.serverPort();
+        client.login("test@example.org",{},"local-test-password","127.0.0.1",QString::number(port));
         QVERIFY2(client.state()=="connecting",qPrintable(client.error()));
         QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),5000);
         auto socket=server.nextPendingConnection();
@@ -1145,7 +1320,12 @@ private Q_SLOTS:
         QVERIFY(!hello.contains("local-test-password"));
         socket->write("SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n");
         socket->disconnectFromHost();
-        QTRY_COMPARE_WITH_TIMEOUT(client.state(),QString("login"),7000);
+        // The network may be to blame: tried again, and nobody answers any more.
+        QTRY_VERIFY_WITH_TIMEOUT(client.attempts==1,5000);
+        server.close();
+        QCOMPARE(client.state(),QString("connecting"));
+        QVERIFY(client.error().isEmpty());
+        QTRY_COMPARE_WITH_TIMEOUT(client.state(),QString("login"),9000);
         QVERIFY(!client.error().isEmpty());
         QVERIFY(!client.error().contains("local-test-password"));
 #if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
@@ -1163,7 +1343,8 @@ private Q_SLOTS:
         const auto size=[&log]{ return QFileInfo(log.fileName()).size(); };
         const auto before=size();
         client.setting("protocolLog",false);
-        client.login("test@example.org",{},"local-test-password","127.0.0.1",QString::number(server.serverPort()));
+        QVERIFY(server.listen(QHostAddress::LocalHost,port));
+        client.login("test@example.org",{},"local-test-password","127.0.0.1",QString::number(port));
         QTRY_VERIFY_WITH_TIMEOUT(server.hasPendingConnections(),5000);
         auto second=server.nextPendingConnection();
         QTRY_VERIFY_WITH_TIMEOUT(second->bytesAvailable()>0,5000);
@@ -1171,6 +1352,8 @@ private Q_SLOTS:
         client.setting("protocolLog",true);
         second->write("SIP/2.0 200 OK\r\nContent-Length: 0\r\n\r\n");
         second->disconnectFromHost();
+        QTRY_VERIFY_WITH_TIMEOUT(client.attempts==1,5000);
+        server.close();
         QTRY_COMPARE_WITH_TIMEOUT(client.state(),QString("login"),7000);
         QVERIFY(size()>before);
         QSettings().remove("protocolLog");
@@ -1603,6 +1786,25 @@ private Q_SLOTS:
         click(item("tab3"));
         QTRY_COMPARE(item("people")->property("count").toInt(), 7);
         QVERIFY(item("contactCard")->isVisible());
+        {
+            // A long note is shown whole, above the buttons.
+            const auto id=client.selected();
+            const auto was=client.peers[id].fields.value("note");
+            QStringList lines{"Коллеги, здравствуйте!","","Оповещаю вас о том, что с понедельника я в отпуске."};
+            for (int i=0;i<8;++i) lines+=QString("Строка %1 длинной заметки, которую видно целиком").arg(i);
+            const auto before=item("contactCard")->property("contentHeight").toReal();
+            client.peers[id].fields["note"]=lines.join("\n");
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(item("contactNote")->property("text").toString(),lines.join("\n"));
+            QVERIFY(!item("contactNote")->property("truncated").toBool());
+            QVERIFY(item("contactNote")->property("lineCount").toInt()>=lines.size());
+            QTRY_VERIFY(item("contactCard")->property("contentHeight").toReal()>before+100);
+            QTest::qWait(150);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/contact-note.png"));
+            client.peers[id].fields["note"]=was;
+            Q_EMIT client.peopleChanged();
+        }
         capture("contacts");
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
             const auto frame=window->grabWindow();
@@ -1928,7 +2130,7 @@ private Q_SLOTS:
         {
             // The chat's background is behind the whole call window, but not behind a picture.
             QVERIFY(!callItem("callWallpaper")->isVisible());
-            QVERIFY(!callItem("callBarCard")->isVisible());
+            QVERIFY(callItem("callBarCard")->isVisible() && !callItem("callWallpaper")->isVisible());
             const auto look=client.settings().value("look").toString();
             client.setting("chatTheme","forest");
             QTRY_VERIFY(callItem("callWallpaper")->isVisible() && callItem("callBarCard")->isVisible());
@@ -1951,6 +2153,60 @@ private Q_SLOTS:
         clickCall("muteCall");
         QTRY_VERIFY(client.calls["demo"]["muted"].toBool());
         QTRY_VERIFY(callItem("callStatus")->property("text").toString().contains("микрофон выключен"));
+        {
+            // Our screen over RDP: the bar says that somebody asks and controls, and takes it back.
+            const auto status=[&]{ return callItem("callStatus")->property("text").toString(); };
+            const auto back=[&]{ return callItem("takeControlBack"); };
+            client.calls["ours"]={{"key","ours"},{"uri","anna@example.org"},{"screen",true},{"incoming",false},{"state",4}};
+            const auto control=[&](int state) { client.calls["ours"]["control"]=state; Q_EMIT client.peopleChanged(); };
+            control(SFB_CONTROL_AVAILABLE);
+            QVERIFY(!back()->isVisible());
+            control(SFB_CONTROL_REQUESTED);
+            QTRY_VERIFY(status().contains("просит управление вашим экраном"));
+            QVERIFY(!back()->isVisible() && !callItem("controlScreen")->isVisible());
+            control(SFB_CONTROL_GRANTED);
+            QTRY_VERIFY(back()->isVisible());
+            QVERIFY(status().contains("вашим экраном управляют"));
+            QTest::qWait(150);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-controlled.png"));
+            client.calls.remove("ours");
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!back()->isVisible());
+        }
+        {
+            // A screen we are shown over RDP: the button asks for control, the bar tells how it goes.
+            // (Not a number for a key: there is no native view to put a picture in.)
+            auto button=[&]{ return callItem("controlScreen"); };
+            const auto status=[&]{ return callItem("callStatus")->property("text").toString(); };
+            QVERIFY(!button()->isVisible());
+            client.calls["view"]={{"key","view"},{"uri","anna@example.org"},{"screen",true},{"incoming",true},{"state",4},
+                                {"picture",QSize(1000,600)},{"control",int(SFB_CONTROL_AVAILABLE)}};
+            const auto control=[&](int state) { client.calls["view"]["control"]=state; Q_EMIT client.peopleChanged(); };
+            control(SFB_CONTROL_AVAILABLE);
+            QTRY_VERIFY(button()->isVisible());
+            QCOMPARE(button()->property("tip").toString(),QString("Запросить управление экраном"));
+            auto surface=callItem("picture");
+            QVERIFY(surface && surface->isVisible());
+            QCOMPARE(surface->property("picture").toSize(),QSize(1000,600));
+            QVERIFY(!surface->property("controlling").toBool());
+            client.calls["view"]["controlRefused"]=true;
+            control(SFB_CONTROL_AVAILABLE);
+            QTRY_VERIFY(status().contains("в управлении отказано"));
+            control(SFB_CONTROL_REQUESTED);
+            QTRY_VERIFY(status().contains("ждём разрешения на управление"));
+            QVERIFY(!surface->property("controlling").toBool());
+            control(SFB_CONTROL_GRANTED);
+            QTRY_VERIFY(surface->property("controlling").toBool());
+            QVERIFY(status().contains("вы управляете экраном"));
+            QCOMPARE(button()->property("tip").toString(),QString("Прекратить управление экраном"));
+            QTest::qWait(150);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-control.png"));
+            client.calls.remove("view");
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!button()->isVisible());
+        }
         // Sharing starts with a choice of display, each shown with a preview.
         clickCall("shareCall");
         QTRY_VERIFY(callItem("screenOption1") && callItem("screenOption1")->isVisible());
@@ -1963,6 +2219,23 @@ private Q_SLOTS:
         clickCall("screenPickerShare");
         QTRY_VERIFY(client.calls.contains("demo-share"));
         QCOMPARE(client.calls["demo-share"]["display"].toInt(),2);
+        QVERIFY(!client.calls["demo-share"]["rdp"].toBool());
+#ifdef SFB_QT_MAC
+        // With the control: asked for each time.
+        clickCall("shareCall");
+        QTRY_VERIFY(!client.calls.contains("demo-share"));
+        clickCall("shareCall");
+        QTRY_VERIFY(callItem("screenPickerControl")->isVisible());
+        QVERIFY(!callItem("screenPickerControl")->property("checked").toBool());
+        QTest::qWait(150);
+        clickCall("screenPickerControl");
+        QTRY_VERIFY(callItem("screenPickerControl")->property("checked").toBool());
+        if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/screen-picker-control.png"));
+        clickCall("screenPickerShare");
+        QTRY_VERIFY(client.calls.contains("demo-share"));
+        QVERIFY(client.calls["demo-share"]["rdp"].toBool());
+#endif
         clickCall("shareCall");
         QTRY_VERIFY(!client.calls.contains("demo-share"));
         client.activateNotification("oleg@example.org");
@@ -2396,8 +2669,19 @@ private Q_SLOTS:
             QTRY_VERIFY(!item("updateBanner")->isVisible());
             client.setting("messageFont",13);
             capture("themed-chat-reset");
-            // A colour theme: the wallpaper behind the whole window, the panels see-through over it.
+            // The panels float over the window as half see-through cards, with a colour theme or without.
+            QVERIFY(item("listPanel")->property("radius").toInt()>0);
+            QVERIFY(item("listPanel")->property("color").value<QColor>().alphaF()<1);
+            QVERIFY(item("headerCard")->isVisible() && item("composerCard")->isVisible());
+            QCOMPARE(item("headerCard")->mapToScene(QPointF()).y(),item("listPanel")->mapToScene(QPointF()).y());
+            capture("plain-glass");
+            client.setting("look","dark");
+            QTRY_VERIFY(window->property("dark").toBool());
+            capture("plain-glass-dark");
+            client.setting("look","light");
+            QTRY_VERIFY(!window->property("dark").toBool());
             client.setting("chatTheme","forest");
+            QTRY_VERIFY(wallpaper->isVisible());
             QTRY_VERIFY(item("listPanel")->property("radius").toInt()>0);
             QVERIFY(item("headerCard")->isVisible() && item("composerCard")->isVisible());
             capture("glass");
@@ -2412,8 +2696,8 @@ private Q_SLOTS:
             capture("glass-dark");
             client.setting("look","light");
             client.setting("chatTheme","");
-            QTRY_COMPARE(item("listPanel")->property("radius").toInt(),0);
-            QVERIFY(!item("headerCard")->isVisible());
+            QTRY_VERIFY(!wallpaper->isVisible());
+            QVERIFY(item("headerCard")->isVisible());
             // The close button keeps BizLink running.
             QVERIFY(!window->close());
             QVERIFY(window->isVisible());

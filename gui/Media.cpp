@@ -81,7 +81,9 @@ QString Client::nativeText(const QString &text)
         // calls and screen sharing
         QT_TR_NOOP("Screen sharing"),
         QT_TR_NOOP("%1 shares the screen with the old protocol (RDP), BizLink accepts only video screen sharing"),
+        QT_TR_NOOP("Could not open the screen shared over RDP"),
         QT_TR_NOOP("Could not prepare the media streams"),
+        QT_TR_NOOP("To let others control the screen, allow BizLink in System Settings → Privacy & Security → Accessibility. Then the person can ask again."),
         QT_TR_NOOP("Could not set up the media connection (ICE)"),
         QT_TR_NOOP("The other person does not accept video screen sharing (RDP only)"),
         QT_TR_NOOP("The other person shares the screen only over RDP"),
@@ -196,6 +198,38 @@ QString Client::callRoomFor(const QString &id) const
     for (const auto &room:callRooms)
         if (peers.contains(room) && !key.isEmpty() && peers[room].conferenceKey==key) return room;
     return {};
+}
+
+QString Client::meetingRoomFor(const QString &id) const
+{
+    const auto key=Calendar::conferenceKey(id);
+    for (auto it=peers.cbegin();!key.isEmpty() && it!=peers.cend();++it)
+        if (it->multi && it->meeting && it->chat && it->conferenceKey==key) return it.key();
+    return {};
+}
+
+// The audio of a meeting starts before its chat opens and gets a thread of its own:
+// the chat takes it over, one meeting is one row in the list.
+void Client::meetingOpened(const QString &room)
+{
+    const auto key=peers.value(room).conferenceKey;
+    if (key.isEmpty() || !peers.value(room).meeting) return;
+    const auto same=[&key](const QString &uri) {
+        return uri.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive) && Calendar::conferenceKey(uri)==key;
+    };
+    for (auto &call:calls)
+        if (same(call.value("uri").toString()) && !call.contains("chat")) {
+            call["chat"]=room;
+            call["inMeeting"]=true;
+        }
+    for (const auto &uri:peers.keys()) {
+        if (!same(uri)) continue;
+        const auto thread=peers.take(uri);
+        auto &p=peers[room];
+        p.items=thread.items+p.items;
+        p.order=qMax(p.order,thread.order);
+        if (active==uri) { active=room; Q_EMIT selectedChanged(); Q_EMIT messagesChanged(); }
+    }
 }
 
 void Client::clearCalls(QString id, qint64 start)
@@ -484,8 +518,8 @@ void Client::media(QString action,QString key)
 {
     if (mode!="online" || key.isEmpty()) return;
     if (offlineDemo) {
-        if (action=="share") {
-            calls["demo-share"]={{"key","demo-share"},{"uri",key},{"state",4},{"screen",true},{"started",now()}};
+        if (action=="share" || action=="shareControl") {
+            calls["demo-share"]={{"key","demo-share"},{"uri",key},{"state",4},{"screen",true},{"started",now()},{"rdp",action=="shareControl"}};
         } else if (action=="hangup" && key=="demo-share") {
             calls.remove(key);
         } else if (action=="hangup") {
@@ -540,12 +574,12 @@ void Client::listScreens()
     Q_EMIT peopleChanged();
 }
 
-void Client::shareScreen(QString key,qint64 display)
+void Client::shareScreen(QString key,qint64 display,bool control)
 {
 #ifdef SFB_QT_MAC
     if (!offlineDemo) apple_share_display(quint32(qMax<qint64>(0,display)));
 #endif
-    media("share",key);
+    media(control?"shareControl":"share",key);
     if (offlineDemo && calls.contains("demo-share")) {
         calls["demo-share"]["display"]=display;
         Q_EMIT peopleChanged();
@@ -578,6 +612,16 @@ void Client::screenShown(void *self,void *call,int area,int x,int y)
 }
 #endif
 
+void Client::screenInput(QString key,int kind,int x,int y,int value)
+{
+#ifdef SFB_QT_MAC
+    if (client && calls.value(key).value("control").toInt()==SFB_CONTROL_GRANTED)
+        sfb_screen_input(client,reinterpret_cast<void*>(key.toULongLong(nullptr,16)),sfb_input(kind),x,y,value);
+#else
+    Q_UNUSED(key) Q_UNUSED(kind) Q_UNUSED(x) Q_UNUSED(y) Q_UNUSED(value)
+#endif
+}
+
 void Client::mediaAction(QString action,QString key)
 {
     if (!client || mode!="online") return;
@@ -587,7 +631,7 @@ void Client::mediaAction(QString action,QString key)
     if (action=="joinAudio") sfb_conf_join(client,key.toUtf8(),true);
     else if (action=="conference") {
         if (auto chat=peers.value(key).chat) sfb_conf_audio(client,chat);
-    } else if (action=="share") sfb_share_start(client,uri);
+    } else if (action=="share" || action=="shareControl") sfb_share_start(client,uri,action=="shareControl");
     else if (action=="audio" || action=="video") {
         // Straight to the person. A call through a new conference
         // (sfb_call_in_new_chat) is refused its audio by some servers first.
@@ -616,6 +660,14 @@ void Client::mediaAction(QString action,QString key)
             else video(ptr,c["camera"].toBool()?2:4);
         }
         if (action=="view") video(ptr,1);
+        // asked for, taken back or given up: the answer is SFB_EV_CALL_CONTROL
+        if (action=="control") {
+            const bool ours=!c["incoming"].toBool();   // our screen: here it is only taken back
+#ifdef SFB_QT_MAC
+            if (ours) apple_control(ptr,SFB_CONTROL_AVAILABLE,nullptr);
+#endif
+            sfb_screen_control(client,ptr,!ours && c["control"].toInt()==SFB_CONTROL_AVAILABLE);
+        }
         Q_EMIT peopleChanged();
     }
 #else
@@ -694,6 +746,29 @@ void Client::handleMedia(const sfb_event &e)
         video(e.ptr,!e.n1?0:c["camera"].toBool()?2:1);
         return;
     }
+#ifdef SFB_QT_MAC
+    if (e.kind==SFB_EV_CALL_CONTROL) {
+        if (!calls.contains(key)) return;
+        auto &c=calls[key];
+        const bool refused=e.n1==SFB_CONTROL_REFUSED;
+        c["control"]=refused?int(SFB_CONTROL_AVAILABLE):int(e.n1);
+        // said until the next request
+        if (refused) c["controlRefused"]=true;
+        else if (e.n1!=SFB_CONTROL_AVAILABLE) c.remove("controlRefused");
+        c["picture"]=QSize(int(e.n2>>16),int(e.n2&0xffff));
+        if (!c["incoming"].toBool()) {   // our own screen: the panel on it asks the user
+            const auto uri=c["uri"].toString();
+            const auto who=personFor(uri).value("title").toString();
+            apple_control(e.ptr,int(e.n1),who.toUtf8());
+            if (e.n1==SFB_CONTROL_REQUESTED)
+                Q_EMIT notification(tr("Screen sharing"),tr("%1 asks for control of the screen").arg(who),uri);
+        }
+        Q_EMIT peopleChanged();
+        return;
+    }
+#endif
+    // The screen of a meeting has an address of its own; here it belongs to the meeting's call.
+    id.replace(";opaque=app:conf:applicationsharing:",";opaque=app:conf:audio-video:");
     auto &c=calls[key];
     if (c.isEmpty()) {
         c={{"key",key},{"uri",id},{"screen",e.n2==1},{"start",now()},{"incoming",e.n1==1},
@@ -704,8 +779,11 @@ void Client::handleMedia(const sfb_event &e)
             c["chat"]=room;
             c["person"]=callRooms.key(room);
         }
-        const auto thread=room.isEmpty()?id:room;
         const bool conferenceAudio=id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
+        // The call of a meeting belongs to the meeting's chat; see also meetingOpened().
+        const auto meeting=room.isEmpty() && conferenceAudio ? meetingRoomFor(id) : QString();
+        if (!meeting.isEmpty()) { c["chat"]=meeting; c["inMeeting"]=true; }
+        const auto thread=!room.isEmpty()?room:!meeting.isEmpty()?meeting:id;
         // The audio of a conversation being made for a call: it opens the conversation itself.
         const bool awaited=conferenceAudio && e.n1==2 && room.isEmpty() && !callChats.isEmpty();
         // The conference that is to replace a direct call stays out of sight until it does.
@@ -725,7 +803,8 @@ void Client::handleMedia(const sfb_event &e)
             select(thread);
             Q_EMIT showChat();
         }
-        if (e.n1==1) Q_EMIT notification(e.n2?tr("Screen sharing"):tr("Incoming call"),id,id);
+        if (e.n1==1 && qstrcmp(e.b,"again")) Q_EMIT notification(e.n2?tr("Screen sharing"):tr("Incoming call"),
+            id.contains(";opaque=app:conf:") ? personFor(id).value("title").toString() : id,id);
     }
     c["state"]=int(e.n1);
     if (e.n1==4) {
@@ -751,7 +830,8 @@ void Client::handleMedia(const sfb_event &e)
         const bool conferenceAudio=c["uri"].toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
         if (!conferenceAudio)   // the call that replaces this one keeps its muted microphone
             for (auto &call:calls) if (call.value("joining").toBool()) call["muted"]=c.value("muted");
-        if ((!room.isEmpty() || c.value("awaitingRoom").toBool() || c.value("joining").toBool()) && conferenceAudio && !c.value("started").toLongLong()) {
+        if ((!room.isEmpty() || c.value("awaitingRoom").toBool() || c.value("joining").toBool()) && !c.value("inMeeting").toBool()
+            && conferenceAudio && !c.value("started").toLongLong()) {
             // Refused conversation audio: the person is being called directly instead.
             calls.remove(key);
             Q_EMIT peopleChanged();

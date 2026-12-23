@@ -54,7 +54,8 @@ sipe_backend_ft_deallocate() so the backend never keeps a freed transfer.
   — the Stream Layout SEI carries the real picture size/bitrate/fps (upstream hard-codes
   212x160, which made Lync scale screen shares down to a thumbnail).
 - src/core/sipe-incoming.c (sipe_invite_mime_cb): of multipart/alternative SDPs prefer the one
-  with m=video label applicationsharing-video (VbSS) over the RDP-only alternative.
+  with m=video label applicationsharing-video (VbSS) over the RDP-only alternative,
+  unless neither line gave a picture of the same person in time before (sfb_appshare_prefers_rdp).
 - src/core/sipe-msrtp.c, src/api/sipe-core.h: sfb_core_msrtp_write_video_source_request_sized()
   — our VSR asks for up to 1920x1080 (screen) / 1280x720 (camera) instead of 432x432.
   — and, like SfB itself, a MUST instance at 30 fps with a 4 Mbit/s minimum (a MAY instance got 640x360). (Setting the app-sharing preferred-resolution / macroblock-rate fields made SfB send no video; left at 4:3|16:9 and 0, which gets 720p.)
@@ -129,3 +130,33 @@ Qt desktop:
   "Priority: urgent" (RFC 3261) in its INVITE or MESSAGE; the same header, or "emergency", marks an incoming
   one. On an INVITE without text it is about the first message of the conversation.
   Checked by scripts/test_message_fate.py important.
+- src/core/sipe-conf.c (SfbMac): sfb_conf_screen_of_user() — the roster of a meeting tells who shows a
+  screen ([MS-CONFAS] 2.2.1.1.1: applicationsharing media, sendonly); sfb-appshare.c then offers it to the user
+  and calls conf:applicationsharing as a viewer, with RDP alone. Seen from a real
+  server: while the presenter still sends video, an RDP viewer gets a 32x32 picture with the sign of a
+  pause. It ended by itself after 17 seconds once, and had not after 20 another time; after 25 we call once
+  more (that call was checked with a fake server only).
+- RDP (SFB_RDP; showing our own screen and control, SFB_RDP_SHOW, on macOS only): not a change of the core. The viewer is ours (Sources/CSipe/backend/sfb-rdp.c, with
+  FreeRDP); sipe-appshare.c is not built, it only shows how SfB names the stream.
+  Checked by gui/apple/RdpTest.c and scripts/test_rdp_call.py.
+  Control of the screen: the static channel "encomsp" ([MS-RDPEMC]), read in sfb-rdp.c without FreeRDP's plugin.
+  Our own Participant-Created PDU (IS_PARTICIPANT) tells who we are; we ask with 2.2.4.3, a new
+  Participant-Created PDU with MAY_INTERACT is the consent; then ordinary RDP input goes. Seen from a real SfB:
+  flags 0x9 while we may ask (8 is not in the document), 0 and a response with reason 0 while the person is
+  asked, 0x2 is the consent; giving the control back is answered with a response only. That a refusal brings
+  0x9 back is a guess. sipe.log has the lines "rdp: participant".
+  Our own screen goes over RDP when the other side declines the video line, or alone if the user wants to give the control: sfb-share.c is the server, the
+  viewer speaks first. It says about the control what the real SfB was seen to say. A real SfB viewer
+  takes our picture (16 bits, channels drdynvc, encomsp, remdesk), but offered no control when we gave it GroupId 0
+  or user@host as the name. A real SfB sharer was seen to say, 0x5 first: Participant-Created with GroupId 3766552189
+  and the full address of the viewer's device (the Contact of the call, sip:...;opaque=user:epid:...;gruu) as the
+  FriendlyName, flags 0x5; Filter-Updated 0; flags 0x1; after 150 ms 0x1 and 0x9. Now we say the same, before the first picture,
+  and SfB has the button. Its request has flags 0xa and 14 bytes, four more than in the document; it closed the connection
+  after our answer of 14 bytes and flags 0 for the participant. The answer has the four bytes of the request at its end now, and
+  the participant is left as it was. Checked with SfB 16.0.10417 on 23 December 2026: it stays connected after the request,
+  a refusal (flags 9), a consent (flags 2) and taking the control back (flags 9). The key pair is made for each run: the line
+  itself is encrypted. Checked by gui/apple/ShareTest.c and scripts/test_rdp_call.py share|rdp.
+- sipe-incoming.c (SfbMac): a further INVITE of a sharing call goes through sfb_appshare_reinvite(), as the
+  picture can move between the video and the RDP line (port 0 or a=inactive on the line that is out of use).
+  [MS-SDPEXT] does not describe the move. Seen from SfB 16.0.10417: the video line gets port 0, the RDP line
+  stays as it was connected at the start; if no viewer speaks over it, SfB ends the call after 20 seconds.

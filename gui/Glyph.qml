@@ -26,6 +26,7 @@ Item {
         video:"M2 6 H15 V18 H2 Z M15 10 L22 6 V18 L15 14",
         screen:"M5 17 H3 Q1 17 1 15 V5 Q1 3 3 3 H16 Q18 3 18 5 V7 M8 8 H21 Q23 8 23 10 V19 Q23 21 21 21 H8 Q6 21 6 19 V10 Q6 8 8 8 Z",
         plus:"M12 4 V20 M4 12 H20",
+        pointer:"M5 2 L19 13 L12.5 13.8 L16 20.5 L13 22 L9.7 15.2 L5 19.5 Z",
         paper:"M8 12 L15 5 C21 -1 26 6 20 12 L12 20 C6 26 -2 17 4 11 L12 3 M8 12 C5 15 9 18 12 15 L18 9",
         sun:"M17 12 A5 5 0 1 1 7 12 A5 5 0 1 1 17 12 M12 1 V4 M12 20 V23 M1 12 H4 M20 12 H23 M4 4 L6 6 M18 18 L20 20 M4 20 L6 18 M18 6 L20 4",
         moon:"M19 18 A10 10 0 0 1 7 3 A10 10 0 1 0 19 18Z",
@@ -64,7 +65,7 @@ Item {
         book:"person.crop.square.filled.and.at.rectangle",team:"person.3",group:"person.3.fill",add:"person.badge.plus",
         chat:"text.bubble",mail:"envelope",call:"phone",screen:"rectangle.on.rectangle",
         video:"video",paper:"paperclip",smile:"face.smiling",send:"paperplane.fill",
-        search:"magnifyingglass",down:"chevron.down",log:"doc.text.magnifyingglass",
+        search:"magnifyingglass",pointer:"cursorarrow",down:"chevron.down",log:"doc.text.magnifyingglass",
         heart:"heart",reply:"arrowshape.turn.up.left",reload:"arrow.clockwise",link:"link",info:"info.circle",
         logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc"
     })

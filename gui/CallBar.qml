@@ -15,6 +15,11 @@ Item {
     property bool chatExpanded:false
     readonly property var outgoingShare:biz.data.calls.find(c=>c.screen && !c.incoming && c.uri===call.uri) || null
     readonly property var peer:biz.people.find(p=>p.uri===(call.person || call.uri)) || biz.personFor(call.person || call.uri || "")
+    // the screen we are shown in this call; control: sfb_control
+    readonly property var viewed:biz.data.calls.find(c=>c.screen && c.incoming && c.state===4 && c.uri===call.uri) || null
+    readonly property int control:incoming?0:viewed?.control || 0
+    // what the other person may do with our screen
+    readonly property int given:incoming?0:outgoingShare?.control || 0
     readonly property bool incoming:call.state===1
     readonly property bool active:call.state===4
     readonly property bool compact:width<560
@@ -49,6 +54,9 @@ Item {
                     text:(bar.call.screen?qsTr("Screen sharing")+" · ":"")+
                          (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.muted?" · "+qsTr("microphone off"):"")
                              +(bar.call.adding?.length?" · "+qsTr("adding a participant…"):"")
+                             +(bar.control===3?" · "+qsTr("you control the screen"):bar.control===2?" · "+qsTr("waiting for permission to control…")
+                               :bar.control===1 && bar.viewed.controlRefused?" · "+qsTr("control was declined"):"")
+                             +(bar.given===3?" · "+qsTr("your screen is being controlled"):bar.given===2?" · "+qsTr("asks for control of your screen"):"")
                           : ["",qsTr("Incoming call…"),qsTr("Calling…"),qsTr("Connecting…"),"",qsTr("Ended"),qsTr("Error")][bar.call.state] || "")
                 }
             }
@@ -66,6 +74,20 @@ Item {
             glyph:"screen"; preferred:36; highlighted:!!bar.outgoingShare
             tip:bar.outgoingShare?qsTr("Stop sharing the screen"):qsTr("Share the screen")
             onClicked: { if (bar.outgoingShare) biz.media("hangup",bar.outgoingShare.key); else bar.shareRequested() }
+        }
+        ControlButton {
+            objectName:"takeControlBack"
+            visible:bar.given===3
+            glyph:"pointer"; accent:"#df1c12"
+            tip:qsTr("Take the control back")
+            onClicked:biz.media("control",bar.outgoingShare.key)
+        }
+        ControlButton {
+            objectName:"controlScreen"
+            visible:bar.control>0
+            glyph:"pointer"; highlighted:bar.control>1
+            tip:bar.control===3?qsTr("Stop controlling the screen"):bar.control===2?qsTr("Cancel the request for control"):qsTr("Request control of the screen")
+            onClicked:biz.media("control",bar.viewed.key)
         }
         ControlButton {
             visible:bar.active && !bar.call.screen

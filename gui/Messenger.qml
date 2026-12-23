@@ -29,7 +29,7 @@ Item {
     function pickScreen(uri,title) { screenPicker.show(uri,title) }
     function invitePerson(chatId) { personPicker.showChat(chatId) }
     PersonPicker { id:personPicker }
-    ScreenPicker { id:screenPicker; onChosen:(uri,display)=>biz.shareScreen(uri,display) }
+    ScreenPicker { id:screenPicker; onChosen:(uri,display,control)=>biz.shareScreen(uri,display,control) }
     function prompt(kind,title,value,target=biz.selected) {
         dialog.kind=kind; dialog.title=title; dialog.targetId=target
         entry.text=value; category.text="Other Contacts"; dialog.open()
@@ -52,10 +52,10 @@ Item {
     Wallpaper { anchors.fill:parent }
     SplitView {
         anchors.fill:parent
-        handle:Rectangle { objectName:"paneDivider"; implicitWidth:win.wallpaperOn?6:1; color:win.wallpaperOn?"transparent":win.line }
+        handle:Rectangle { objectName:"paneDivider"; implicitWidth:6; color:"transparent" }
         Sidebar { SplitView.minimumWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:page.width-390 }
         Rectangle {
-            SplitView.fillWidth:true; color:win.wallpaperOn?"transparent":win.canvas
+            SplitView.fillWidth:true; color:"transparent"
             ColumnLayout {
                 anchors.fill:parent; spacing:0
                 RowLayout {
@@ -65,10 +65,10 @@ Item {
                 }
                 Item {
                     Layout.fillWidth:true; Layout.fillHeight:true
-                    // Over the wallpaper a contact, a meeting or "choose…" sit on a half see-through card.
-                    readonly property int cardInset:win.wallpaperOn?10:0
+                    // A contact, a meeting or "choose…" sit on a half see-through card.
+                    readonly property int cardInset:10
                     Rectangle {
-                        objectName:"detailsCard"; visible:win.wallpaperOn && !conversation.visible
+                        objectName:"detailsCard"; visible:!conversation.visible
                         anchors.fill:parent; anchors.margins:parent.cardInset
                         radius:16; color:win.glass; border.width:1; border.color:win.glassEdge
                     }

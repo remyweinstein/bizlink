@@ -22,6 +22,9 @@ scripts/make-app.sh     # .build/desktop/gui/BizLink.app
 scripts/make-release.sh # dist/BizLink-<version>-macos-<arm64 or x86_64>.zip
 ```
 
+After an update of the sources that adds a library (FreeRDP is the latest), run
+`scripts/build-deps.sh` again.
+
 The scripts build for the processor of the Mac they run on. Releases have only the
 Apple Silicon archive, so on an Intel Mac BizLink shows new versions but does not
 install them: update the sources and build again.
@@ -52,7 +55,7 @@ basic build with GIO TLS; for it and for the CLI, see the TLS setup below.
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -74,6 +77,8 @@ and libav plugins with x264enc, avdec_h264 and d3d11screencapturesrc.
 export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
 cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang -DBIZLINK_GSTREAMER=ON
 ```
+
+`-DBIZLINK_RDP=OFF` builds without FreeRDP and without viewing screens shared over RDP.
 
 On Windows and Ubuntu, without `BIZLINK_GSTREAMER` the client is built without
 calls, screen sharing and files. Finish the build on your platform with
@@ -142,6 +147,8 @@ Sources/CSipe/
     sfb-audio.c           audio (VoiceProcessingIO), G.722 / G.711
     sfb-ft.c              file transfer
     sfb-appshare.c        screen sharing
+    sfb-rdp.c             viewing a window shared over RDP (FreeRDP)
+    sfb-share.c           showing our screen over RDP (FreeRDP, macOS)
 Sources/SfbKit/         macOS adapters for video, calendar and Keychain
 gui/                    Qt/QML interface and platform adapters
 portable/               portable SIPE backend and console clients

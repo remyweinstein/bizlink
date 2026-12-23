@@ -1062,6 +1062,39 @@ void sipe_backend_chat_message(SIPE_UNUSED_PARAMETER struct sipe_core_public *si
 	g_free(text);
 }
 
+/* From the roster of a meeting (vendor patch in sipe-conf.c): who shows a screen.
+ * Without `who` the list begins anew; after the roster comes the second call. */
+void sfb_conf_presenting(struct sipe_backend_chat_session *bs, const gchar *who, gboolean presenting);
+void sfb_conf_presenting(struct sipe_backend_chat_session *bs, const gchar *who, gboolean presenting)
+{
+	struct sfb_chat *ch = CHAT(bs);
+	if (!ch) return;
+	if (!who) {
+		g_slist_free_full(ch->presenters, g_free);
+		ch->presenters = NULL;
+		return;
+	}
+	GSList *l = ch->presenters;
+	while (l && g_ascii_strcasecmp(l->data, who)) l = l->next;
+	if (presenting && !l) {
+		ch->presenters = g_slist_append(ch->presenters, g_strdup(who));
+	} else if (!presenting && l) {
+		g_free(l->data);
+		ch->presenters = g_slist_delete_link(ch->presenters, l);
+	}
+}
+
+void sfb_conf_presenters_told(struct sipe_backend_chat_session *bs);
+void sfb_conf_presenters_told(struct sipe_backend_chat_session *bs)
+{
+#ifdef SFB_RDP
+	sfb_client *c = bs ? chat_owner(CHAT(bs)) : NULL;
+	if (c) sfb_appshare_meeting_check(c, CHAT(bs));
+#else
+	(void) bs;
+#endif
+}
+
 void sipe_backend_chat_topic(struct sipe_backend_chat_session *bs, const gchar *topic)
 {
 	struct sfb_chat *ch = CHAT(bs);
@@ -1076,6 +1109,7 @@ void sipe_backend_chat_rejoin(SIPE_UNUSED_PARAMETER struct sipe_core_public *sip
 	g_free(ch->nick); ch->nick = g_strdup(nick);
 	g_free(ch->title); ch->title = g_strdup(title);
 	g_hash_table_remove_all(ch->members);
+	sfb_conf_presenting(bs, NULL, FALSE);
 	sfb_emit(chat_owner(ch), SFB_EV_CHAT_OPEN, title, nick, NULL, NULL, 0, 0, ch);
 }
 
@@ -1091,6 +1125,9 @@ void sipe_backend_chat_show(SIPE_UNUSED_PARAMETER struct sipe_backend_chat_sessi
 void sipe_backend_chat_close(struct sipe_backend_chat_session *bs)
 {
 	struct sfb_chat *ch = CHAT(bs);
+#ifdef SFB_RDP
+	if (ch && chat_owner(ch)) sfb_appshare_meeting_closed(chat_owner(ch), ch);
+#endif
 	if (ch) sfb_emit(chat_owner(ch), SFB_EV_CHAT_CLOSED, NULL, NULL, NULL, NULL, 0, 0, ch);
 }
 
@@ -1098,6 +1135,8 @@ static void chat_free(struct sfb_chat *ch)
 {
 	if (chat_clients) g_hash_table_remove(chat_clients, ch);
 	g_hash_table_destroy(ch->members);
+	g_slist_free_full(ch->presenters, g_free);
+	g_free(ch->screen_for);
 	g_free(ch->title);
 	g_free(ch->nick);
 	g_free(ch);
@@ -1110,6 +1149,9 @@ void sipe_backend_chat_session_destroy(struct sipe_backend_chat_session *bs)
 	/* Lookup does not dereference the handle. Ignore callbacks for handles
 	 * already released by client teardown. */
 	if (!c) return;
+#ifdef SFB_RDP
+	sfb_appshare_meeting_closed(c, ch);
+#endif
 	sfb_emit(c, SFB_EV_CHAT_CLOSED, NULL, NULL, NULL, NULL, 0, 0, ch);
 	c->chats = g_list_remove(c->chats, ch);
 	chat_free(ch);

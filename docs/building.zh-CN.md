@@ -21,6 +21,9 @@ scripts/make-app.sh     # .build/desktop/gui/BizLink.app
 scripts/make-release.sh # dist/BizLink-<版本>-macos-<arm64 或 x86_64>.zip
 ```
 
+更新源代码后如果新增了依赖库（最近一个是 FreeRDP），请再次运行
+`scripts/build-deps.sh`。
+
 脚本会为运行它的 Mac 的处理器构建程序。发布页面只提供 Apple Silicon 压缩包，因此在
 Intel Mac 上 BizLink 会提示新版本，但不会安装：请更新源代码并重新构建。
 
@@ -46,7 +49,7 @@ TLS 设置见下文。
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -67,6 +70,8 @@ Linux 上的空闲检测依赖 GNOME Mutter。保存密码需要 Secret Service�
 export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
 cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang -DBIZLINK_GSTREAMER=ON
 ```
+
+`-DBIZLINK_RDP=OFF` 构建时不使用 FreeRDP，也就无法查看通过 RDP 共享的屏幕。
 
 在 Windows 和 Ubuntu 上，不启用 `BIZLINK_GSTREAMER` 时构建的客户端不包含通话、
 屏幕共享和文件传输。在所选平台上完成构建：
@@ -129,6 +134,8 @@ Sources/CSipe/
     sfb-audio.c           音频（VoiceProcessingIO）、G.722 / G.711
     sfb-ft.c              文件传输
     sfb-appshare.c        屏幕共享
+    sfb-rdp.c             查看通过 RDP 共享的窗口（FreeRDP）
+    sfb-share.c           通过 RDP 显示自己的屏幕（FreeRDP，macOS）
 Sources/SfbKit/         macOS 上视频、日历和钥匙串的适配层
 gui/                    Qt/QML 界面和平台适配层
 portable/               可移植的 SIPE 后端和命令行客户端

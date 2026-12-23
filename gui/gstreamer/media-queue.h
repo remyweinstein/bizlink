@@ -7,6 +7,7 @@
 
 typedef void (^dispatch_block_t)(void);
 typedef gsize dispatch_once_t;
+typedef void *dispatch_queue_t;   // there is one queue: the default context
 #define dispatch_once(p,b) do { if (g_once_init_enter(p)) { (b)(); g_once_init_leave(p,1); } } while (0)
 typedef GAsyncQueue *dispatch_semaphore_t;
 #define dispatch_semaphore_create(n) g_async_queue_new()
@@ -19,7 +20,7 @@ void media_queue_add(dispatch_block_t);
 #define NSEC_PER_MSEC 1000000LL
 #define NSEC_PER_SEC 1000000000LL
 #define dispatch_time(t,ns) (ns)
-#define dispatch_after(t,q,b) media_later((t)/NSEC_PER_MSEC,b)
+#define dispatch_after(t,q,...) media_later((t)/NSEC_PER_MSEC,__VA_ARGS__)
 static inline gboolean run_later(gpointer p) { ((dispatch_block_t)p)(); return G_SOURCE_REMOVE; }
 static inline void media_block_release(gpointer p) { Block_release(p); }
 static inline void media_later(guint ms,dispatch_block_t b)

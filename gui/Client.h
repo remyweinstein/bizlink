@@ -78,10 +78,12 @@ public:
     Q_INVOKABLE void meeting(QString link, bool audio);
     Q_INVOKABLE void media(QString action, QString key);
     // Add a person to the call; a direct call becomes a conference.
+    // The mouse (pixels of the picture) and the keyboard for a screen under our control: sfb_input.
+    Q_INVOKABLE void screenInput(QString key, int kind, int x, int y, int value);
     Q_INVOKABLE void addToCall(QString key, QString person);
     // Screen sharing: list the displays (with previews), then share the chosen one.
     Q_INVOKABLE void listScreens();
-    Q_INVOKABLE void shareScreen(QString key, qint64 display);
+    Q_INVOKABLE void shareScreen(QString key, qint64 display, bool control = false);   // control: over RDP, macOS
     Q_INVOKABLE void file(QString action, QString key, QUrl path);
     Q_INVOKABLE void answer(QString token, bool yes);
     Q_INVOKABLE QString presenceTone(int status) const;
@@ -202,6 +204,8 @@ private:
     // The conversation made for a call with a person: person -> room.
     QMap<QString, QString> callRooms;
     QString callRoomFor(const QString &id) const;
+    QString meetingRoomFor(const QString &id) const;
+    void meetingOpened(const QString &room);
     // The conversation of the conference that is to replace a direct call.
     QString addingRoom;
     QString active, user, problem, problemSettings, mode = "login";
@@ -246,6 +250,7 @@ private:
     void connected();
     // retryForever: a network failure after a good sign-in, so keep trying.
     void lost(QString reason, bool retryForever = true);
+    bool signInAgain(const QString &reason);
     void tick();
     void loadHistory();
     static QString finishedCallNotice(qint64 seconds);

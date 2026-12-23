@@ -36,9 +36,8 @@ ApplicationWindow {
     Component.onDestruction:biz.setCallChatReading(callKey,"",false)
     onClosing:close=>{ close.accepted=false; hide() }
 
-    // The chat's wallpaper, as in the main window: the bar and the name float over it on cards.
+    // The chat's background, as in the main window: the bar and the name float over it on cards.
     component Card:Rectangle {
-        visible:win.wallpaperOn
         color:win.glass; border.width:1; border.color:win.glassEdge
     }
     Wallpaper { objectName:"callWallpaper"; anchors.fill:parent }
@@ -54,10 +53,10 @@ ApplicationWindow {
             id:bars
             spacing:0
             Layout.fillWidth:true
-            Layout.topMargin:win.wallpaperOn?8:0
-            Layout.leftMargin:win.wallpaperOn?10:0
+            Layout.topMargin:8
+            Layout.leftMargin:10
             Layout.rightMargin:Layout.leftMargin
-            Layout.bottomMargin:win.wallpaperOn?10:0
+            Layout.bottomMargin:10
             CallBar {
                 call:callWindow.call
                 chatToggleAvailable:!!callWindow.call.uri
@@ -76,11 +75,10 @@ ApplicationWindow {
                 Layout.bottomMargin:8
             }
         }
-        Rectangle { visible:!win.wallpaperOn; Layout.fillWidth:true; height:1; color:win.line }
         SplitView {
             Layout.fillWidth:true
             Layout.fillHeight:true
-            handle:Rectangle { implicitWidth:win.wallpaperOn?6:1; color:win.wallpaperOn?"transparent":win.line }
+            handle:Rectangle { implicitWidth:6; color:"transparent" }
             ColumnLayout {
                 SplitView.fillWidth:true
                 SplitView.minimumWidth:360
@@ -89,14 +87,26 @@ ApplicationWindow {
                     Layout.fillWidth:true
                     Layout.fillHeight:true
                     objectName:"callStage"
-                    color:callWindow.visibleVideo?"#111111":win.wallpaperOn?"transparent":win.panel
+                    color:callWindow.visibleVideo?"#111111":"transparent"
+                    Caption {   // the picture covers it
+                        objectName:"waitingForPicture"
+                        anchors.centerIn:parent
+                        visible:!!callWindow.visibleVideo && !!biz.data.calls.find(item=>item.key===callWindow.visibleVideo)?.screen
+                        text:qsTr("Waiting for the picture…")
+                        color:"#cccccc"
+                    }
                     VideoSurface {
+                        objectName:"picture"
+                        readonly property var shown:biz.data.calls.find(item=>item.key===callWindow.visibleVideo) || null
                         anchors.fill:parent
+                        picture:shown?.picture ?? Qt.size(0,0)
+                        controlling:visible && shown?.control===3
+                        onInput:(kind,x,y,value)=>biz.screenInput(callKey,kind,x,y,value)
                         visible:!!callWindow.visibleVideo && !sharePicker.visible
                         callKey:callWindow.visibleVideo
                     }
                     Card {
-                        visible:win.wallpaperOn && who.visible
+                        visible:who.visible
                         anchors.fill:who; anchors.margins:-24
                         radius:18
                     }
@@ -127,10 +137,10 @@ ApplicationWindow {
                 Caption {
                     visible:callWindow.sharingScreen
                     text:qsTr("You are sharing the screen")
-                    color:win.wallpaperOn?win.ink:win.sub
+                    color:win.ink
                     Layout.alignment:Qt.AlignHCenter
-                    Layout.topMargin:win.wallpaperOn?10:6
-                    Layout.bottomMargin:win.wallpaperOn?14:6
+                    Layout.topMargin:10
+                    Layout.bottomMargin:14
                     Card { z:-1; anchors.fill:parent; anchors.margins:-6; anchors.leftMargin:-12; anchors.rightMargin:-12; radius:height/2 }
                 }
             }
@@ -142,7 +152,7 @@ ApplicationWindow {
                 Caption {
                     text:qsTr("Chat")
                     font.bold:true
-                    Layout.leftMargin:win.wallpaperOn?22:12
+                    Layout.leftMargin:22
                     Layout.topMargin:10
                     Layout.bottomMargin:10
                     Card { z:-1; anchors.fill:parent; anchors.margins:-5; anchors.leftMargin:-12; anchors.rightMargin:-12; radius:height/2 }
@@ -161,6 +171,6 @@ ApplicationWindow {
     PersonPicker { id:personPicker }
     ScreenPicker {
         id:sharePicker
-        onChosen:(uri,display)=>{ if (callWindow.call.state===4) biz.shareScreen(uri,display) }
+        onChosen:(uri,display,control)=>{ if (callWindow.call.state===4) biz.shareScreen(uri,display,control) }
     }
 }

@@ -33,6 +33,12 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
     private var fps: Int32 { isScreen ? 8 : 15 }
     private var maxSize: (w: Int, h: Int) { isScreen ? (1920, 1080) : (1280, 720) }
     private var screen: SCStream?
+    // over RDP (sfb_screen_over_rdp) whole pictures go out, in BGRA: text keeps its colours
+    private var config: SCStreamConfiguration?
+    private var sizeLock = NSLock()
+    private var shownSize = CGSize.zero
+    /// pixels of the last picture given to the RDP viewer; any thread
+    public var rdpSize: CGSize { sizeLock.lock(); defer { sizeLock.unlock() }; return shownSize }
     // a still screen produces no frames: repeat the last one for key-frame requests
     private var lastPixels: CVPixelBuffer?
     private var lastEncodeAt = CMTime.invalid
@@ -55,7 +61,7 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         self.limit = screen ? (1920, 1080) : (640, 360)
         super.init()
         remoteLayer.videoGravity = .resizeAspect
-        remoteLayer.backgroundColor = CGColor(gray: 0, alpha: 1)
+        remoteLayer.backgroundColor = CGColor(gray: 0, alpha: 0)   // the window says that it waits
     }
 
     deinit { stopCamera() }
@@ -112,7 +118,9 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         cfg.height = Int(ph / scale) & ~15
         sfb_log("video: screen \(display.width)x\(display.height) pt, \(Int(pw))x\(Int(ph)) px, captured \(cfg.width)x\(cfg.height)")
         cfg.minimumFrameInterval = CMTime(value: 1, timescale: fps)
-        cfg.pixelFormat = kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        let rdp = sfb_screen_over_rdp(call)
+        cfg.pixelFormat = rdp ? kCVPixelFormatType_32BGRA : kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+        if rdp { cfg.minimumFrameInterval = CMTime(value: 1, timescale: 12) }
         cfg.showsCursor = true
         cfg.queueDepth = 4
         let stream = SCStream(filter: filter, configuration: cfg, delegate: self)
@@ -120,11 +128,16 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         try await stream.startCapture()
         queue.sync {
             self.screen = stream
+            self.config = cfg
             self.forceKey = true
             let t = DispatchSource.makeTimerSource(queue: queue)
             t.schedule(deadline: .now() + 0.5, repeating: 0.5)
             t.setEventHandler { [weak self] in
                 guard let self, self.screen != nil, let px = self.lastPixels else { return }
+                if sfb_screen_over_rdp(self.call) {   // it may have gone over to RDP while nothing moved
+                    if self.rdpSize == .zero { self.sendPicture(px) }
+                    return
+                }
                 let now = CMClockGetTime(CMClockGetHostTimeClock())
                 let idle = !self.lastEncodeAt.isValid || CMTimeGetSeconds(CMTimeSubtract(now, self.lastEncodeAt)) > 2
                 if self.forceKey || idle { self.encode(px, pts: now) }
@@ -140,6 +153,7 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
             screen = nil
             refresh?.cancel(); refresh = nil
             lastPixels = nil
+            config = nil
             return s
         }
         s?.stopCapture { _ in }
@@ -153,7 +167,33 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         if let att = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false) as? [[SCStreamFrameInfo: Any]],
            let raw = att.first?[.status] as? Int, let st = SCFrameStatus(rawValue: raw), st != .complete { return }
         lastPixels = pixels
+        if sfb_screen_over_rdp(call) { sendPicture(pixels); return }
         encode(pixels, pts: CMSampleBufferGetPresentationTimeStamp(sample))
+    }
+
+    /// queue: a whole picture for a viewer over RDP
+    private func sendPicture(_ pixels: CVPixelBuffer) {
+        guard CVPixelBufferGetPixelFormatType(pixels) == kCVPixelFormatType_32BGRA else {
+            // captured for the video so far: the next one comes in the other format
+            guard let cfg = config, cfg.pixelFormat != kCVPixelFormatType_32BGRA else { return }
+            cfg.pixelFormat = kCVPixelFormatType_32BGRA
+            cfg.minimumFrameInterval = CMTime(value: 1, timescale: 12)
+            screen?.updateConfiguration(cfg) { error in
+                if let error { sfb_log("video: the screen cannot be captured for RDP: \(error.localizedDescription)") }
+            }
+            return
+        }
+        guard let handle, CVPixelBufferLockBaseAddress(pixels, .readOnly) == kCVReturnSuccess else { return }
+        defer { CVPixelBufferUnlockBaseAddress(pixels, .readOnly) }
+        guard let base = CVPixelBufferGetBaseAddress(pixels) else { return }
+        let w = CVPixelBufferGetWidth(pixels), h = CVPixelBufferGetHeight(pixels)
+        sfb_screen_frame(handle, call, base.assumingMemoryBound(to: UInt8.self),
+                         CVPixelBufferGetBytesPerRow(pixels), UInt32(w), UInt32(h))
+        sizeLock.lock()
+        let first = shownSize == .zero
+        shownSize = CGSize(width: w, height: h)
+        sizeLock.unlock()
+        if first { sfb_log("video: the screen goes over RDP, \(w)x\(h)") }
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {
@@ -191,6 +231,28 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
 
     func received(_ au: Data) {
         recvQueue.async { self.decode(au) }
+    }
+
+    /// A whole picture of a screen shared over RDP. The memory is the caller's: copied here.
+    func received(pixels: UnsafePointer<UInt8>, width: Int, height: Int) {
+        var buffer: CVPixelBuffer?
+        let attrs = [kCVPixelBufferIOSurfacePropertiesKey: [:] as CFDictionary] as CFDictionary
+        guard CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, attrs, &buffer) == kCVReturnSuccess,
+              let buffer, CVPixelBufferLockBaseAddress(buffer, []) == kCVReturnSuccess else { return }
+        if let base = CVPixelBufferGetBaseAddress(buffer) {
+            let row = CVPixelBufferGetBytesPerRow(buffer)
+            for y in 0..<height { memcpy(base + y * row, pixels + y * width * 4, width * 4) }
+        }
+        CVPixelBufferUnlockBaseAddress(buffer, [])
+        var format: CMVideoFormatDescription?
+        guard CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer,
+                                                           formatDescriptionOut: &format) == noErr, let format else { return }
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMClockGetTime(CMClockGetHostTimeClock()),
+                                        decodeTimeStamp: .invalid)
+        var sb: CMSampleBuffer?
+        guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
+                                                       sampleTiming: &timing, sampleBufferOut: &sb) == noErr, let sb else { return }
+        show(sb)
     }
 
     // MARK: encode
@@ -357,6 +419,11 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         guard CMSampleBufferCreateReady(allocator: nil, dataBuffer: block, formatDescription: format, sampleCount: 1,
                                         sampleTimingEntryCount: 0, sampleTimingArray: nil, sampleSizeEntryCount: 1,
                                         sampleSizeArray: &size, sampleBufferOut: &sb) == noErr, let sb else { return }
+        show(sb)
+    }
+
+    /// Shows a frame at once, whatever its time.
+    private func show(_ sb: CMSampleBuffer) {
         if let arr = CMSampleBufferGetSampleAttachmentsArray(sb, createIfNecessary: true),
            CFArrayGetCount(arr) > 0 {
             let dict = unsafeBitCast(CFArrayGetValueAtIndex(arr, 0), to: CFMutableDictionary.self)
@@ -399,6 +466,8 @@ final class VideoHub: @unchecked Sendable {
             switch kind {
             case SFB_VIDEO_FRAME:
                 if let data { s.received(Data(bytes: data, count: len)) }
+            case SFB_VIDEO_PIXELS:
+                if let data { s.received(pixels: data, width: Int(mw), height: Int(mh)) }
             case SFB_VIDEO_KEYFRAME_REQUEST:
                 s.keyFrameRequested(maxW: Int(mw), maxH: Int(mh))
             case SFB_VIDEO_SIZE_LIMIT:

@@ -11,7 +11,7 @@ Popup {
     property string target:""
     readonly property var screens:biz.data.screens || []
     readonly property string phase:biz.data.screensState || ""
-    signal chosen(string uri, real display)
+    signal chosen(string uri, real display, bool control)
     parent:Overlay.overlay
     anchors.centerIn:parent
     modal:true; focus:true; padding:20
@@ -21,6 +21,7 @@ Popup {
         target=uri
         title=heading || qsTr("Share the screen")
         selected=0
+        control.checked=false
         biz.listScreens()
         open()
     }
@@ -32,7 +33,7 @@ Popup {
     }
     function accept() {
         close()
-        chosen(target,selected)
+        chosen(target,selected,control.checked)
     }
     background:Rectangle { radius:12; color:win.paper; border.color:win.line }
     contentItem:ColumnLayout {
@@ -104,6 +105,24 @@ Popup {
         BusyIndicator {
             visible:picker.phase==="loading" && !picker.screens.length
             running:visible; Layout.alignment:Qt.AlignHCenter; implicitWidth:32; implicitHeight:32
+        }
+        CheckBox {
+            id:control
+            objectName:"screenPickerControl"
+            visible:Qt.platform.os==="osx"
+            Layout.fillWidth:true; padding:2; spacing:10
+            text:qsTr("The other person may ask for control (over RDP)")
+            indicator:Rectangle {
+                x:control.leftPadding; y:control.topPadding+(control.availableHeight-height)/2
+                width:18; height:18; radius:5
+                color:control.checked?win.blue:"transparent"
+                border.width:2; border.color:control.checked?win.blue:win.line
+                Glyph { anchors.centerIn:parent; width:12; height:12; name:"tick"; tint:"white"; visible:control.checked }
+            }
+            contentItem:Caption {
+                leftPadding:control.indicator.width+control.spacing
+                text:control.text; font.pixelSize:12; wrapMode:Text.Wrap; verticalAlignment:Text.AlignVCenter
+            }
         }
         RowLayout {
             Layout.alignment:Qt.AlignRight

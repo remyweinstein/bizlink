@@ -21,6 +21,9 @@ scripts/make-app.sh     # .build/desktop/gui/BizLink.app
 scripts/make-release.sh # dist/BizLink-<версия>-macos-<arm64 или x86_64>.zip
 ```
 
+Если с обновлением исходников добавилась библиотека (последняя — FreeRDP), снова
+запустите `scripts/build-deps.sh`.
+
 Скрипты собирают программу для процессора того Mac, на котором запущены. В релизах
 есть только архив для Apple Silicon, поэтому на Mac с Intel BizLink показывает новые
 версии, но не устанавливает их: обновите исходники и соберите заново.
@@ -51,7 +54,7 @@ Exchange. Параметр `-DBIZLINK_APPLE_MEDIA=OFF` переключает н
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -73,6 +76,8 @@ good, bad, ugly и libav с x264enc, avdec_h264 и d3d11screencapturesrc.
 export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
 cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang -DBIZLINK_GSTREAMER=ON
 ```
+
+`-DBIZLINK_RDP=OFF` собирает без FreeRDP и без просмотра экрана, показанного по RDP.
 
 На Windows и Ubuntu без `BIZLINK_GSTREAMER` собирается клиент без звонков,
 презентаций и файлов. Завершите сборку на выбранной платформе
@@ -140,6 +145,8 @@ Sources/CSipe/
     sfb-audio.c           звук (VoiceProcessingIO), G.722 / G.711
     sfb-ft.c              передача файлов
     sfb-appshare.c        презентация
+    sfb-rdp.c             просмотр окна, показанного по RDP (FreeRDP)
+    sfb-share.c           показ своего экрана по RDP (FreeRDP, macOS)
 Sources/SfbKit/         адаптеры macOS для видео, календаря и Keychain
 gui/                    интерфейс Qt/QML и адаптеры платформ
 portable/               переносимый бэкенд SIPE и консольные клиенты

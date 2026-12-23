@@ -29,6 +29,8 @@ BizLink 是非官方客户端，与微软没有关联。
 - 联系人、分组、通讯录搜索、联系人名片
 - 在线状态：自己的状态和备注，联系人状态，包括“正在通话”和“正在开会”
 - 语音和视频通话、屏幕共享（VbSS）、通过链接加入会议
+- 可在直接通话或会议中查看对方从 Skype for Business 共享的单个窗口（RDP）；在 macOS 上，经对方同意后还可以控制它
+- 在 macOS 上，您的屏幕也可以通过 RDP 显示：对方的程序不接受视频时，或由您选择时。经您允许后对方可以控制屏幕，您可以随时终止
 - 来自 Exchange（EWS）的未来一周会议及提醒
 - 通知，Dock 图标上的未读消息数，断开连接时图标上有标记（macOS）；
   Windows 和 Ubuntu 上托盘图标变灰
@@ -119,7 +121,10 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 ## 已知限制
 
 - 不支持 Kerberos/SSO。
-- 屏幕共享的 RDP 通道无法经由 Edge 连接（libnice 不中继 ICE-TCP）；屏幕以视频流传输。
+- 在 Windows 和 Ubuntu 上，通过 RDP 共享的屏幕只能查看，不能控制。以视频方式传来的屏幕无法控制。BizLink 自身共享整个屏幕，而非单个窗口：以视频流（VbSS）共享时他人无法控制；在 macOS 上，如果您选择 RDP 或对方的程序拒绝视频，则使用 RDP。要允许对方控制，需在“隐私与安全性 → 辅助功能”中允许 BizLink。
+- 控制对方屏幕时，输入的字母取决于对方电脑所选的键盘布局；⌘ 在那里相当于 Ctrl。
+- RDP 可能无法经由 Edge 连接（libnice 不中继 ICE-TCP）。
+- 在会议中查看屏幕时，服务器会改用 RDP 而非视频向所有人显示，与任何不支持视频共享的观看者相同。
 - macOS 压缩包仅适用于 Apple Silicon（Intel Mac 请[从源代码构建](docs/building.zh-CN.md)），Ubuntu 软件包仅适用于 x86_64。
 - 除非设置了签名机密（见[构建](docs/building.zh-CN.md)），macOS 和 Windows 版本未经公证，
   也未使用开发者证书签名。
@@ -136,4 +141,5 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 ## 许可证
 
 GPLv2+，见 [LICENSE](LICENSE)。界面基于 Qt 6 和 QML，信令基于
-[SIPE](https://sipe.sourceforge.net/) 1.25.0。
+[SIPE](https://sipe.sourceforge.net/) 1.25.0。通过 RDP 共享的屏幕由以下组件显示：
+[FreeRDP](https://www.freerdp.com/)（Apache-2.0）。

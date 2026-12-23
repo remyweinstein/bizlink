@@ -33,6 +33,11 @@ affiliated with Microsoft.
 - Presence: your own status and note, contact statuses including "On the phone"
   and "In a conference"
 - Audio and video calls, screen sharing (VbSS), joining meetings by link
+- A single window shared from Skype for Business (RDP), in a direct call or a meeting;
+  on macOS you can also control it, if the other person agrees
+- On macOS, your screen can be shown over RDP: to those whose program does not take
+  video, or by your choice. The other person can then control it if you allow it,
+  and you can stop that at any time
 - Exchange (EWS) meetings for the coming week, with reminders
 - Notifications, unread count on the Dock icon and a mark on it while the
   connection is lost (macOS); a grey tray icon on Windows and Ubuntu
@@ -133,8 +138,17 @@ Contacts, replies, calls and meetings are simulated on your computer.
 ## Known limitations
 
 - No Kerberos/SSO.
-- The RDP line of screen sharing does not connect through Edge (libnice does not
-  relay ICE-TCP); the screen goes as a video stream.
+- On Windows and Ubuntu a screen shared over RDP can be seen, not controlled. A screen
+  that comes as video cannot be controlled. BizLink itself shares the whole screen, not a single window:
+  as video (VbSS), and nobody can control it then, or on macOS over RDP, if you choose
+  so or the other person's program declines the video. To let them control it, macOS wants BizLink
+  to be allowed in Privacy & Security → Accessibility.
+- While you control a screen, letters depend on the keyboard layout chosen on the
+  other computer; ⌘ works there as Ctrl. The other way round it is the same: letters
+  depend on your layout, and the left Ctrl of a PC works as ⌘.
+- RDP may not connect through Edge (libnice does not relay ICE-TCP).
+- Looking at a screen in a meeting makes the server show it to everybody over
+  RDP instead of video, as with any viewer without video sharing.
 - The macOS archive is for Apple Silicon (on Intel, [build from source](docs/building.md)), the Ubuntu package for x86_64.
 - The macOS and Windows builds are not notarized or signed with a developer
   certificate unless the signing secrets are set (see
@@ -153,4 +167,5 @@ Contacts, replies, calls and meetings are simulated on your computer.
 ## Licence
 
 GPLv2+, see [LICENSE](LICENSE). The interface is built with Qt 6 and QML;
-signalling is based on [SIPE](https://sipe.sourceforge.net/) 1.25.0.
+signalling is based on [SIPE](https://sipe.sourceforge.net/) 1.25.0. Screens
+shared over RDP are shown with [FreeRDP](https://www.freerdp.com/) (Apache-2.0).

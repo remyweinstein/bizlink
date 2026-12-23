@@ -40,6 +40,8 @@
 #include "sipe-appshare.h"
 #ifdef SFB_APPSHARE_VBSS
 void sfb_appshare_incoming(struct sipe_core_private *sipe_private, struct sipmsg *msg);
+void sfb_appshare_reinvite(struct sipe_core_private *sipe_private, struct sipmsg *msg);
+gboolean sfb_appshare_prefers_rdp(struct sipmsg *msg);
 #endif
 #include "sipe-dialog.h"
 #include "sipe-ft.h"
@@ -317,7 +319,11 @@ static void sipe_invite_mime_cb(gpointer user_data, const GSList *fields,
 	/* SfbMac: a screen share from SfB comes as RDP-only first and
 	 * RDP + video (VbSS) second; take the one with the video. */
 	if (msg->body && strstr(msg->body, "applicationsharing-video") &&
-	    !strstr(body_lcase, "applicationsharing-video")) {
+	    !strstr(body_lcase, "applicationsharing-video")
+#ifdef SFB_APPSHARE_VBSS
+	    && !sfb_appshare_prefers_rdp(msg)
+#endif
+	    ) {
 		g_free(body_lcase);
 		return;
 	}
@@ -481,6 +487,15 @@ void process_incoming_invite(struct sipe_core_private *sipe_private,
 #endif
 		return;
 	}
+
+#if defined(SFB_APPSHARE_VBSS) && !defined(HAVE_APPSHARE)
+	/* SfbMac: the sharer may move the picture between video and RDP */
+	if (sipe_strcase_equal(content_type, "application/sdp") && msg->body &&
+	    strstr(msg->body, "m=applicationsharing")) {
+		sfb_appshare_reinvite(sipe_private, msg);
+		return;
+	}
+#endif
 
 	/* Invitation to audio call or file transfer */
 	if (msg->body &&

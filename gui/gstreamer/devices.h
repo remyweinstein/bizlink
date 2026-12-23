@@ -6,7 +6,9 @@ extern "C" {
 void gst_session(sfb_client *);
 bool gst_video_control(void *call, int action);
 typedef void (*gst_frame_callback)(void *,const uint8_t *,int,int,int);
-void gst_take_video_frame(void *call,gst_frame_callback callback,void *context);
+// The newest picture, if there is one since the last time; again: also the last one of a screen
+// over RDP, which may stay the same for long.
+void gst_take_video_frame(void *call,gst_frame_callback callback,void *context,bool again);
 // A screen is being sent; which one (ShareOverlay::Area), x and y are for GST_SCREEN_MONITOR.
 enum { GST_SCREEN_PRIMARY, GST_SCREEN_DESKTOP, GST_SCREEN_MONITOR, GST_SCREEN_WINDOW };
 typedef void (*gst_screen_callback)(void *context,void *call,int area,int x,int y);

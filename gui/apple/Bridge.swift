@@ -5,21 +5,31 @@ import CSipe
 import ScreenCaptureKit
 import UserNotifications
 
+/// The picture lies over the Qt view; the mouse goes through it to the item below.
+private final class PictureView: NSView {
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+}
+
 @MainActor private final class Stream {
     let video: VideoSession
     var host: NSView?
     var presenting = false
     var overlay: ShareOverlay?
+    // the person who sees this screen controls it: only while `lets`, which only the user sets
+    var hands: ScreenInput?
+    private(set) var lets = false
     init(_ client: OpaquePointer, _ call: UnsafeMutableRawPointer, _ screen: Bool) {
         video = VideoSession(call: call, handle: client, screen: screen)
         VideoHub.shared.set(video, for: call)
+        // what was shown before there was anybody to take it (a still screen over RDP)
+        if !screen { sfb_video_request_keyframe(client, call) }
     }
     func embed(in parent: NSView?, rect: NSRect) {
         guard let parent, !rect.isEmpty else {
             host?.removeFromSuperview()
             return
         }
-        let view = host ?? NSView()
+        let view = host ?? PictureView()
         if host == nil {
             view.wantsLayer = true
             view.layer = video.remoteLayer
@@ -33,7 +43,13 @@ import UserNotifications
         }
         if view.frame != position { view.frame = position }
     }
+    /// The user's own decision, at once: what is still on its way is not done any more.
+    func permit(_ yes: Bool) {
+        lets = yes
+        if !yes { hands?.letGo() }
+    }
     func stop() {
+        permit(false)
         VideoHub.shared.set(nil, for: video.call)
         overlay?.close()
         overlay = nil
@@ -69,7 +85,19 @@ public func session(_ client: OpaquePointer?) {
     streams.removeAll()
     calendar = nil
     changes.removeAll()
-    if let client { VideoHub.install(client) }
+    if let client {
+        VideoHub.install(client)
+        sfb_screen_set_input(client, { _, call, kind, x, y, value in
+            // on a thread of the client that must not wait
+            let id = UInt(bitPattern: call)
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated {
+                    guard let s = streams[id], s.lets else { return }
+                    s.hands?.act(kind, x: x, y: y, value: value, size: s.video.rdpSize)
+                }
+            }
+        }, nil)
+    }
 }
 
 @_cdecl("apple_video") @MainActor
@@ -96,6 +124,17 @@ public func video(_ call: UnsafeMutableRawPointer, _ action: Int32) {
             sfb_call_hangup(h, call)
         }
         s.overlay = overlay
+        s.hands = ScreenInput(display: display)
+        overlay.onControl = { [weak s] yes in
+            guard let s, streams[id] === s, current == h else { return }
+            let may = yes && ScreenInput.allowed(ask: true)
+            if yes && !may {
+                changes.append(["error":"To let others control the screen, allow BizLink in System Settings → Privacy & Security → Accessibility. Then the person can ask again."])
+            }
+            s.permit(may)
+            s.overlay?.control(may ? 3 : 1, by: nil)
+            sfb_screen_control(h, call, may)
+        }
         Task { @MainActor in
             do {
                 try await s.video.startScreen(display: display, excluding: overlay.excluded)
@@ -117,6 +156,15 @@ public func video(_ call: UnsafeMutableRawPointer, _ action: Int32) {
             else { changes.append(["error":"No access to the camera"]) }
         }
     }
+}
+
+/// What the other person may do with our screen (sfb_control): the panel on the screen
+/// asks the user. A state below "granted" also ends the control here.
+@_cdecl("apple_control") @MainActor
+public func control(_ call: UnsafeMutableRawPointer, _ state: Int32, _ who: UnsafePointer<CChar>?) {
+    guard let s = streams[UInt(bitPattern: call)] else { return }
+    if state != Int32(SFB_CONTROL_GRANTED.rawValue) { s.permit(false) }
+    s.overlay?.control(Int(state), by: who.map { String(cString: $0) })
 }
 
 @_cdecl("apple_embed_video") @MainActor
@@ -441,6 +489,17 @@ public func symbol(_ raw: UnsafePointer<CChar>, _ rgba: UInt32) -> UnsafeMutable
     NSGraphicsContext.restoreGraphicsState()
     guard let data=bitmap.representation(using:.png,properties:[:]) else { return nil }
     return strdup("data:image/png;base64,"+data.base64EncodedString())
+}
+
+// A click on a notification opens the app by its identifier, and with several copies on the
+// disk macOS may start another one: two would sign in, and one would lose its connection.
+@_cdecl("apple_other_copy") @MainActor
+public func otherCopy() -> Bool {
+    guard let id = Bundle.main.bundleIdentifier,
+          let other = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+              .first(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) else { return false }
+    other.activate()
+    return true
 }
 
 // Keep the delegate alive for the lifetime of the Qt application.

@@ -84,15 +84,14 @@ DropArea {
         drop.accept(Qt.CopyAction)
         biz.file("send",dropZone.peerId,drop.urls[0])
     }
-// Over the window's wallpaper the header and the composer float as half see-through cards.
-readonly property bool glass:win.wallpaperOn
+// The header and the composer float over the window's background as half see-through cards.
 Rectangle {
-    objectName:"headerCard"; visible:dropZone.glass && header.visible
+    objectName:"headerCard"; visible:header.visible
     x:10; width:dropZone.width-20; y:header.y-9; height:header.height+18
     radius:16; color:win.glass; border.width:1; border.color:win.glassEdge
 }
 Rectangle {
-    objectName:"composerCard"; visible:dropZone.glass && composer.visible
+    objectName:"composerCard"; visible:composer.visible
     readonly property real first:(quoteBar.visible?quoteBar.y:composer.y)-6
     x:10; width:dropZone.width-20; y:first; height:composer.y+composer.height+6-first
     radius:18; color:win.glass; border.width:1; border.color:win.glassEdge
@@ -143,8 +142,9 @@ ColumnLayout {
     RowLayout {
         id:header
         visible:!dropZone.inCallWindow
-        Layout.fillWidth:true; Layout.leftMargin:dropZone.glass?26:width<500?14:32; Layout.rightMargin:dropZone.glass?24:20
-        Layout.topMargin:dropZone.glass?Math.max(19,win.titleInset+10):win.titleInset+10; Layout.bottomMargin:dropZone.glass?19:12; spacing:7
+        Layout.fillWidth:true; Layout.leftMargin:26; Layout.rightMargin:24
+        Layout.topMargin:19;   // the card is level with the list of chats
+        Layout.bottomMargin:19; spacing:7
         Avatar { person:chat.person; Layout.preferredHeight:40; Layout.preferredWidth:40; Layout.rightMargin:3 }
         ColumnLayout {
             Layout.fillWidth:true; spacing:2
@@ -183,7 +183,6 @@ ColumnLayout {
         onActivated:{ chat.searching=true; query.forceActiveFocus() }
     }
     Field { id:query; visible:chat.searching; Layout.fillWidth:true; Layout.margins:12; placeholderText:qsTr("Search the conversation"); Keys.onEscapePressed:{ chat.searching=false; clear() } }
-    Rectangle { visible:!dropZone.glass; Layout.fillWidth:true; Layout.leftMargin:24; Layout.rightMargin:24; height:1; color:win.line }
     Item {
     Layout.fillWidth:true; Layout.fillHeight:true
     ListView {
@@ -419,11 +418,10 @@ ColumnLayout {
         }
     }
     }
-    Rectangle { visible:!dropZone.glass; Layout.fillWidth:true; height:1; color:win.line }
     RowLayout {
         id:quoteBar
         objectName:"quoteBar"; visible:!!chat.quote; Layout.fillWidth:true; Layout.fillHeight:false; Layout.preferredHeight:32
-        Layout.leftMargin:dropZone.glass?24:12; Layout.rightMargin:dropZone.glass?22:12; Layout.topMargin:dropZone.glass?14:8; spacing:8
+        Layout.leftMargin:24; Layout.rightMargin:22; Layout.topMargin:14; spacing:8
         Rectangle { Layout.preferredWidth:3; Layout.preferredHeight:32; color:win.blue }
         Column {
             Layout.fillWidth:true; spacing:1
@@ -441,8 +439,8 @@ ColumnLayout {
     RowLayout {
         id:composer
         visible:!chat.person.audioConference
-        Layout.fillWidth:true; Layout.leftMargin:dropZone.glass?18:6; Layout.rightMargin:dropZone.glass?20:10
-        Layout.topMargin:dropZone.glass?(quoteBar.visible?3:14):3; Layout.bottomMargin:dropZone.glass?14:3; spacing:0
+        Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:20
+        Layout.topMargin:quoteBar.visible?3:14; Layout.bottomMargin:14; spacing:0
         IconButton { glyph:"paper"; iconSize:15; implicitWidth:26; tip:qsTr("Send a file"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.file("send",dropZone.peerId,"") }
         IconButton {
             glyph:"smile"; iconSize:15; implicitWidth:22; tip:qsTr("Emoji"); onClicked:emoji.open()

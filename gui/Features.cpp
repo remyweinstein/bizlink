@@ -163,6 +163,17 @@ void Client::connected()
     Q_EMIT peopleChanged();
 }
 
+// The first sign-in failed at once, and it is the network's fault: twice more before the
+// user is told. The sign-in page goes on waiting.
+bool Client::signInAgain(const QString &reason)
+{
+    if (wasOnline || mode!="connecting" || attempts>=2 || credential.isEmpty()) return false;
+    disconnectCore();
+    recordLog(nativeText(reason));
+    reconnect.start(1000<<attempts++);
+    return true;
+}
+
 void Client::lost(QString reason,bool retryForever)
 {
     reason=nativeText(reason);
@@ -189,11 +200,12 @@ void Client::lost(QString reason,bool retryForever)
 
 void Client::retry()
 {
-    if (asleep || mode!="retry" || client) return;
+    if (asleep || client || (mode!="retry" && mode!="connecting")) return;
     reconnect.stop();
     // No network at all: wait for it to come back (watchNetwork) instead of failing again.
     if (auto net=QNetworkInformation::instance();
         net && net->reachability()==QNetworkInformation::Reachability::Disconnected) {
+        if (mode=="connecting") { lost(tr("No network connection")); return; }
         reconnect.start(60000);
         return;
     }
@@ -604,6 +616,13 @@ QString Client::withNames(const QString &text) const
     return shown+text.mid(from);
 }
 
+// SIPE names a conversation without a subject "Chat #2": that is no name to show.
+static QString chatName(const QString &name,const QString &otherwise)
+{
+    static const QRegularExpression made("^Chat #\\d+$");
+    return name.isEmpty() || made.match(name).hasMatch() ? otherwise : name;
+}
+
 void Client::handleExtra(const sfb_event &e)
 {
     const auto a=QString::fromUtf8(e.a), b=QString::fromUtf8(e.b), c=QString::fromUtf8(e.c);
@@ -682,7 +701,7 @@ void Client::handleExtra(const sfb_event &e)
             p.meeting=true;
             p.conferenceKey=Calendar::conferenceKey(c);
         }
-        if (!a.isEmpty()) p.name=a;
+        p.name=chatName(a,p.name);
         // The conversation made for a call is named after the person called.
         while (fresh && !callChats.isEmpty()) {
             const auto asked=callChats.takeFirst();
@@ -717,6 +736,7 @@ void Client::handleExtra(const sfb_event &e)
                 if (call.value("joining").toBool()) { call["chat"]=addingRoom; call["person"]=addingRoom; }
         if (p.name.isEmpty()) p.name=p.meeting?tr("Meeting"):tr("Group chat");
         if (fresh) { p.order=++sequence; select(room); Q_EMIT showChat(); }
+        meetingOpened(room);
         break;
     }
     case SFB_EV_CHAT_MEMBER:
@@ -751,6 +771,9 @@ void Client::handleExtra(const sfb_event &e)
         break;
     }
     case SFB_EV_CALL: case SFB_EV_CALL_ADDING: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
+#ifdef SFB_QT_MAC
+    case SFB_EV_CALL_CONTROL: handleMedia(e); break;
+#endif
     default: return;
     }
     if (!refresh.isActive()) refresh.start(50);
@@ -898,6 +921,7 @@ void Client::loadHistory()
         const auto members=row["members"].toStringList();
         p.members=QSet<QString>(members.cbegin(),members.cend());
         p.name=row["name"].toString().simplified();   // 0.8.2 kept line breaks
+        if (multi) p.name=chatName(p.name,p.meeting?tr("Meeting"):tr("Group chat"));
         p.items=row["items"].toList();
         p.order=row["order"].toLongLong();
         sequence=qMax(sequence,p.order);

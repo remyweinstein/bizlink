@@ -4,3 +4,4 @@ libsrtp-2.8.3.tar.gz https://github.com/cisco/libsrtp/archive/refs/tags/v2.8.3.t
 libxml2-2.15.4.tar.xz https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz 98087fd181d9070724f3fbc65c7377db03038eb92bd882374daff44940138821
 pcre2-10.49.tar.bz2 https://github.com/PCRE2Project/pcre2/releases/download/pcre2-10.49/pcre2-10.49.tar.bz2 53c156e1ba416a20da8e65395daa132da0d80e76910424caca3fcdae7831d384
 openssl-3.5.10.tar.gz https://github.com/openssl/openssl/releases/download/openssl-3.5.10/openssl-3.5.10.tar.gz 809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03
+freerdp-3.35.0.tar.gz https://github.com/FreeRDP/FreeRDP/archive/refs/tags/3.35.0.tar.gz 9434c15d96864f2e5693750bf87093c1fba29f89476d4bb61a5702d5955938f8

@@ -1,12 +1,12 @@
 #!/bin/sh
 # Builds the libraries BizLink bundles (OpenSSL, PCRE2, GLib, libxml2, libnice,
-# libsrtp) from source into deps/prefix, for macOS 14 and newer. Homebrew's
+# libsrtp, FreeRDP) from source into deps/prefix, for macOS 14 and newer. Homebrew's
 # bottles are built for the macOS they were bottled on and will not load on
 # older systems.
 #
 # Sources: deps/dl (fetched once, SHA-256 checked against vendor/deps-urls.txt).
-# Tools: meson and ninja from a venv in deps/tools; pkgconf from Homebrew is
-# only used as a tool. Nothing here reads Homebrew's libraries or headers.
+# Tools: meson and ninja from a venv in deps/tools; pkgconf and cmake from
+# Homebrew are only used as tools. Nothing here reads Homebrew's libraries or headers.
 set -e
 cd "$(dirname "$0")/.."
 ROOT=$PWD/deps
@@ -91,6 +91,25 @@ mesonbuild libnice-0.1.24 --wrap-mode=nofallback -Dcrypto-library=openssl -Dgupn
 
 step libsrtp
 mesonbuild libsrtp-2.8.3 --wrap-mode=nofallback -Dcrypto-library=openssl -Dtests=disabled -Ddoc=disabled
+
+step freerdp
+# Screen sharing over RDP (sfb-rdp.c). Only the protocol: no client programs and no
+# channels, so the other side can reach no disks, clipboard, printers or sound here.
+# RC4, MD4 and MD5 of the old RDP security are its own, not OpenSSL's legacy provider.
+rm -rf "$SRC/FreeRDP-3.35.0/_build"
+{ cmake -G Ninja -S "$SRC/FreeRDP-3.35.0" -B "$SRC/FreeRDP-3.35.0/_build" \
+    -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$P" -DCMAKE_INSTALL_LIBDIR=lib \
+    -DCMAKE_OSX_DEPLOYMENT_TARGET=14.0 -DCMAKE_PREFIX_PATH="$P" -DOPENSSL_ROOT_DIR="$P" \
+    -DCMAKE_IGNORE_PREFIX_PATH="/opt/homebrew;/usr/local" -DCMAKE_INSTALL_NAME_DIR="$P/lib" \
+    -DBUILD_SHARED_LIBS=ON -DBUILD_TESTING=OFF -DWITH_CCACHE=OFF -DWITH_CLANG_FORMAT=OFF \
+    -DWITH_CLIENT_COMMON=OFF -DWITH_SERVER=OFF -DWITH_CHANNELS=OFF -DWITH_SAMPLE=OFF \
+    -DWITH_WINPR_TOOLS=OFF -DWITH_MANPAGES=OFF -DWITH_X11=OFF -DWITH_FFMPEG=OFF -DWITH_SWSCALE=OFF \
+    -DWITH_JPEG=OFF -DWITH_OPUS=OFF -DWITH_KRB5=OFF -DWITH_PCSC=OFF -DWITH_PKCS11=OFF -DWITH_CUPS=OFF \
+    -DWITH_FUSE=OFF -DWITH_URIPARSER=OFF -DWITH_AAD=OFF -DWITH_JSON_DISABLED=ON \
+    -DWITH_SMARTCARD_EMULATE=OFF -DWITH_MACAUDIO=OFF -DCHANNEL_URBDRC=OFF \
+    -DWITH_INTERNAL_RC4=ON -DWITH_INTERNAL_MD4=ON -DWITH_INTERNAL_MD5=ON &&
+  ninja -C "$SRC/FreeRDP-3.35.0/_build" install; } >"$SRC/freerdp.log" 2>&1 ||
+  { tail -40 "$SRC/freerdp.log"; exit 1; }
 
 echo "==> done: $P"
 for l in "$P"/lib/*.dylib; do

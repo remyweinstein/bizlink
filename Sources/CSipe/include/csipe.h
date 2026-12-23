@@ -76,6 +76,9 @@ typedef enum {
 	                          * its call (SFB_EV_CALL, outgoing) replaces this one / 0 it failed, the call goes on */
 	SFB_EV_REACTION,         /* a = peer (BizLink), b = the message, as given to sfb_reaction, c = emoji ("" = taken back),
 	                          * n1 = 1 the peer confirms our reaction / 0 its own */
+	SFB_EV_CALL_CONTROL,     /* ptr = call with a screen we are shown, or show over RDP: then it says
+	                          * what the other person may do with ours. n1 = sfb_control,
+	                          * n2 = width << 16 | height of the picture, 0 = none now */
 #endif
 } sfb_event_kind;
 
@@ -97,6 +100,27 @@ typedef enum {
 	SFB_CALL_ENDED,          /* call object is gone after this event */
 	SFB_CALL_ERROR,          /* b = message; ENDED follows */
 } sfb_call_state;
+
+/* Control of a screen, seen from the one who looks at it. */
+typedef enum {
+	SFB_CONTROL_NONE = 0,    /* cannot be asked for */
+	SFB_CONTROL_AVAILABLE,
+	SFB_CONTROL_REQUESTED,   /* the one who shows it has not answered */
+	SFB_CONTROL_GRANTED,     /* the other person may also give it unasked */
+	SFB_CONTROL_REFUSED,     /* as AVAILABLE, said once */
+} sfb_control;
+
+/* Values of sfb_screen_input(). */
+typedef enum {
+	SFB_INPUT_MOVE = 0,      /* to x, y in pixels of the picture; so are all but the last two */
+	SFB_INPUT_LEFT,          /* a button, value: 1 pressed, 0 released */
+	SFB_INPUT_RIGHT,
+	SFB_INPUT_MIDDLE,
+	SFB_INPUT_WHEEL,         /* value: 120 is a notch, up is positive */
+	SFB_INPUT_HWHEEL,        /* to the right is positive */
+	SFB_INPUT_KEY,           /* x = key code of macOS, value as for a button */
+	SFB_INPUT_LET_GO,        /* everything held down is released; value 1: only the keys */
+} sfb_input;
 
 typedef struct {
 	sfb_event_kind kind;
@@ -224,6 +248,8 @@ typedef enum {
 	SFB_VIDEO_FRAME = 1,          /* data/len = received access unit */
 	SFB_VIDEO_KEYFRAME_REQUEST,   /* peer wants a key frame; max_w/max_h = its limits (0 = unknown) */
 	SFB_VIDEO_SIZE_LIMIT,         /* periodic VSR without its key-frame bit: only max_w/max_h */
+	SFB_VIDEO_PIXELS,             /* a whole picture of a screen shared over RDP: max_w x max_h
+				       * pixels of BGRX, no gaps between the rows (macOS) */
 } sfb_video_kind;
 /* Called on a network thread; copy what you need before returning. */
 typedef void (*sfb_video_cb)(void *ctx, void *call, sfb_video_kind kind,
@@ -232,13 +258,34 @@ void sfb_video_set_sink(sfb_client *c, sfb_video_cb cb, void *ctx);
 /* Any thread. ts90k: presentation time on a 90 kHz clock. */
 void sfb_video_send(sfb_client *c, void *call, const uint8_t *avcc, size_t len, uint32_t ts90k);
 /* Screen sharing (VbSS: the screen goes as H.264 video, the RDP line is
- * negotiated but unused). A sharing call is an SFB_EV_CALL with n2 = 1;
+ * negotiated but unused; on macOS a screen can go over RDP too, either way). A sharing call is an SFB_EV_CALL with n2 = 1;
  * accept / reject / stop it with sfb_call_accept / sfb_call_hangup, and its
  * video goes through sfb_video_* like a camera. */
-void sfb_share_start(sfb_client *c, const char *uri);
+/* rdp: over RDP alone, so that the other person can control it (sfb_screen_control);
+ * macOS, otherwise as without. */
+void sfb_share_start(sfb_client *c, const char *uri, bool rdp);
 
-/* Ask the peer for a key frame (PLI), at most once a second. */
+/* Ask the peer for a key frame (PLI), at most once a second. A screen that comes
+ * over RDP is given again as it is. */
 void sfb_video_request_keyframe(sfb_client *c, void *call);
+
+/* Ask to control the screen we are shown (SFB_EV_CALL_CONTROL tells when that is
+ * possible), or give the control up. In a call with our own screen: let the other
+ * person control it once they ask (SFB_CONTROL_REQUESTED), or refuse and take the
+ * control back at any time. Over RDP only: macOS. */
+void sfb_screen_control(sfb_client *c, void *call, bool want);
+/* The mouse and the keyboard, for the screen we control. */
+void sfb_screen_input(sfb_client *c, void *call, sfb_input kind, int x, int y, int value);
+/* The other way round: what the person who controls our screen does, x and y in
+ * pixels of the last sfb_screen_frame(). Called on a thread of its own; must not wait
+ * for the client. Set once, before connecting. */
+typedef void (*sfb_input_cb)(void *ctx, void *call, int kind, int x, int y, int value);
+void sfb_screen_set_input(sfb_client *c, sfb_input_cb cb, void *ctx);
+
+/* Does our screen go over RDP in this call? Then sfb_screen_frame() takes whole
+ * pictures (BGRX, stride = bytes in a row) in place of sfb_video_send(). Any thread. */
+bool sfb_screen_over_rdp(void *call);
+void sfb_screen_frame(sfb_client *c, void *call, const uint8_t *bgrx, size_t stride, unsigned w, unsigned h);
 
 /* File transfer. `xfer` is the ptr of SFB_EV_FT events. */
 void sfb_ft_send(sfb_client *c, const char *uri, const char *path);

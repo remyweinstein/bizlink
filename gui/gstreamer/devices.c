@@ -342,6 +342,11 @@ struct video {
     int remote;
 #endif
     GstElement *sender,*receiver,*play;
+    // A screen over RDP comes as whole pictures. Under the lock.
+    guint8 *pixels;
+    gsize size;
+    int width,height;
+    gboolean fresh;
 };
 static GMutex lock;
 static GHashTable *streams;
@@ -365,8 +370,23 @@ static GstFlowReturn video_sample(GstAppSink *sink,struct video *v)
 
 static void receive(void *ctx,void *call,sfb_video_kind kind,const uint8_t *data,size_t len,unsigned w,unsigned h)
 {
-    if (kind!=SFB_VIDEO_FRAME) return;
     g_mutex_lock(&lock);
+    if (kind==SFB_VIDEO_PIXELS) {
+        struct video *v=streams?g_hash_table_lookup(streams,call):NULL;
+        if (v && len==(size_t)w*h*4) {
+            if (v->size!=len) {
+                g_free(v->pixels);
+                v->pixels=g_try_malloc(len);
+                v->size=v->pixels?len:0;
+            }
+            if (v->pixels) memcpy(v->pixels,data,len);
+            v->width=w; v->height=h;
+            v->fresh=v->pixels!=NULL;
+        }
+        g_mutex_unlock(&lock);
+        return;
+    }
+    if (kind!=SFB_VIDEO_FRAME) { g_mutex_unlock(&lock); return; }
     struct video *v=streams?g_hash_table_lookup(streams,call):NULL;
     GstElement *play=v && v->play?gst_object_ref(v->play):NULL;
     g_mutex_unlock(&lock);
@@ -403,6 +423,7 @@ static void destroy(gpointer value)
     if (v->remote>=0) close(v->remote);
 #endif
     if (v->play) gst_object_unref(v->play);
+    g_free(v->pixels);
     g_free(v);
 }
 
@@ -517,11 +538,17 @@ static bool start_portal(struct video *v)
 }
 #endif
 
-void gst_take_video_frame(void *call,gst_frame_callback callback,void *context)
+void gst_take_video_frame(void *call,gst_frame_callback callback,void *context,bool again)
 {
     if (!streams) return;
     struct video *v=g_hash_table_lookup(streams,call);
-    if (!v || !v->receiver) return;
+    if (!v) return;
+    g_mutex_lock(&lock);
+    const bool pixels=v->pixels && (v->fresh || again);
+    if (pixels) callback(context,v->pixels,v->width,v->height,v->width*4);
+    v->fresh=FALSE;
+    g_mutex_unlock(&lock);
+    if (pixels || !v->receiver) return;
     GstElement *sink=gst_bin_get_by_name(GST_BIN(v->receiver),"decoded");
     if (!sink) return;
     GstSample *sample=gst_app_sink_try_pull_sample(GST_APP_SINK(sink),0);
@@ -535,6 +562,11 @@ void gst_take_video_frame(void *call,gst_frame_callback callback,void *context)
                  GST_VIDEO_FRAME_WIDTH(&frame),GST_VIDEO_FRAME_HEIGHT(&frame),
                  GST_VIDEO_FRAME_PLANE_STRIDE(&frame,0));
         gst_video_frame_unmap(&frame);
+        // The screen has gone over to the video.
+        g_mutex_lock(&lock);
+        g_clear_pointer(&v->pixels,g_free);
+        v->size=0;
+        g_mutex_unlock(&lock);
     }
     gst_sample_unref(sample);
 }
@@ -543,6 +575,7 @@ bool gst_video_control(void *call,int action)
 {
     if (!streams) return false;
     g_mutex_lock(&lock);
+    bool added=false;
     struct video *v=g_hash_table_lookup(streams,call);
     if (!action) {
         g_hash_table_steal(streams,call);
@@ -556,8 +589,11 @@ bool gst_video_control(void *call,int action)
         v->remote=-1;
 #endif
         g_hash_table_insert(streams,call,v);
+        added=true;
     }
     g_mutex_unlock(&lock);
+    // What was drawn before there was a place for it: a still screen is not drawn again.
+    if (added && action!=3) sfb_video_request_keyframe(current,call);
     if (action==4) { stop(v->sender); v->sender=NULL; return true; }
     if (action!=3 && !v->receiver) {
         v->receiver=pipeline("appsrc name=play is-live=true format=time do-timestamp=true max-buffers=8 leaky-type=downstream caps=video/x-h264,stream-format=byte-stream,alignment=au ! h264parse ! avdec_h264 ! videoconvert ! " VIDEO_OUT " sync=false");

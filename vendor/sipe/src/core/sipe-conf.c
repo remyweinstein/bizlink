@@ -1450,6 +1450,50 @@ process_conference_appshare_endpoint(const sipe_xml *endpoint)
 #endif // HAVE_APPSHARE
 #endif // HAVE_VV
 
+#if defined(HAVE_VV) && defined(SFB_APPSHARE_VBSS)
+/* SfbMac: who shows a screen in the meeting ([MS-CONFAS] 2.2.1.1.1) */
+void sfb_conf_presenting(struct sipe_backend_chat_session *bs, const gchar *who, gboolean presenting);
+void sfb_conf_presenters_told(struct sipe_backend_chat_session *bs);
+
+static void
+sfb_conf_screen_of_user(struct sipe_backend_chat_session *bs,
+			const sipe_xml *user, const gchar *self)
+{
+	const gchar *uri = sipe_xml_attribute(user, "entity");
+	const gchar *state = sipe_xml_attribute(user, "state");
+	const sipe_xml *endpoint, *media;
+	gboolean told = !sipe_strequal(state, "partial"), presenting = FALSE;
+
+	if (!uri || !g_ascii_strcasecmp(uri, self)) return;
+	for (endpoint = sipe_strequal(state, "deleted") ? NULL : sipe_xml_child(user, "endpoint");
+	     endpoint;
+	     endpoint = sipe_xml_twin(endpoint)) {
+		gchar *connected;
+
+		if (!sipe_strequal(sipe_xml_attribute(endpoint, "session-type"), "applicationsharing"))
+			continue;
+		told = TRUE;
+		connected = sipe_xml_data(sipe_xml_child(endpoint, "status"));
+		for (media = sipe_strequal(connected, "connected") ? sipe_xml_child(endpoint, "media") : NULL;
+		     media;
+		     media = sipe_xml_twin(media)) {
+			gchar *type = sipe_xml_data(sipe_xml_child(media, "type"));
+			gchar *status = sipe_xml_data(sipe_xml_child(media, "status"));
+			gchar *media_state = sipe_xml_data(sipe_xml_child(media, "media-state"));
+			if (sipe_strequal(type, "applicationsharing") &&
+			    sipe_strequal(status, "sendonly") &&
+			    !sipe_strequal(media_state, "joining"))
+				presenting = TRUE;
+			g_free(type);
+			g_free(status);
+			g_free(media_state);
+		}
+		g_free(connected);
+	}
+	if (told) sfb_conf_presenting(bs, uri, presenting);
+}
+#endif
+
 void
 sipe_process_conference(struct sipe_core_private *sipe_private,
 			struct sipmsg *msg)
@@ -1547,6 +1591,10 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 		}
 	}
 
+#if defined(HAVE_VV) && defined(SFB_APPSHARE_VBSS)
+	if (sipe_strequal(sipe_xml_attribute(xn_conference_info, "state"), "full"))
+		sfb_conf_presenting(session->chat_session->backend, NULL, FALSE);
+#endif
 	/* users */
 	for (node = sipe_xml_child(xn_conference_info, "users/user"); node; node = sipe_xml_twin(node)) {
 		const gchar *user_uri = sipe_xml_attribute(node, "entity");
@@ -1556,6 +1604,9 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 		gboolean is_in_im_mcu = FALSE;
 		gchar *self = sip_uri_self(sipe_private);
 
+#if defined(HAVE_VV) && defined(SFB_APPSHARE_VBSS)
+		sfb_conf_screen_of_user(session->chat_session->backend, node, self);
+#endif
 		if (sipe_strequal("deleted", state)) {
 			if (sipe_backend_chat_find(session->chat_session->backend, user_uri)) {
 				sipe_backend_chat_remove(session->chat_session->backend,
@@ -1616,6 +1667,9 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 		g_free(self);
 	}
 
+#if defined(HAVE_VV) && defined(SFB_APPSHARE_VBSS)
+	sfb_conf_presenters_told(session->chat_session->backend);
+#endif
 #ifdef HAVE_VV
 	if (audio_was_added) {
 		session->is_call = TRUE;
