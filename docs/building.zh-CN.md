@@ -29,8 +29,11 @@ Intel Mac 上 BizLink 会提示新版本，但不会安装：请更新源代码�
 
 [发布构建](../.github/workflows/build.yml)为三个系统生成安装包：包含 Qt 和依赖库的 macOS
 压缩包（`scripts/make-release.sh`）、包含全部 DLL 以及 Qt 和 GStreamer 插件的 Windows
-便携文件夹（`scripts/bundle-windows.py`），以及 Ubuntu 24.04、Ubuntu 26.04 和 Debian 13 的 `.deb` 软件包
-（`scripts/make-deb.sh`，在各系统上分别运行）。与 [`gui/apple/Info.plist`](../gui/apple/Info.plist) 中版本一致的
+便携文件夹（`scripts/bundle-windows.py`）、Ubuntu 24.04、Ubuntu 26.04 和 Debian 13 的 `.deb` 软件包
+（`scripts/make-deb.sh`，在各系统上分别运行），以及适用于 glibc 版本相同或更高的任意 Linux 的
+AppImage（`scripts/make-appimage.sh`，在安装该软件包后的 Ubuntu 24.04 上运行）。AppImage 自带 Qt、
+GStreamer 和 OpenSSL，因此它们的安全修复只能随新版本发布；图形库和 PipeWire 使用系统自带的
+（`scripts/bundle-linux.py`）。与 [`gui/apple/Info.plist`](../gui/apple/Info.plist) 中版本一致的
 `vX.Y.Z` 标签会将所有文件发布到 [Releases](../../../releases)。手动运行该 workflow
 只会生成构建产物，不会发布。macOS 压缩包默认使用 ad hoc 签名，未经公证。
 应用程序标识符为 `ru.sfbmac.BizLink`。

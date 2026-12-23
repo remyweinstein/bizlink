@@ -17,6 +17,7 @@
 #include <QTemporaryFile>
 #include <QTime>
 #include <QUrl>
+#include <cstdio>
 
 #ifndef BIZLINK_VERSION
 #define BIZLINK_VERSION "0.0.0"
@@ -129,10 +130,27 @@ QString Updates::platformSuffix()
 #elif defined(Q_OS_WIN)
     return QStringLiteral("-windows-x64.zip");
 #else
+    // scripts/make-appimage.sh gives this name; one file for every system.
+    if (!appImage().isEmpty()) {
+        const auto arch = QSysInfo::currentCpuArchitecture();
+        return "-linux-" + (arch == "arm64" ? QStringLiteral("aarch64") : arch) + ".AppImage"; // as uname -m
+    }
     QFile file("/etc/os-release");
     const auto system = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
     return debSuffix(QSysInfo::currentCpuArchitecture(), system);
 #endif
+}
+
+QString Updates::appImage()
+{
+#if defined(Q_OS_LINUX)
+    // The variables come from the AppImage runtime, and every program started from an
+    // AppImage gets them too: ours is the one this executable is in.
+    const auto file = qEnvironmentVariable("APPIMAGE"), dir = qEnvironmentVariable("APPDIR");
+    if (!file.isEmpty() && !dir.isEmpty() && QFileInfo(file).isFile()
+        && QCoreApplication::applicationDirPath().startsWith(QFileInfo(dir).canonicalFilePath() + '/')) return file;
+#endif
+    return {};
 }
 
 // The end of the package name scripts/make-deb.sh gives on this system. The code
@@ -148,7 +166,7 @@ QString Updates::debSuffix(const QString &architecture, const QString &osRelease
     return "_" + arch + system + ".deb";
 }
 
-// What an update replaces: the .app bundle, the portable folder or the packaged binary.
+// What an update replaces: the .app bundle, the portable folder, the AppImage or the packaged binary.
 QString Updates::target() const
 {
     // Tests install into a copy instead of the running application.
@@ -160,6 +178,7 @@ QString Updates::target() const
 #elif defined(Q_OS_WIN)
     return QFileInfo::exists(dir + "/qt.conf") ? QDir::cleanPath(dir) : QString(); // the portable folder
 #else
+    if (const auto file = appImage(); !file.isEmpty()) return file;
     return QCoreApplication::applicationFilePath() == "/usr/bin/bizlink" ? QStringLiteral("/usr/bin/bizlink") : QString();
 #endif
 }
@@ -170,6 +189,7 @@ bool Updates::canInstall() const
     const auto app = target();
     if (app.isEmpty()) return false;
 #if defined(Q_OS_LINUX)
+    if (app != "/usr/bin/bizlink") return writable(QFileInfo(app).absolutePath());
     return !QStandardPaths::findExecutable("pkexec").isEmpty() && !QStandardPaths::findExecutable("apt-get").isEmpty();
 #else
     return writable(QFileInfo(app).absolutePath());
@@ -253,11 +273,11 @@ void Updates::install()
 {
     if (status != "available" || !canInstall()) return;
     const auto app = target();
-#if defined(Q_OS_LINUX)
-    workDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/BizLink-update";
-#else
     // Next to the application, so the new copy is moved in on the same volume.
     workDir = QFileInfo(app).absolutePath() + "/.BizLink-update";
+#if defined(Q_OS_LINUX)
+    if (app == "/usr/bin/bizlink") // apt takes the package from anywhere
+        workDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/BizLink-update";
 #endif
     QDir(workDir).removeRecursively();
     if (!QDir().mkpath(workDir)) { fail(tr("Could not create the folder %1.").arg(workDir)); return; }
@@ -316,6 +336,9 @@ void Updates::cancel()
 
 void Updates::unpack(const QString &file)
 {
+#if defined(Q_OS_LINUX)
+    if (target() != "/usr/bin/bizlink") { replace(file); return; } // the AppImage is ready as it is
+#endif
     auto process = new QProcess(this);
     const auto staged = workDir + "/new";
     QString expected;
@@ -370,10 +393,19 @@ void Updates::replace(const QString &staged)
     const auto app = target();
     bool started = false;
 #if defined(Q_OS_LINUX)
-    Q_UNUSED(staged)
+    if (app != "/usr/bin/bizlink") {
+        // rename() puts the new file in place of the old one at once; this process
+        // keeps running from the old one until it ends.
+        const auto mode = QFile::permissions(app) | QFile::ReadOwner | QFile::ExeOwner;
+        if (!QFile::setPermissions(staged, mode)
+            || std::rename(QFile::encodeName(staged).constData(), QFile::encodeName(app).constData()) != 0) {
+            fail(tr("Could not save %1.").arg(app));
+            return;
+        }
+    }
     QDir(workDir).removeRecursively();
-    started = QProcess::startDetached("/bin/sh", {"-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.3; done; exec /usr/bin/bizlink",
-                                                  "sh", pid});
+    started = QProcess::startDetached("/bin/sh", {"-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.3; done; exec \"$2\"",
+                                                  "sh", pid, app});
 #else
 #if defined(Q_OS_MACOS)
     const auto script = workDir + "/install.sh";

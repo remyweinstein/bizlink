@@ -1489,7 +1489,7 @@ private Q_SLOTS:
         QVERIFY(updates.automatic());
         auto release=[](QString tag) {
             QJsonArray assets;
-            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64-debian13.deb","bizlink_%1_amd64-ubuntu26.04.deb","bizlink_%1_amd64.deb"}) {
+            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64-debian13.deb","bizlink_%1_amd64-ubuntu26.04.deb","bizlink_%1_amd64.deb","bizlink_%1_arm64.deb","BizLink-%1-linux-x86_64.AppImage"}) {
                 auto file=QString(name).arg(tag.mid(1));
                 assets.append(QJsonObject{{"name",file},{"browser_download_url","https://example.org/"+file}});
             }
@@ -1517,6 +1517,80 @@ private Q_SLOTS:
         updates.setAutomatic(false);
         QVERIFY(!updates.automatic());
     }
+
+#ifdef Q_OS_LINUX
+    // An AppImage is one file: the new one takes its place, and only after the checksum.
+    void updateAppImage()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto app=root.path()+"/My BizLink";
+        auto read=[&]{ QFile f(app); return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray(); };
+        {
+            QFile f(app);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write("old");
+        }
+        QVERIFY(QFile::setPermissions(app,QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner|QFile::ReadGroup|QFile::ExeGroup));
+        // Variables left by another AppImage do not make this process one.
+        qputenv("APPIMAGE",app.toUtf8());
+        qputenv("APPDIR",root.path().toUtf8());
+        QVERIFY(Updates::appImage().isEmpty());
+        QVERIFY(Updates::platformSuffix().endsWith(".deb"));
+        qputenv("APPDIR",QFileInfo(QCoreApplication::applicationDirPath()).path().toUtf8());
+        QCOMPARE(Updates::appImage(),app);
+#ifdef Q_PROCESSOR_X86_64
+        QCOMPARE(Updates::platformSuffix(),QString("-linux-x86_64.AppImage"));
+#else
+        QVERIFY(Updates::platformSuffix().endsWith(".AppImage"));
+#endif
+
+        const auto mark=root.path()+"/started";
+        const QByteArray image="#!/bin/sh\necho new > '"+mark.toUtf8()+"'\n";
+        const QString sum=QCryptographicHash::hash(image,QCryptographicHash::Sha256).toHex();
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto base=QString("http://127.0.0.1:%1").arg(server.serverPort());
+        QByteArray release;
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            auto socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                const auto body=socket->readAll().startsWith("GET /release")?release:image;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+                socket->disconnectFromHost();
+            });
+        });
+        auto publish=[&](QString digest) {
+            QJsonArray assets;
+            for (auto name:{QString("bizlink_99.0.0_amd64.deb"),"BizLink-99.0.0"+Updates::platformSuffix()})
+                assets.append(QJsonObject{{"name",name},{"browser_download_url",base+"/file"},{"digest","sha256:"+digest}});
+            release=QJsonDocument(QJsonObject{{"tag_name","v99.0.0"},{"html_url",base},{"assets",assets}}).toJson();
+        };
+        qputenv("BIZLINK_UPDATE_URL",(base+"/release").toUtf8());
+        Updates updates;
+        QSignalSpy restart(&updates,&Updates::restartRequested);
+        publish(QString(64,'0'));
+        updates.check();
+        QTRY_COMPARE(updates.state(),QString("available"));
+        QVERIFY(updates.asset().endsWith(".AppImage"));
+        QVERIFY(updates.canInstall());
+        updates.install();
+        QTRY_VERIFY(updates.error().contains("контрольная сумма"));
+        QCOMPARE(read(),QByteArray("old"));
+        QCOMPARE(restart.count(),0);
+
+        publish(sum);
+        updates.check();
+        QTRY_COMPARE(updates.state(),QString("available"));
+        updates.install();
+        QTRY_COMPARE(restart.count(),1);
+        QCOMPARE(read(),image);
+        QVERIFY(QFileInfo(app).isExecutable());
+        QVERIFY(!QFileInfo::exists(root.path()+"/.BizLink-update"));
+        QVERIFY(!QFileInfo::exists(mark));   // it waits for this process to end
+        for (auto name:{"APPIMAGE","APPDIR","BIZLINK_UPDATE_URL"}) qunsetenv(name);
+    }
+#endif
 
 #ifdef Q_OS_MACOS
     // Download, checksum, unpack and hand-over to the installer, against a local "GitHub".

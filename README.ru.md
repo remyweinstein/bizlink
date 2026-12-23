@@ -61,6 +61,14 @@ BizLink входит на сервер напрямую по SIP/TLS.
 | Ubuntu 24.04 x64 | `bizlink_<версия>_amd64.deb` | `sudo apt install ./bizlink_<версия>_amd64.deb`. Пакет подтянет Qt, GStreamer и модуль TLS из репозиториев Ubuntu. |
 | Ubuntu 26.04 x64 | `bizlink_<версия>_amd64-ubuntu26.04.deb` | Так же, с этим файлом. |
 | Debian 13 x64 | `bizlink_<версия>_amd64-debian13.deb` | Так же, с этим файлом. |
+| Linux x64, без установки | `BizLink-<версия>-linux-x86_64.AppImage` | Один файл, Qt и кодеки внутри, в систему ничего не ставится. Подробнее ниже. |
+
+Для AppImage нужна glibc 2.39 или новее: Ubuntu 24.04, Debian 13, Fedora 40 и более
+новые. Положите файл туда, где он останется, например в `~/Applications`, разрешите
+запуск («Свойства» → «Запускать как программу» или `chmod +x BizLink-*.AppImage`)
+и откройте. Пароль не нужен, в том числе для обновлений. Если появится сообщение, что
+нет FUSE, запустите файл с параметром `--appimage-extract-and-run`. Чтобы удалить
+BizLink, удалите файл.
 
 Windows может показать предупреждение SmartScreen, потому что сборка
 не подписана: нажмите «Подробнее» → «Выполнить в любом случае».
@@ -78,7 +86,7 @@ BizLink сам проверяет новые версии и ставит их �
 
 | | BizLink | Клиент Microsoft Skype for Business | Pidgin + плагин SIPE |
 |---|---|---|---|
-| Linux | Ubuntu 24.04 и 26.04, Debian 13, x64 | Нет | Да |
+| Linux | Ubuntu 24.04 и 26.04, Debian 13; для остальных AppImage, x64 | Нет | Да |
 | macOS | 14+, Apple Silicon | [Да](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/mac-requirements), нужны Edge Server и обратный прокси | В Pidgin нет; у SIPE есть плагин для Adium |
 | Windows | 10/11 x64, без установки | [Да](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/windows-requirements) | Да |
 | Личные и групповые чаты | Да | Да | Да |
@@ -98,7 +106,8 @@ BizLink сам проверяет новые версии и ставит их �
 
 У Microsoft такого клиента нет. У BizLink есть пакеты `.deb` для Ubuntu 24.04,
 Ubuntu 26.04 и Debian 13 (x64): чат, аудио- и видеозвонки, презентации, встречи Exchange.
-Для других дистрибутивов его придётся собирать из исходников, мы это не проверяли.
+Для других дистрибутивов с glibc 2.39 или новее есть AppImage — один файл, который
+работает без установки; мы запускали его на Fedora 43.
 
 ### Работает ли BizLink с Microsoft Teams или Skype for Business Online?
 

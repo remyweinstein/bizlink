@@ -90,7 +90,7 @@ ApplicationWindow {
             Caption {
                 width: parent.width; wrapMode: Text.Wrap; color: win.sub
                 text: qsTr("BizLink will download %1 from GitHub, verify its checksum and replace the current version %2.").arg(updates.asset).arg(updates.current)
-                      + (Qt.platform.os === "linux" ? " " + qsTr("The system will ask for the administrator password.") : "")
+                      + (updates.asset.endsWith(".deb") ? " " + qsTr("The system will ask for the administrator password.") : "")
                       + (biz.data.calls && biz.data.calls.length ? " " + qsTr("The current call will end.") : "")
             }
             Row {

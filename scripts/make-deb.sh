@@ -30,24 +30,7 @@ for size in 16 32 64 128 256 512; do
         "$PKG/usr/share/icons/hicolor/${size}x${size}/apps/bizlink.png"
 done
 install -Dm644 LICENSE "$PKG/usr/share/doc/bizlink/copyright"
-mkdir -p "$PKG/usr/share/applications"
-cat > "$PKG/usr/share/applications/bizlink.desktop" <<'EOF'
-[Desktop Entry]
-Type=Application
-Name=BizLink
-Comment=Skype for Business Server client
-Comment[de]=Client für Skype for Business Server
-Comment[es]=Cliente de Skype for Business Server
-Comment[fr]=Client Skype for Business Server
-Comment[pt_BR]=Cliente do Skype for Business Server
-Comment[ru]=Клиент Skype for Business Server
-Comment[zh_CN]=Skype for Business Server 客户端
-Exec=bizlink
-Icon=bizlink
-Terminal=false
-Categories=Network;InstantMessaging;Chat;
-StartupWMClass=bizlink
-EOF
+install -Dm644 gui/linux/bizlink.desktop "$PKG/usr/share/applications/bizlink.desktop"
 
 # Libraries the binary links to, plus modules Qt and GStreamer load at runtime.
 mkdir -p "$STAGE/debian"

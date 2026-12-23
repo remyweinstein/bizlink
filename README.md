@@ -61,6 +61,13 @@ Ready-made builds are in [Releases](../../releases/latest).
 | Ubuntu 24.04 x64 | `bizlink_<version>_amd64.deb` | `sudo apt install ./bizlink_<version>_amd64.deb`. Qt, GStreamer and the TLS module come from the Ubuntu repositories. |
 | Ubuntu 26.04 x64 | `bizlink_<version>_amd64-ubuntu26.04.deb` | The same, with this file. |
 | Debian 13 x64 | `bizlink_<version>_amd64-debian13.deb` | The same, with this file. |
+| Linux x64, without installation | `BizLink-<version>-linux-x86_64.AppImage` | One file with Qt and the codecs in it; nothing is added to the system. See below. |
+
+The AppImage needs glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 and later.
+Put the file where it will stay, for example in `~/Applications`, allow it to run
+(Properties → Executable as Program, or `chmod +x BizLink-*.AppImage`) and open it. No
+password is needed, for updates either. If it says that FUSE is missing, start it with
+`--appimage-extract-and-run`. To remove BizLink, delete the file.
 
 Windows may show a SmartScreen warning because the build is not signed:
 click "More info" → "Run anyway". See the
@@ -78,7 +85,7 @@ Checked in December 2026.
 
 | | BizLink | Microsoft Skype for Business client | Pidgin + SIPE plugin |
 |---|---|---|---|
-| Linux | Ubuntu 24.04 and 26.04, Debian 13, x64 | No | Yes |
+| Linux | Ubuntu 24.04 and 26.04, Debian 13; AppImage for others, x64 | No | Yes |
 | macOS | 14+, Apple Silicon | [Yes](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/mac-requirements), needs an Edge Server and a reverse proxy | Not in Pidgin; SIPE has a plugin for Adium |
 | Windows | 10/11 x64, no installation | [Yes](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/windows-requirements) | Yes |
 | One-to-one and group chat | Yes | Yes | Yes |
@@ -98,8 +105,8 @@ Choose Pidgin if you want several chat networks in one window.
 
 Microsoft does not make one. BizLink has `.deb` packages for Ubuntu 24.04,
 Ubuntu 26.04 and Debian 13 (x64), with chat, audio and video calls, screen sharing and Exchange meetings.
-On other distributions you would have to build it from source, which we have not
-tested.
+For other distributions with glibc 2.39 or newer there is an AppImage, one file that
+runs without installation; we have started it on Fedora 43.
 
 ### Does BizLink work with Microsoft Teams or Skype for Business Online?
 

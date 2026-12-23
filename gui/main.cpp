@@ -9,6 +9,7 @@
 #include "Client.h"
 #ifdef Q_OS_LINUX
 #include "ShareOverlay.h"
+#include "AppImage.h"
 #endif
 #include "Updates.h"
 #include "I18n.h"
@@ -44,7 +45,17 @@ public:
 
 int main(int argc, char **argv)
 {
+#ifdef Q_OS_LINUX
+    BundledEnvironment bundled(!ShareOverlay::isHelper(argc, argv));
+    const auto modules = bundledModules();
+    // An AppImage starts as "AppRun"; the desktop finds the icon of a window by this name.
+    static char name[] = "bizlink";
+    if (!modules.isEmpty()) argv[0] = name;
+#endif
     QApplication app(argc, argv);
+#ifdef Q_OS_LINUX
+    bundled.restoreEnvironment();
+#endif
 #ifdef Q_OS_WIN
     // Portable builds ship these modules beside the executable, outside MSYS2.
     const auto base = app.applicationDirPath();
@@ -83,8 +94,8 @@ int main(int argc, char **argv)
     app.setApplicationVersion(QStringLiteral(BIZLINK_VERSION));
     Languages languages; // before anything that makes text, outlives the QML engine
     QQuickStyle::setStyle("Basic");
-    preferColorEmoji();
 #ifdef Q_OS_LINUX
+    preferColorEmoji(modules.isEmpty() ? QString() : modules + "/fonts/NotoColorEmoji.ttf");
     if (ShareOverlay::isHelper(argc,argv)) return ShareOverlay::runHelper();
 #endif
     CallSounds callSounds;

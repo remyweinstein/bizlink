@@ -51,6 +51,8 @@ public:
     // Exposed for tests.
     static int compare(const QString &a, const QString &b);
     static QString platformSuffix();
+    // The AppImage file this process runs from, if any.
+    static QString appImage();
     static QString debSuffix(const QString &architecture, const QString &osRelease);
     void apply(const QJsonObject &release);
 Q_SIGNALS:

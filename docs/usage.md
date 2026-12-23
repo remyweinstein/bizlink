@@ -109,5 +109,6 @@ the client downloads the file for its system, checks its SHA-256 against the
 checksum GitHub publishes, replaces the application and restarts. On macOS it
 replaces `BizLink.app`, on Windows the `BizLink` folder, and on Ubuntu and Debian it
 installs the package with `pkexec apt-get` (the system asks for your password).
+An AppImage replaces its own file, which keeps its name, and asks for no password.
 Without write access to the application folder, it offers to download the
 file instead. Version 0.6.5 and earlier cannot update themselves.

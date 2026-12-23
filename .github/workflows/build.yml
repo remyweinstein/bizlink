@@ -243,9 +243,59 @@ jobs:
           path: dist/bizlink_*.deb
           if-no-files-found: error
 
+      # One file for every system, made on the oldest one.
+      - name: Build AppImage
+        if: matrix.name == 'ubuntu24.04'
+        run: |
+          apt-get install -y curl ca-certificates file patchelf squashfs-tools qt6-wayland qt6-xdgdesktopportal-platformtheme \
+            gstreamer1.0-alsa gstreamer1.0-pulseaudio gstreamer1.0-x
+          CC=clang scripts/make-appimage.sh
+      - uses: actions/upload-artifact@v4
+        if: matrix.name == 'ubuntu24.04'
+        with:
+          name: BizLink-appimage-x86_64
+          path: dist/BizLink-*-linux-*.AppImage
+          if-no-files-found: error
+
+  # The AppImage starts on systems without Qt and GStreamer, only with what every desktop has.
+  appimage:
+    needs: linux
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { image: 'ubuntu:24.04' }
+          - { image: 'ubuntu:26.04' }
+          - { image: 'debian:13' }
+          - { image: 'fedora:43' }
+    runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    steps:
+      - name: Libraries of a desktop
+        run: |
+          if command -v dnf; then
+            dnf -y install --setopt=install_weak_deps=False mesa-libGL mesa-libEGL libglvnd-glx libglvnd-egl fontconfig \
+              libwayland-cursor libwayland-egl pipewire-libs alsa-lib dejavu-sans-fonts
+          else
+            apt-get update
+            apt-get install -y --no-install-recommends libgl1 libegl1 libfontconfig1 libwayland-cursor0 libwayland-egl1 \
+              libpipewire-0.3-0t64 libasound2t64 fonts-dejavu-core
+          fi
+      - uses: actions/download-artifact@v4
+        with:
+          name: BizLink-appimage-x86_64
+      - name: Start
+        run: |
+          chmod +x BizLink-*.AppImage
+          # a container has no FUSE to mount it
+          ./BizLink-*.AppImage --appimage-extract > /dev/null
+          find squashfs-root/usr -type f \( -name '*.so*' -o -name bizlink \) -exec ldd {} + > libraries.txt
+          ! grep 'not found' libraries.txt
+          QT_QPA_PLATFORM=offscreen timeout 15 squashfs-root/AppRun --demo || [ $? = 124 ]
+
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows, linux]
+    needs: [macos, windows, linux, appimage]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
