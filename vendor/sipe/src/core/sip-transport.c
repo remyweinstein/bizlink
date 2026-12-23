@@ -1558,7 +1558,9 @@ static void sfb_peer_agent(struct sipe_core_private *sipe_private,
 	if (!methods[i])
 		return;
 
-	kind = strstr(agent, "BizLink") ? 1 : strstr(agent, "SkyWork-Business") ? 2 :
+	/* SkyWork writes messages through the server (UCWA) under another name */
+	kind = strstr(agent, "BizLink") ? 1 :
+		(strstr(agent, "SkyWork-Business") || strstr(agent, "SfBLinuxRef/")) ? 2 :
 		(strstr(agent, "UCCAPI/") || strstr(agent, "UCCP/") || strstr(agent, "UCWA/")) ? 3 : 0;
 	if (!kind)
 		return;

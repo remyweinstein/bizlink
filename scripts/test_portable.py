@@ -9,7 +9,7 @@ accept = scenario != "reject"
 message = scenario == "message"
 status = scenario == "status"
 flags = ["--accept", "--message"] if message else ["--accept", "--message", "--status"] if status else ["--" + scenario]
-monitor = ["--watch", "1", "--react", "react@example.org", "--probe", "quiet@example.org,mobile@example.org",
+monitor = ["--watch", "1", "--react", "react@example.org", "--probe", "quiet@example.org,linuxref@example.org,mobile@example.org",
                                                     "--poll", "near@example.org,far@example.org,gone@example.org,idle@example.org"] if message else ["--watch", "1"] if status else []
 expected_code, expected_text = (0, "CONNECTED sip:test@example.org") if accept else (3, "ERROR ")
 server = Path(__file__).with_name("fake_sip_server.py")
@@ -36,6 +36,7 @@ with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subproc
                              or "REACTION sip:react@example.org 👍" not in run.stdout
                              or "CLIENT sip:sender@example.org BizLink" not in run.stdout
                              or "CLIENT sip:quiet@example.org SkyWork" not in run.stdout
+                             or "CLIENT sip:linuxref@example.org SkyWork" not in run.stdout
                              or "CLIENT sip:mobile@example.org Skype" not in run.stdout
                              or "NAME sip:near@example.org Near Person" not in run.stdout
                              or "STATUS sip:near@example.org" not in run.stdout

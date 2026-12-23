@@ -169,6 +169,7 @@ if message:
         # "Which client do you use": answered as the person's client would.
         # Skype on a phone is answered for by the server.
         for who, status, agent in ((b"quiet", "200 OK", "User-Agent: SkyWork-Business/0.1.0"),
+                                   (b"linuxref", "200 OK", "Server: RTCC/7.0.0.0 UCWA/7.0.0.0 SfBLinuxRef/0.1"),
                                    (b"mobile", "405 Method Not Allowed", "Server: RTCC/7.0.0.0 UCWA/7.0.0.0 AndroidLync/6.40.0.32")):
             start = buf.find(b"OPTIONS sip:" + who + b"@example.org")
             end = buf.find(b"\r\n\r\n", start)
