@@ -120,7 +120,12 @@ int Updates::compare(const QString &a, const QString &b)
 QString Updates::platformSuffix()
 {
 #if defined(Q_OS_MACOS)
+#if defined(Q_PROCESSOR_X86_64)
+    // Not in the releases: an Intel Mac runs its own build and is shown the page.
+    return QStringLiteral("-macos-x86_64.zip");
+#else
     return QStringLiteral("-macos-arm64.zip");
+#endif
 #elif defined(Q_OS_WIN)
     return QStringLiteral("-windows-x64.zip");
 #else

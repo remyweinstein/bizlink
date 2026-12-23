@@ -107,6 +107,12 @@ adds its own interface, calls, video-based screen sharing, a list of Exchange
 meetings and ready-made builds for three systems. Pidgin supports other chat
 networks and Kerberos; BizLink does not.
 
+### Does BizLink run on Intel Macs?
+
+Prebuilt binaries are provided for Apple Silicon. Intel Mac users can build
+BizLink from source following the [Building guide](docs/building.md); macOS 14 or
+newer is needed. Such a build tells about new versions, but does not install them.
+
 ### Can I sign in with Kerberos or single sign-on?
 
 Not yet. BizLink signs in with a SIP address, a password and, if needed, a domain
@@ -129,7 +135,7 @@ Contacts, replies, calls and meetings are simulated on your computer.
 - No Kerberos/SSO.
 - The RDP line of screen sharing does not connect through Edge (libnice does not
   relay ICE-TCP); the screen goes as a video stream.
-- The macOS archive is for Apple Silicon, the Ubuntu package for x86_64.
+- The macOS archive is for Apple Silicon (on Intel, [build from source](docs/building.md)), the Ubuntu package for x86_64.
 - The macOS and Windows builds are not notarized or signed with a developer
   certificate unless the signing secrets are set (see
   [Building](docs/building.md)).

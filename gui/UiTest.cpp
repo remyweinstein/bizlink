@@ -323,6 +323,10 @@ private Q_SLOTS:
             QTRY_COMPARE(window->title(),demo[language]);
             QTRY_VERIFY(item("preview4") && item("preview4")->isVisible());
             capture("chats");
+            // The pictures of the README (docs/images), taken with QT_SCALE_FACTOR=2.
+            client.setting("chatTheme","night");
+            capture("chats-night");
+            client.setting("chatTheme","");
             auto settings=item("settingsButton");
             QVERIFY(settings);
             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,settings->mapToScene(settings->boundingRect().center()).toPoint());
@@ -1270,7 +1274,7 @@ private Q_SLOTS:
         QVERIFY(updates.automatic());
         auto release=[](QString tag) {
             QJsonArray assets;
-            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64.deb"}) {
+            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64.deb"}) {
                 auto file=QString(name).arg(tag.mid(1));
                 assets.append(QJsonObject{{"name",file},{"browser_download_url","https://example.org/"+file}});
             }
@@ -1313,7 +1317,7 @@ private Q_SLOTS:
         };
         bundle(root.path()+"/Apps","old");
         bundle(root.path()+"/build","new");
-        const auto zip=root.filePath("BizLink-99.0.0-macos-arm64.zip");
+        const auto zip=root.filePath("BizLink-99.0.0"+Updates::platformSuffix());
         QCOMPARE(QProcess::execute("/usr/bin/ditto",{"-c","-k","--keepParent",root.path()+"/build/BizLink.app",zip}),0);
         QFile zipFile(zip);
         QVERIFY(zipFile.open(QIODevice::ReadOnly));
@@ -1334,7 +1338,7 @@ private Q_SLOTS:
             });
         });
         auto publish=[&](QString digest) {
-            QJsonObject asset{{"name","BizLink-99.0.0-macos-arm64.zip"},{"browser_download_url",base+"/file"},{"digest","sha256:"+digest}};
+            QJsonObject asset{{"name","BizLink-99.0.0"+Updates::platformSuffix()},{"browser_download_url",base+"/file"},{"digest","sha256:"+digest}};
             release=QJsonDocument(QJsonObject{{"tag_name","v99.0.0"},{"html_url",base},{"assets",QJsonArray{asset}}}).toJson();
         };
         qputenv("BIZLINK_UPDATE_URL",(base+"/release").toUtf8());

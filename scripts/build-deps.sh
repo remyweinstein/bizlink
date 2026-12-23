@@ -60,7 +60,7 @@ mesonbuild() {  # dir, options...
 
 step openssl
 ( cd "$SRC/openssl-3.5.10" && [ -f "$P/lib/libcrypto.3.dylib" ] || {
-    ./Configure darwin64-arm64-cc shared no-tests no-docs --prefix="$P" --libdir=lib \
+    ./Configure "darwin64-$(uname -m)-cc" shared no-tests no-docs --prefix="$P" --libdir=lib \
         --openssldir="$P/ssl" -mmacosx-version-min=14.0 >"$SRC/openssl.log" 2>&1 &&
     make -j"$JOBS" >>"$SRC/openssl.log" 2>&1 && make install_sw >>"$SRC/openssl.log" 2>&1
 } ) || { tail -40 "$SRC/openssl.log"; exit 1; }

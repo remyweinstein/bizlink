@@ -95,6 +95,11 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 以视频流方式共享屏幕、Exchange 会议列表，以及三个系统的现成安装包。Pidgin 支持其他
 聊天网络和 Kerberos，BizLink 不支持。
 
+### BizLink 能在 Intel Mac 上运行吗？
+
+现成的安装包仅适用于 Apple Silicon。Intel Mac 用户可以按照[构建指南](docs/building.zh-CN.md)
+从源代码构建，需要 macOS 14 或更高版本。这样构建的程序会提示新版本，但不会自动安装。
+
 ### 可以使用 Kerberos 或单点登录吗？
 
 暂不支持。BizLink 使用 SIP 地址、密码以及必要时的域登录名（`DOMAIN\user`）登录，
@@ -115,7 +120,7 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 
 - 不支持 Kerberos/SSO。
 - 屏幕共享的 RDP 通道无法经由 Edge 连接（libnice 不中继 ICE-TCP）；屏幕以视频流传输。
-- macOS 压缩包仅适用于 Apple Silicon，Ubuntu 软件包仅适用于 x86_64。
+- macOS 压缩包仅适用于 Apple Silicon（Intel Mac 请[从源代码构建](docs/building.zh-CN.md)），Ubuntu 软件包仅适用于 x86_64。
 - 除非设置了签名机密（见[构建](docs/building.zh-CN.md)），macOS 和 Windows 版本未经公证，
   也未使用开发者证书签名。
 - 如果服务器证书来自内部 CA，系统必须信任该组织的根证书

@@ -12,14 +12,18 @@
 раздела и Qt 6.4+ с Quick, Controls, Layouts, Shapes, Widgets, Network и Test.
 Сценарии CI для трёх платформ находятся в [portable.yml](../.github/workflows/portable.yml).
 
-**macOS 14+ на Apple Silicon**. Установите Xcode, `pkgconf` и Qt 6.8.3.
+**macOS 14+ на Apple Silicon или Intel**. Установите Xcode, `pkgconf` и Qt 6.8.3.
 Укажите путь к SDK через `QT_ROOT_DIR`, если он установлен вне `.build/qt`.
 
 ```sh
 scripts/build-deps.sh   # Только один раз, библиотеки собираются в deps/prefix
 scripts/make-app.sh     # .build/desktop/gui/BizLink.app
-scripts/make-release.sh # dist/BizLink-<версия>-macos-arm64.zip
+scripts/make-release.sh # dist/BizLink-<версия>-macos-<arm64 или x86_64>.zip
 ```
+
+Скрипты собирают программу для процессора того Mac, на котором запущены. В релизах
+есть только архив для Apple Silicon, поэтому на Mac с Intel BizLink показывает новые
+версии, но не устанавливает их: обновите исходники и соберите заново.
 
 [Сборка релиза](../.github/workflows/build.yml) собирает пакеты для трёх
 систем: архив macOS с Qt и библиотеками (`scripts/make-release.sh`),

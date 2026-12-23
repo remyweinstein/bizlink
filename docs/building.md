@@ -13,14 +13,18 @@ section, and Qt 6.4+ with Quick, Controls, Layouts, Shapes, Widgets, Network
 and Test. The CI scripts for the three platforms are in
 [portable.yml](../.github/workflows/portable.yml).
 
-**macOS 14+ on Apple Silicon**. Install Xcode, `pkgconf` and Qt 6.8.3.
+**macOS 14+ on Apple Silicon or Intel**. Install Xcode, `pkgconf` and Qt 6.8.3.
 Point `QT_ROOT_DIR` at the SDK if it is not in `.build/qt`.
 
 ```sh
 scripts/build-deps.sh   # once: builds the libraries into deps/prefix
 scripts/make-app.sh     # .build/desktop/gui/BizLink.app
-scripts/make-release.sh # dist/BizLink-<version>-macos-arm64.zip
+scripts/make-release.sh # dist/BizLink-<version>-macos-<arm64 or x86_64>.zip
 ```
+
+The scripts build for the processor of the Mac they run on. Releases have only the
+Apple Silicon archive, so on an Intel Mac BizLink shows new versions but does not
+install them: update the sources and build again.
 
 The [release build](../.github/workflows/build.yml) makes packages for the three
 systems: a macOS archive with Qt and the libraries (`scripts/make-release.sh`),

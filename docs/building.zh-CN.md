@@ -12,14 +12,17 @@
 Layouts、Shapes、Widgets、Network 和 Test 模块的 Qt 6.4+。三个平台的 CI 脚本见
 [portable.yml](../.github/workflows/portable.yml)。
 
-**Apple Silicon 上的 macOS 14+**。安装 Xcode、`pkgconf` 和 Qt 6.8.3。
+**Apple Silicon 或 Intel 上的 macOS 14+**。安装 Xcode、`pkgconf` 和 Qt 6.8.3。
 如果 SDK 不在 `.build/qt` 中，请通过 `QT_ROOT_DIR` 指定其路径。
 
 ```sh
 scripts/build-deps.sh   # 仅需一次：将依赖库构建到 deps/prefix
 scripts/make-app.sh     # .build/desktop/gui/BizLink.app
-scripts/make-release.sh # dist/BizLink-<版本>-macos-arm64.zip
+scripts/make-release.sh # dist/BizLink-<版本>-macos-<arm64 或 x86_64>.zip
 ```
+
+脚本会为运行它的 Mac 的处理器构建程序。发布页面只提供 Apple Silicon 压缩包，因此在
+Intel Mac 上 BizLink 会提示新版本，但不会安装：请更新源代码并重新构建。
 
 [发布构建](../.github/workflows/build.yml)为三个系统生成安装包：包含 Qt 和依赖库的 macOS
 压缩包（`scripts/make-release.sh`）、包含全部 DLL 以及 Qt 和 GStreamer 插件的 Windows
