@@ -398,6 +398,10 @@ static void request_control(struct sfb_rdp *r, guint flags)
 		log_text("rdp: could not ask");
 }
 
+#ifdef SFB_PORTABLE
+static guint scan_of(int key) { return key > 0 && key < 0x200 ? (guint) key : 0; }
+int sfb_rdp_key_of(guint scan) { return scan && scan < 0x200 ? (int) scan : -1; }
+#else
 /* Mac key code -> PC scan code (set 1), 0x100 = extended. Command is the Ctrl of
  * Windows, as the shortcuts are the same otherwise. */
 static const guint16 scan_codes[128] = {
@@ -411,7 +415,9 @@ static const guint16 scan_codes[128] = {
 	/* 70 */ 0, 0, 0x152, 0x147, 0x149, 0x153, 0x3e, 0x14f, 0x3c, 0x151, 0x3b, 0x14b, 0x14d, 0x150, 0x148, 0,
 };
 
-int sfb_rdp_mac_key(guint scan)
+static guint scan_of(int key) { return key >= 0 && key < (int) G_N_ELEMENTS(scan_codes) ? scan_codes[key] : 0; }
+
+int sfb_rdp_key_of(guint scan)
 {
 	switch (scan) {
 	case 0: return -1;
@@ -423,6 +429,7 @@ int sfb_rdp_mac_key(guint scan)
 		if (scan_codes[i] == scan) return (int) i;
 	return -1;
 }
+#endif
 
 static void send_key(struct sfb_rdp *r, guint code, gboolean down)
 {
@@ -451,7 +458,7 @@ static void let_go(struct sfb_rdp *r, gboolean buttons)
 static void send_input(struct sfb_rdp *r, const struct input *in)
 {
 	if (in->kind == SFB_INPUT_KEY) {
-		guint code = in->x >= 0 && in->x < (int) G_N_ELEMENTS(scan_codes) ? scan_codes[in->x] : 0;
+		guint code = scan_of(in->x);
 		if (code) send_key(r, code, in->value != 0);
 		return;
 	}

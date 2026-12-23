@@ -376,9 +376,7 @@ int main(int argc, char **argv)
 	encrypted = g_str_equal(argv[2], "window");   /* RC4, as SfB does: OpenSSL may not have it */
 	switching = pausing || silent || late || early || g_str_equal(argv[2], "switch");
 	controlling = grant_at_once = g_str_equal(argv[2], "window");
-#ifdef SFB_PORTABLE
-	controlling = FALSE;   /* on macOS only for now */
-#else
+#ifndef SFB_PORTABLE
 	signal(SIGPIPE, SIG_IGN);
 #endif
 	anna = sign_in("anna@example.org", argv[1], NULL);

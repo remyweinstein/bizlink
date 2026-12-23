@@ -91,6 +91,13 @@ static gboolean came(GMutex *lock, GString **text, const char *want)
 #define STATE(want) CHECK(came(&states_lock, &states, want))
 #define HEARD(want) CHECK(came(&heard_lock, &heard, want))
 
+/* a key of this system: its code on a Mac, else that of a PC */
+#ifdef SFB_PORTABLE
+#define K(mac, pc) (pc)
+#else
+#define K(mac, pc) (mac)
+#endif
+
 static void say(int what)
 {
 	g_atomic_int_set(&to_tell, what);
@@ -138,21 +145,21 @@ static void check_control(void)
 	user(SFB_INPUT_WHEEL, 11, 20, 120);
 	user(SFB_INPUT_WHEEL, 11, 20, -120);
 	HEARD("m9000@11,20 m1000@999,0 m278@11,20 m388@11,20 ");
-	user(SFB_INPUT_KEY, 0x37, 0, 1);       /* Command and C */
-	user(SFB_INPUT_KEY, 0x08, 0, 1);
-	user(SFB_INPUT_KEY, 0x08, 0, 1);       /* held: the short form of a message does not tell */
-	user(SFB_INPUT_KEY, 0x08, 0, 0);
-	user(SFB_INPUT_KEY, 0x37, 0, 0);
-	user(SFB_INPUT_KEY, 0x7b, 0, 1);       /* the left arrow */
-	user(SFB_INPUT_KEY, 0x7b, 0, 0);
-	user(SFB_INPUT_KEY, 0x3f, 0, 1);       /* no such key over there */
+	user(SFB_INPUT_KEY, K(0x37, 0x1d), 0, 1);       /* Command and C */
+	user(SFB_INPUT_KEY, K(0x08, 0x2e), 0, 1);
+	user(SFB_INPUT_KEY, K(0x08, 0x2e), 0, 1);       /* held: the short form of a message does not tell */
+	user(SFB_INPUT_KEY, K(0x08, 0x2e), 0, 0);
+	user(SFB_INPUT_KEY, K(0x37, 0x1d), 0, 0);
+	user(SFB_INPUT_KEY, K(0x7b, 0x14b), 0, 1);       /* the left arrow */
+	user(SFB_INPUT_KEY, K(0x7b, 0x14b), 0, 0);
+	user(SFB_INPUT_KEY, K(0x3f, 0), 0, 1);       /* no such key over there */
 	user(SFB_INPUT_KEY, 4000, 0, 1);
 	user(SFB_INPUT_KEY, -1, 0, 1);
 	HEARD("k1d+ k2e+ k2e+ k2e- k1d- k4bx+ k4bx- ");
-	user(SFB_INPUT_KEY, 0x38, 0, 1);
+	user(SFB_INPUT_KEY, K(0x38, 0x2a), 0, 1);
 	user(SFB_INPUT_RIGHT, 3, 4, 1);
 	user(SFB_INPUT_LET_GO, 0, 0, 1);
-	user(SFB_INPUT_KEY, 0x38, 0, 1);
+	user(SFB_INPUT_KEY, K(0x38, 0x2a), 0, 1);
 	want_control(FALSE);                   /* nothing stays pressed */
 	user(SFB_INPUT_MOVE, 1, 2, 0);
 	STATE("1:1000x600 ");

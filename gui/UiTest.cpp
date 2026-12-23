@@ -10,6 +10,7 @@
 #include "Updates.h"
 #include "I18n.h"
 #include "ShareOverlay.h"
+#include <QLabel>
 #include <QAbstractButton>
 #include <QJsonArray>
 #include <QCryptographicHash>
@@ -112,7 +113,8 @@ private Q_SLOTS:
         int stops=0;
         const auto screen=QGuiApplication::primaryScreen()->geometry();
         {
-            ShareOverlay overlay(ShareOverlay::Primary,{},[&]{ ++stops; });
+            QList<bool> answers;
+            ShareOverlay overlay(ShareOverlay::Primary,{},[&]{ ++stops; },[&](bool yes){ answers.append(yes); });
             QCOMPARE(visible().size(),5); // four sides and the panel, no canvas yet
             auto draw=qobject_cast<QAbstractButton*>(find("drawButton"));
             auto undo=find("undoButton"), clear=find("clearButton");
@@ -159,6 +161,31 @@ private Q_SLOTS:
             QTest::mouseClick(clear,Qt::LeftButton);
             QVERIFY(!canvas->isVisible());
             QVERIFY(!undo->isEnabled());
+            // Somebody asks for the control of the screen.
+            overlay.control(1,"Анна");
+            QVERIFY(!find("allowControl"));
+            QTest::mouseClick(draw,Qt::LeftButton);
+            QVERIFY(draw->isChecked());
+            overlay.control(2,"Анна <b>");
+            QVERIFY(find("allowControl") && find("declineControl"));
+            const auto text=find("askPanel")->findChild<QLabel*>();
+            QCOMPARE(text->text(),QString("Анна <b> просит управление экраном"));
+            QCOMPARE(text->textFormat(),Qt::PlainText);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(find("askPanel")->grab().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/share-ask.png"));
+            QTest::mouseClick(find("declineControl"),Qt::LeftButton);
+            QTRY_COMPARE(answers,QList<bool>{false});
+            overlay.control(1,{});
+            QVERIFY(!find("askPanel"));
+            overlay.control(2,{});
+            QTest::mouseClick(find("allowControl"),Qt::LeftButton);
+            QTRY_COMPARE(answers,(QList<bool>{false,true}));
+            overlay.control(3,{});
+            QVERIFY(!draw->isChecked()); // the clicks are for the windows below
+            QVERIFY(!find("allowControl"));
+            QTest::mouseClick(find("takeBack"),Qt::LeftButton);
+            QTRY_COMPARE(answers,(QList<bool>{false,true,false}));
+            overlay.control(1,{});
             QTest::mouseClick(find("stopButton"),Qt::LeftButton);
             QTest::mouseClick(find("stopButton"),Qt::LeftButton);
             QCOMPARE(stops,0);
@@ -2220,7 +2247,7 @@ private Q_SLOTS:
         QTRY_VERIFY(client.calls.contains("demo-share"));
         QCOMPARE(client.calls["demo-share"]["display"].toInt(),2);
         QVERIFY(!client.calls["demo-share"]["rdp"].toBool());
-#ifdef SFB_QT_MAC
+#ifdef SFB_RDP
         // With the control: asked for each time.
         clickCall("shareCall");
         QTRY_VERIFY(!client.calls.contains("demo-share"));

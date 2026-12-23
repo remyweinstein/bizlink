@@ -49,7 +49,7 @@ TLS 设置见下文。
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  freerdp3-dev libportal-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libxcb-xtest0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -71,7 +71,7 @@ export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
 cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang -DBIZLINK_GSTREAMER=ON
 ```
 
-`-DBIZLINK_RDP=OFF` 构建时不使用 FreeRDP，也就无法查看通过 RDP 共享的屏幕。
+`-DBIZLINK_RDP=OFF` 构建时不使用 FreeRDP，也就没有通过 RDP 的屏幕共享。
 
 在 Windows 和 Ubuntu 上，不启用 `BIZLINK_GSTREAMER` 时构建的客户端不包含通话、
 屏幕共享和文件传输。在所选平台上完成构建：
@@ -135,7 +135,7 @@ Sources/CSipe/
     sfb-ft.c              文件传输
     sfb-appshare.c        屏幕共享
     sfb-rdp.c             查看通过 RDP 共享的窗口（FreeRDP）
-    sfb-share.c           通过 RDP 显示自己的屏幕（FreeRDP，macOS）
+    sfb-share.c           通过 RDP 显示自己的屏幕（FreeRDP）
 Sources/SfbKit/         macOS 上视频、日历和钥匙串的适配层
 gui/                    Qt/QML 界面和平台适配层
 portable/               可移植的 SIPE 后端和命令行客户端

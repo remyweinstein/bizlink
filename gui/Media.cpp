@@ -579,6 +579,9 @@ void Client::shareScreen(QString key,qint64 display,bool control)
 #ifdef SFB_QT_MAC
     if (!offlineDemo) apple_share_display(quint32(qMax<qint64>(0,display)));
 #endif
+#if defined(SFB_QT_MEDIA)
+    gst_offer_control(control);
+#endif
     media(control?"shareControl":"share",key);
     if (offlineDemo && calls.contains("demo-share")) {
         calls["demo-share"]["display"]=display;
@@ -608,13 +611,24 @@ void Client::screenShown(void *self,void *call,int area,int x,int y)
     that->overlays[key]=ShareOverlay::open(ShareOverlay::Area(area),{x,y},[that,key]{
         // The call may have ended by itself in the meantime.
         if (that->overlays.count(key)) that->mediaAction("hangup",key);
+    },[that,key](bool yes){
+        const auto shown=that->overlays.find(key);
+        if (shown==that->overlays.end() || !that->client) return;
+        const auto ptr=reinterpret_cast<void*>(key.toULongLong(nullptr,16));
+        const bool may=gst_let_control(ptr,yes) && yes;
+        if (yes && !may) {
+            gst_let_control(ptr,false);
+            that->warn(tr("The screen cannot be controlled as it is shown now. Share it again with “The other person may ask for control (over RDP)” ticked."));
+        }
+        shown->second->control(may?SFB_CONTROL_GRANTED:SFB_CONTROL_AVAILABLE,{});
+        sfb_screen_control(that->client,ptr,may);
     });
 }
 #endif
 
 void Client::screenInput(QString key,int kind,int x,int y,int value)
 {
-#ifdef SFB_QT_MAC
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
     if (client && calls.value(key).value("control").toInt()==SFB_CONTROL_GRANTED)
         sfb_screen_input(client,reinterpret_cast<void*>(key.toULongLong(nullptr,16)),sfb_input(kind),x,y,value);
 #else
@@ -665,6 +679,11 @@ void Client::mediaAction(QString action,QString key)
             const bool ours=!c["incoming"].toBool();   // our screen: here it is only taken back
 #ifdef SFB_QT_MAC
             if (ours) apple_control(ptr,SFB_CONTROL_AVAILABLE,nullptr);
+#else
+            if (ours) {
+                gst_let_control(ptr,false);
+                if (const auto shown=overlays.find(key); shown!=overlays.end()) shown->second->control(SFB_CONTROL_AVAILABLE,{});
+            }
 #endif
             sfb_screen_control(client,ptr,!ours && c["control"].toInt()==SFB_CONTROL_AVAILABLE);
         }
@@ -746,7 +765,6 @@ void Client::handleMedia(const sfb_event &e)
         video(e.ptr,!e.n1?0:c["camera"].toBool()?2:1);
         return;
     }
-#ifdef SFB_QT_MAC
     if (e.kind==SFB_EV_CALL_CONTROL) {
         if (!calls.contains(key)) return;
         auto &c=calls[key];
@@ -759,14 +777,18 @@ void Client::handleMedia(const sfb_event &e)
         if (!c["incoming"].toBool()) {   // our own screen: the panel on it asks the user
             const auto uri=c["uri"].toString();
             const auto who=personFor(uri).value("title").toString();
+#ifdef SFB_QT_MAC
             apple_control(e.ptr,int(e.n1),who.toUtf8());
+#else
+            if (e.n1!=SFB_CONTROL_GRANTED) gst_let_control(e.ptr,false);
+            if (const auto shown=overlays.find(key); shown!=overlays.end()) shown->second->control(int(e.n1),who);
+#endif
             if (e.n1==SFB_CONTROL_REQUESTED)
                 Q_EMIT notification(tr("Screen sharing"),tr("%1 asks for control of the screen").arg(who),uri);
         }
         Q_EMIT peopleChanged();
         return;
     }
-#endif
     // The screen of a meeting has an address of its own; here it belongs to the meeting's call.
     id.replace(";opaque=app:conf:applicationsharing:",";opaque=app:conf:audio-video:");
     auto &c=calls[key];

@@ -83,7 +83,7 @@ public:
     Q_INVOKABLE void addToCall(QString key, QString person);
     // Screen sharing: list the displays (with previews), then share the chosen one.
     Q_INVOKABLE void listScreens();
-    Q_INVOKABLE void shareScreen(QString key, qint64 display, bool control = false);   // control: over RDP, macOS
+    Q_INVOKABLE void shareScreen(QString key, qint64 display, bool control = false);   // control: over RDP
     Q_INVOKABLE void file(QString action, QString key, QUrl path);
     Q_INVOKABLE void answer(QString token, bool yes);
     Q_INVOKABLE QString presenceTone(int status) const;

@@ -121,6 +121,8 @@
  "%1 asks for control of the screen": "%1 请求控制屏幕",
  "%@ asks for control of the screen": "%@ 请求控制屏幕",
  "%@ controls the screen": "%@ 正在控制屏幕",
+ "%1 controls the screen": "%1 正在控制屏幕",
+ "The screen cannot be controlled as it is shown now. Share it again with “The other person may ask for control (over RDP)” ticked.": "当前的共享方式无法控制屏幕。请勾选“对方可以请求控制（通过 RDP 共享）”后重新共享。",
  "Allow": "允许",
  "Take the control back": "收回控制权",
  "your screen is being controlled": "对方正在控制您的屏幕",

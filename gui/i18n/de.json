@@ -125,6 +125,8 @@
  "%1 asks for control of the screen": "%1 möchte den Bildschirm steuern",
  "%@ asks for control of the screen": "%@ möchte den Bildschirm steuern",
  "%@ controls the screen": "%@ steuert den Bildschirm",
+ "%1 controls the screen": "%1 steuert den Bildschirm",
+ "The screen cannot be controlled as it is shown now. Share it again with “The other person may ask for control (over RDP)” ticked.": "So, wie der Bildschirm jetzt gezeigt wird, kann er nicht gesteuert werden. Geben Sie ihn erneut mit der Option „Die andere Person darf die Steuerung anfragen (über RDP)“ frei.",
  "Allow": "Zulassen",
  "Take the control back": "Steuerung zurücknehmen",
  "your screen is being controlled": "Ihr Bildschirm wird gesteuert",

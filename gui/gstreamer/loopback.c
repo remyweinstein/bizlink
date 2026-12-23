@@ -1,6 +1,7 @@
 // Device-free loopback through the production capture and playback paths.
 #define SFB_TEST_DEVICES
 #include "devices.c"
+#include "hands.c"
 
 static gint audioFrames,playedFrames,videoFrames;
 static sfb_video_cb receiveVideo;
@@ -27,6 +28,59 @@ static void decoded(void *ctx,const uint8_t *pixels,int width,int height,int str
 }
 
 void sfb_video_request_keyframe(sfb_client *client,void *call) {}
+void sfb_call_hangup(sfb_client *client,void *call) {}
+void sfb_screen_set_input(sfb_client *client,sfb_input_cb cb,void *ctx) {}
+static gint overRdp,wholePictures;
+bool sfb_screen_over_rdp(void *call) { return g_atomic_int_get(&overRdp); }
+void sfb_screen_frame(sfb_client *client,void *call,const uint8_t *bgrx,size_t stride,unsigned w,unsigned h)
+{
+    g_assert_cmpuint(stride,>=,w*4);
+    g_assert_cmpuint(w,==,800);   // as large as the screen itself
+    g_assert_cmpuint(h,==,500);
+    g_atomic_int_inc(&wholePictures);
+}
+
+// Our screen, as video first, then whole over RDP, then as video again.
+static gint encoded;
+static void count_video(void *ctx,void *call,sfb_video_kind kind,const uint8_t *data,size_t len,unsigned w,unsigned h)
+{
+    g_atomic_int_inc(&encoded);
+}
+static void wait_more(gint *count)
+{
+    const int now=g_atomic_int_get(count);
+    for (int i=0;i<100 && g_atomic_int_get(count)<now+3;++i) g_usleep(50000);
+    g_assert_cmpint(g_atomic_int_get(count),>=,now+3);
+}
+static void check_ways(void)
+{
+    const sfb_video_cb usual=receiveVideo;
+    receiveVideo=count_video;
+    struct video *v=g_new0(struct video,1);
+#ifdef HAVE_PORTAL
+    v->remote=-1;
+#endif
+    g_assert_true(send_video(v,"videotestsrc is-live=true ! video/x-raw,width=800,height=500",true));
+    wait_more(&encoded);
+    g_assert_cmpint(g_atomic_int_get(&wholePictures),==,0);
+    g_atomic_int_set(&overRdp,1);
+    wait_more(&wholePictures);
+    g_assert_cmpint(g_atomic_int_get(&v->sent_width),==,800);
+    g_usleep(200000);
+    const int before=g_atomic_int_get(&encoded);
+    wait_more(&wholePictures);
+    g_assert_cmpint(g_atomic_int_get(&encoded),==,before);   // the encoder rests
+    g_atomic_int_set(&overRdp,0);
+    wait_more(&encoded);
+    destroy(v);
+    receiveVideo=usual;
+}
+static void check_keys(void)
+{
+    for (int scan=1;scan<0x200;++scan) if (hands_evdev(scan)) g_assert_cmpint(hands_scan(hands_evdev(scan)),==,scan);
+    g_assert_cmpint(hands_evdev(0x14b),==,105);
+    g_assert_cmpint(hands_evdev(0),==,0);
+}
 
 // A screen over RDP: whole pictures, with the video pipeline idle.
 static int screens,screenWidth;
@@ -81,6 +135,8 @@ int main(void)
     g_assert_nonnull(speakers);
     gst_object_unref(speakers);
     check_screen();
+    check_ways();
+    check_keys();
     const char *err=NULL;
     struct sfb_audio *audio=sfb_audio_start(16000,captured,NULL,&err);
     g_assert_nonnull(audio);

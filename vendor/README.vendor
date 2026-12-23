@@ -136,7 +136,7 @@ Qt desktop:
   server: while the presenter still sends video, an RDP viewer gets a 32x32 picture with the sign of a
   pause. It ended by itself after 17 seconds once, and had not after 20 another time; after 25 we call once
   more (that call was checked with a fake server only).
-- RDP (SFB_RDP; showing our own screen and control, SFB_RDP_SHOW, on macOS only): not a change of the core. The viewer is ours (Sources/CSipe/backend/sfb-rdp.c, with
+- RDP (SFB_RDP): not a change of the core. The viewer is ours (Sources/CSipe/backend/sfb-rdp.c, with
   FreeRDP); sipe-appshare.c is not built, it only shows how SfB names the stream.
   Checked by gui/apple/RdpTest.c and scripts/test_rdp_call.py.
   Control of the screen: the static channel "encomsp" ([MS-RDPEMC]), read in sfb-rdp.c without FreeRDP's plugin.

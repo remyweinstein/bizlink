@@ -109,7 +109,7 @@ Popup {
         CheckBox {
             id:control
             objectName:"screenPickerControl"
-            visible:Qt.platform.os==="osx"
+            visible:!!biz.data.screenControl
             Layout.fillWidth:true; padding:2; spacing:10
             text:qsTr("The other person may ask for control (over RDP)")
             indicator:Rectangle {

@@ -91,12 +91,6 @@ dispatch_queue_t sfb_queue(void);
 #define sfb_queue() ((dispatch_queue_t) NULL)
 #endif
 
-/* A screen that comes over RDP is shown (SFB_RDP). Our own goes over RDP, and either
- * can be controlled, on macOS only for now. */
-#if defined(SFB_RDP) && !defined(SFB_PORTABLE)
-#define SFB_RDP_SHOW
-#endif
-
 static inline sfb_client *sfb_client_of(struct sipe_core_public *sipe_public)
 {
 	return sipe_public && sipe_public->backend_private ?

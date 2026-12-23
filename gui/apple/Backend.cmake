@@ -1,16 +1,21 @@
 # The GUI reuses the native network, audio, ICE and file backends on macOS.
 # Keep the CLI on the portable backend so it remains an independent test.
 pkg_check_modules(AV REQUIRED IMPORTED_TARGET nice libsrtp2)
-pkg_check_modules(RDP REQUIRED IMPORTED_TARGET freerdp3)
+if(BIZLINK_RDP)
+    pkg_check_modules(RDP REQUIRED IMPORTED_TARGET freerdp3)
+endif()
 list(TRANSFORM SIPE_SOURCES PREPEND "${PROJECT_SOURCE_DIR}/" OUTPUT_VARIABLE qt_sipe)
 file(GLOB backend CONFIGURE_DEPENDS "${PROJECT_SOURCE_DIR}/Sources/CSipe/backend/*.c")
+if(NOT BIZLINK_RDP)
+    list(FILTER backend EXCLUDE REGEX "/sfb-(rdp|share)\\.c$")
+endif()
 add_library(qt_sipe STATIC ${qt_sipe} ${backend}
     ../vendor/sipe/src/core/sipe-ft-lync.c ../vendor/sipe/src/core/sipe-media.c
     ../vendor/sipe/src/core/sdpmsg.c ../vendor/sipe/src/core/sipe-msrtp.c)
-target_compile_definitions(qt_sipe PUBLIC SFB_QT_MAC PRIVATE HAVE_CONFIG_H SFB_RDP)
+target_compile_definitions(qt_sipe PUBLIC SFB_QT_MAC $<$<BOOL:${BIZLINK_RDP}>:SFB_RDP> PRIVATE HAVE_CONFIG_H)
 target_include_directories(qt_sipe PUBLIC ../Sources/CSipe/include
     PRIVATE ../Sources/CSipe/config ../vendor/sipe/src/api ../vendor/sipe/src/core)
-target_link_libraries(qt_sipe PUBLIC PkgConfig::DEPS PkgConfig::AV PkgConfig::RDP
+target_link_libraries(qt_sipe PUBLIC PkgConfig::DEPS PkgConfig::AV $<$<BOOL:${BIZLINK_RDP}>:PkgConfig::RDP>
     "-framework Network" "-framework CoreFoundation" "-framework AudioToolbox" "-framework CoreAudio")
 target_compile_options(qt_sipe PRIVATE -fblocks -Wno-deprecated-declarations)
 set(gui_core qt_sipe)
@@ -45,13 +50,14 @@ if(BUILD_TESTING)
             "${PROJECT_SOURCE_DIR}/scripts/test_add_person.py" $<TARGET_FILE:AddPersonTest> ${scenario})
         set_tests_properties(add-person-${scenario} PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")
     endforeach()
+endif()
+if(BUILD_TESTING AND BIZLINK_RDP)
     add_executable(RdpTest apple/RdpTest.c)
     target_compile_options(RdpTest PRIVATE -fblocks)
     target_include_directories(RdpTest PRIVATE ../Sources/CSipe/backend)
     target_link_libraries(RdpTest PRIVATE qt_sipe)
     # sfb-rdp.c is part of the test: the library's copy is not linked.
     add_executable(ShareTest apple/ShareTest.c)
-    target_compile_definitions(ShareTest PRIVATE SFB_RDP)
     target_compile_options(ShareTest PRIVATE -fblocks)
     target_include_directories(ShareTest PRIVATE ../Sources/CSipe/backend)
     target_link_libraries(ShareTest PRIVATE qt_sipe)

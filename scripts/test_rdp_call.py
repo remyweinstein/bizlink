@@ -186,7 +186,7 @@ ok = run.returncode == 0 and boris == ["BORIS 1 screen", "BORIS 3 screen", "BORI
 ok = ok and offers and all("m=applicationsharing" in o for o in offers)
 if scenario == "window":
     ok = ok and [line for line in lines if line.startswith(("CONTROL ", "HEARD"))] == [
-        "CONTROL 1 1000x600", "CONTROL 2 1000x600", "CONTROL 3 1000x600", "HEARD ask3 m9000@30,40 m1000@30,40 "] * ("view-only" not in sys.argv)
+        "CONTROL 1 1000x600", "CONTROL 2 1000x600", "CONTROL 3 1000x600", "HEARD ask3 m9000@30,40 m1000@30,40 "]
     ok = ok and not any("m=video" in o for o in offers)
 elif scenario in ("share", "rdp"):
     ok = ok and any("m=video" in o for o in offers) == (scenario == "share")

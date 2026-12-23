@@ -18,7 +18,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking
-          sudo apt-get install -y clang libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev gstreamer1.0-pipewire freerdp3-dev
+          sudo apt-get install -y clang libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev libxcb-xtest0-dev gstreamer1.0-pipewire freerdp3-dev xvfb
           sudo apt-get install -y gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "MEDIA_FLAGS=-DBIZLINK_GSTREAMER=ON -DBIZLINK_TEST_CODECS=ON" >> "$GITHUB_ENV"
@@ -30,9 +30,14 @@ jobs:
         run: |
           brew install ninja pkgconf glib openssl@3 libxml2 libnice srtp qt
           echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig" >> "$GITHUB_ENV"
+          # with RDP it is built and tested by build.yml, on a FreeRDP of our own
+          echo "MEDIA_FLAGS=-DBIZLINK_RDP=OFF" >> "$GITHUB_ENV"
       - run: cmake -G Ninja -S . -B .build/portable -DBIZLINK_GUI=ON $MEDIA_FLAGS
       - run: cmake --build .build/portable
-      - run: ctest --test-dir .build/portable --output-on-failure
+      - run: $RUN ctest --test-dir .build/portable --output-on-failure
+        env:
+          BIZLINK_TEST_INPUT: 1
+          RUN: ${{ runner.os == 'Linux' && 'xvfb-run -a' || '' }}
 
   windows:
     runs-on: windows-latest
@@ -65,4 +70,4 @@ jobs:
           export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
           cmake -G Ninja -S . -B .build/portable -DBIZLINK_GUI=ON -DBIZLINK_GSTREAMER=ON -DCMAKE_C_COMPILER=clang
           cmake --build .build/portable
-          ctest --test-dir .build/portable --output-on-failure
+          BIZLINK_TEST_INPUT=1 ctest --test-dir .build/portable --output-on-failure

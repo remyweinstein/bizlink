@@ -11,8 +11,7 @@
  * RDP line only: sfb-rdp.c shows it (SFB_RDP). With both lines
  * RDP is tried at once too, and shown until the video comes, if it ever does.
  * The picture can also move from one line to the other during the call. Our own
- * screen goes over RDP to those who decline the video line: sfb-share.c (SFB_RDP_SHOW,
- * macOS for now). Over RDP
+ * screen goes over RDP to those who decline the video line: sfb-share.c. Over RDP
  * a screen can be controlled if the one who shares it agrees; the video line has
  * nothing for that.
  *
@@ -34,8 +33,6 @@
 #include "sipe-conf.h"
 #ifdef SFB_RDP
 #include "sfb-rdp.h"
-#endif
-#ifdef SFB_RDP_SHOW
 #include "sfb-share.h"
 #endif
 
@@ -144,13 +141,9 @@ static void tell_control(struct sipe_media_call *call, int state, guint width, g
 
 static void rdp_control(void *ctx, int state, guint width, guint height)
 {
-#ifdef SFB_RDP_SHOW
 	struct rdp_view *v = ctx;
 	v->controlled = state != SFB_CONTROL_NONE;
 	tell_control(v->stream->call, state, width, height);
-#else
-	(void) ctx; (void) state; (void) width; (void) height;   /* nobody is offered to ask for it */
-#endif
 }
 
 static void rdp_read_cb(struct sipe_media_stream *stream)
@@ -295,7 +288,6 @@ void sfb_appshare_follow(struct sipe_media_call *call)
 	sfb_media_share_check(call);
 }
 
-#ifdef SFB_RDP_SHOW
 /* ------------------------------------------------------------------ */
 /* our screen over RDP                                                 */
 /* ------------------------------------------------------------------ */
@@ -449,7 +441,6 @@ void sfb_appshare_picture_came(struct sipe_media_call *call)
 	if (v->share) sfb_share_changed(v->share);
 	else show_read_cb(v->stream);   /* the viewer may be waiting for it */
 }
-#endif /* SFB_RDP_SHOW */
 
 void sfb_appshare_refresh(struct sipe_media_call *call)
 {
@@ -461,10 +452,8 @@ void sfb_appshare_control(struct sipe_media_call *call, gboolean want)
 {
 	struct rdp_view *v = viewing_over_rdp(call);
 	if (v && v->rdp) sfb_rdp_control(v->rdp, want);
-#ifdef SFB_RDP_SHOW
 	struct rdp_show *ours = showing_over_rdp(call);
 	if (ours && ours->share) sfb_share_control(ours->share, want);
-#endif
 }
 
 void sfb_appshare_input(struct sipe_media_call *call, int kind, int x, int y, int value)
@@ -487,7 +476,7 @@ static void setup_streams(struct sipe_media_call *call, gboolean presenter)
 		sipe_media_stream_add_extra_attribute(rdp, "x-applicationsharing-contentflow",
 						      presenter ? "sendonly" : "recvonly");
 		rdp->read_cb = rdp_drain_cb;
-#ifdef SFB_RDP_SHOW
+#ifdef SFB_RDP
 		if (presenter) rdp->read_cb = keep_cb;
 #endif
 	}
@@ -717,7 +706,7 @@ void sfb_appshare_meeting_join(struct sipe_media_call *call)
 
 void sfb_share_start(sfb_client *c, const char *uri, bool rdp)
 {
-#ifndef SFB_RDP_SHOW
+#ifndef SFB_RDP
 	rdp = false;
 #endif
 	if (!c || !uri) return;
@@ -739,7 +728,7 @@ void sfb_share_start(sfb_client *c, const char *uri, bool rdp)
 			return;
 		}
 		setup_streams(call, TRUE);
-#ifdef SFB_RDP_SHOW
+#ifdef SFB_RDP
 		if (rdp) {   /* offered as SfB offers a window */
 			struct sipe_media_stream *line = sipe_core_media_get_stream_by_id(call, "applicationsharing");
 			sipe_media_stream_add_extra_attribute(line, "setup", "passive");

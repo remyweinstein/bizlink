@@ -2,7 +2,11 @@
 #ifndef SFB_SHARE_H
 #define SFB_SHARE_H
 
+#ifdef SFB_PORTABLE
+#include "media-queue.h"
+#else
 #include <dispatch/dispatch.h>
+#endif
 #include <glib.h>
 
 /* The latest picture; stays from one viewer to the next. Any thread. */

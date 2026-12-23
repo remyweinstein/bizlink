@@ -4,6 +4,8 @@
 #include <QApplication>
 #include <QBoxLayout>
 #include <QKeyEvent>
+#include <QLabel>
+#include <QPushButton>
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
@@ -328,6 +330,48 @@ private:
     QPoint grip;
 };
 
+// Under the panel: somebody asks for the control of the screen, or has it.
+class AskPanel final : public QWidget {
+public:
+    AskPanel(bool has,const QString &who,std::function<void(bool)> answer)
+    {
+        floating(this,Qt::WindowDoesNotAcceptFocus);
+        setObjectName("askPanel");
+        auto row=new QHBoxLayout(this);
+        row->setContentsMargins(14,8,8,8);
+        row->setSpacing(8);
+        auto text=new QLabel((has?QCoreApplication::translate("Overlay","%1 controls the screen")
+                                 :QCoreApplication::translate("Overlay","%1 asks for control of the screen")).arg(who));
+        text->setTextFormat(Qt::PlainText);   // the name comes from the other side
+        text->setStyleSheet("color:white");
+        row->addWidget(text);
+        const auto add=[&](const QString &caption,const char *name,bool yes,const char *colour){
+            auto button=new QPushButton(caption);
+            button->setObjectName(QString::fromLatin1(name));
+            button->setFocusPolicy(Qt::NoFocus);
+            button->setStyleSheet(QStringLiteral("QPushButton{color:white;background:%1;border:none;border-radius:6px;padding:7px 14px}").arg(QString::fromLatin1(colour)));
+            row->addWidget(button);
+            // the answer deletes this panel
+            QObject::connect(button,&QPushButton::clicked,qApp,[answer,yes]{ QTimer::singleShot(0,qApp,[answer,yes]{ answer(yes); }); });
+        };
+        if (has) add(QCoreApplication::translate("Overlay","Take the control back"),"takeBack",false,"#0a6ce0");
+        else {
+            add(QCoreApplication::translate("Overlay","Allow"),"allowControl",true,"#0a6ce0");
+            add(QCoreApplication::translate("Overlay","Decline"),"declineControl",false,"#5a5a5e");
+        }
+        adjustSize();
+        setFixedSize(size());
+    }
+protected:
+    void paintEvent(QPaintEvent *) override
+    {
+        QPainter p(this);
+        p.fillRect(rect(),QColor(0x2b,0x2b,0x2e));
+        p.setPen(QColor(0xff,0xcc,0x00));
+        p.drawRect(rect().adjusted(0,0,-1,-1));
+    }
+};
+
 // Esc and Ctrl+Z while drawing, whichever window of BizLink has the keyboard.
 class InkKeys final : public QObject {
     InkCanvas *canvas;
@@ -349,7 +393,7 @@ public:
     }
 };
 
-ShareOverlay::ShareOverlay(Area area,QPoint corner,std::function<void()> stop)
+ShareOverlay::ShareOverlay(Area area,QPoint corner,std::function<void()> stop,Decide decided) : decide(std::move(decided))
 {
     auto screen=QGuiApplication::primaryScreen();
     if (area==Monitor)
@@ -376,7 +420,7 @@ ShareOverlay::ShareOverlay(Area area,QPoint corner,std::function<void()> stop)
         canvas=std::make_unique<InkCanvas>(place);
         canvas->changed=[this]{ panel->setCanUndo(!canvas->isEmpty()); };
         canvas->finished=[this]{ panel->setDrawing(false); };
-        canvas->touched=[this]{ panel->raise(); };   // a click brings the canvas above the panel
+        canvas->touched=[this]{ panel->raise(); if (asked) asked->raise(); };   // a click brings the canvas above the panel
         panel->draw=[this](bool on){ canvas->setDrawing(on); };
         panel->choose=[this](QColor color){ canvas->setColor(color); };
         panel->undo=[this]{ canvas->undo(); };
@@ -390,6 +434,23 @@ ShareOverlay::ShareOverlay(Area area,QPoint corner,std::function<void()> stop)
     panel->raise();
 }
 
+void ShareOverlay::control(int now,const QString &who)
+{
+    if (!who.isEmpty()) person=who;
+    if (state==now) return;
+    state=now;
+    asked.reset();
+    if (now!=2 && now!=3) return;
+    if (now==3) panel->setDrawing(false);   // the ink layer would take the clicks
+    asked=std::make_unique<AskPanel>(now==3,person,[this,alive=std::weak_ptr<int>(life)](bool yes){
+        if (!alive.expired() && decide) decide(yes);
+    });
+    asked->move(panel->x()+(panel->width()-asked->width())/2,panel->y()+panel->height()+8);
+    hideFromCapture(asked.get());
+    asked->show();
+    asked->raise();
+}
+
 ShareOverlay::~ShareOverlay()
 {
     keys.reset();
@@ -400,12 +461,14 @@ ShareOverlay::~ShareOverlay()
 namespace {
 struct Here final : ShareOverlay::Handle {
     ShareOverlay overlay;
-    Here(ShareOverlay::Area area,QPoint corner,std::function<void()> stop) : overlay(area,corner,std::move(stop)) {}
+    Here(ShareOverlay::Area area,QPoint corner,std::function<void()> stop,ShareOverlay::Decide decide)
+        : overlay(area,corner,std::move(stop),std::move(decide)) {}
+    void control(int state,const QString &who) override { overlay.control(state,who); }
 };
 
 struct Helper final : ShareOverlay::Handle {
     QProcess process;
-    Helper(ShareOverlay::Area area,QPoint corner,std::function<void()> stop)
+    Helper(ShareOverlay::Area area,QPoint corner,std::function<void()> stop,ShareOverlay::Decide decide)
     {
         auto env=QProcessEnvironment::systemEnvironment();
         env.insert("QT_QPA_PLATFORM","xcb");
@@ -414,8 +477,19 @@ struct Helper final : ShareOverlay::Handle {
         QObject::connect(&process,&QProcess::finished,&process,[stop](int code,QProcess::ExitStatus status){
             if (status==QProcess::NormalExit && code==stopped) QTimer::singleShot(0,qApp,stop);
         });
+        QObject::connect(&process,&QProcess::readyReadStandardOutput,&process,[this,decide]{
+            while (process.canReadLine()) {
+                const auto line=process.readLine().trimmed();
+                if (line=="allow" || line=="decline")
+                    QTimer::singleShot(0,&process,[decide,yes=line=="allow"]{ decide(yes); });
+            }
+        });
         process.start(QCoreApplication::applicationFilePath(),{QString::fromLatin1(helperFlag),
             QString::number(area),QString::number(corner.x()),QString::number(corner.y())});
+    }
+    void control(int state,const QString &who) override
+    {
+        process.write("control "+QByteArray::number(state)+' '+who.simplified().toUtf8()+'\n');
     }
     ~Helper() override
     {
@@ -426,11 +500,11 @@ struct Helper final : ShareOverlay::Handle {
 };
 }
 
-std::unique_ptr<ShareOverlay::Handle> ShareOverlay::open(Area area,QPoint corner,std::function<void()> stop)
+std::unique_ptr<ShareOverlay::Handle> ShareOverlay::open(Area area,QPoint corner,std::function<void()> stop,Decide decide)
 {
     if (QGuiApplication::platformName().startsWith("wayland"))
-        return std::make_unique<Helper>(area,corner,std::move(stop));
-    return std::make_unique<Here>(area,corner,std::move(stop));
+        return std::make_unique<Helper>(area,corner,std::move(stop),std::move(decide));
+    return std::make_unique<Here>(area,corner,std::move(stop),std::move(decide));
 }
 
 bool ShareOverlay::isHelper(int argc,char **argv)
@@ -443,11 +517,19 @@ int ShareOverlay::runHelper()
 #ifdef Q_OS_LINUX
     const auto args=QCoreApplication::arguments();
     QGuiApplication::setQuitOnLastWindowClosed(false);
-    ShareOverlay overlay(Area(args[2].toInt()),QPoint(args[3].toInt(),args[4].toInt()),[]{ QCoreApplication::exit(stopped); });
+    ShareOverlay overlay(Area(args[2].toInt()),QPoint(args[3].toInt(),args[4].toInt()),[]{ QCoreApplication::exit(stopped); },
+        [](bool yes){ std::puts(yes?"allow":"decline"); std::fflush(stdout); });
+    QByteArray heard;
     QSocketNotifier input(STDIN_FILENO,QSocketNotifier::Read);
-    QObject::connect(&input,&QSocketNotifier::activated,qApp,[]{
-        char bytes[64];
-        if (read(STDIN_FILENO,bytes,sizeof bytes)<=0) QCoreApplication::quit();
+    QObject::connect(&input,&QSocketNotifier::activated,qApp,[&]{
+        char bytes[512];
+        const auto n=read(STDIN_FILENO,bytes,sizeof bytes);
+        if (n<=0) { QCoreApplication::quit(); return; }
+        heard.append(bytes,n);
+        for (int end;(end=heard.indexOf('\n'))>=0;heard.remove(0,end+1)) {
+            const auto line=heard.left(end);
+            if (line.startsWith("control ")) overlay.control(line.mid(8,1).toInt(),QString::fromUtf8(line.mid(10)));
+        }
     });
     return QCoreApplication::exec();
 #else

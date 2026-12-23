@@ -7,6 +7,7 @@
 #include "apple/Bridge.h"
 #elif defined(SFB_QT_MEDIA)
 #include "gstreamer/devices.h"
+extern "C" int hands_scan(int evdev);
 #endif
 
 VideoSurface::VideoSurface(QQuickItem *parent) : QQuickPaintedItem(parent)
@@ -164,6 +165,21 @@ bool VideoSurface::event(QEvent *event)
 void VideoSurface::sendKey(QKeyEvent *event,bool down)
 {
     if (!control) { event->ignore(); return; }
+#ifndef SFB_QT_MAC
+#if defined(Q_OS_WIN)
+    int code=int(event->nativeScanCode()&0x1ff);
+    if (code==0x145) code=0x45;                 // Num Lock
+    else if (code==0x45) return;                // Pause is a sequence of its own
+    else if (code==0x136) code=0x36;
+    // Windows tells only that Print Screen was released
+    if (!down && event->key()==Qt::Key_Print) Q_EMIT input(SFB_INPUT_KEY,code,0,1);
+#elif defined(SFB_QT_MEDIA)
+    const int code=hands_scan(int(event->nativeScanCode())-8);   // X11 and Wayland: evdev and 8 more
+#else
+    const int code=0;
+#endif
+    if (code && (down || !event->isAutoRepeat())) Q_EMIT input(SFB_INPUT_KEY,code,0,down);
+#else
     int code=int(event->nativeVirtualKey());
     switch (event->key()) {   // Qt calls Command "Control"
     case Qt::Key_Control: code=0x37; break;
@@ -180,6 +196,7 @@ void VideoSurface::sendKey(QKeyEvent *event,bool down)
     Q_EMIT input(SFB_INPUT_KEY,code,0,down);
     // macOS may not tell that a key was released while Command was down
     if (!down && event->key()==Qt::Key_Control) letGo(true);
+#endif
 }
 
 void VideoSurface::keyPressEvent(QKeyEvent *event) { sendKey(event,true); }

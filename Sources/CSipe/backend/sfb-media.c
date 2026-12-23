@@ -381,12 +381,6 @@ sipe_appshare_role sipe_appshare_get_role(struct sipe_media_call *call)
 	return shows_screen(m) ? SIPE_APPSHARE_ROLE_PRESENTER : SIPE_APPSHARE_ROLE_VIEWER;
 }
 
-#ifdef SFB_RDP_SHOW
-#define SHOWS_OVER_RDP TRUE
-#else
-#define SHOWS_OVER_RDP FALSE
-#endif
-
 #ifdef SFB_RDP
 static gboolean has_video(const struct sipe_backend_media *m)
 {
@@ -406,12 +400,12 @@ static void maybe_share_active(struct sipe_backend_media *m)
 #ifdef SFB_RDP
 		/* what we are shown can come over either line; ours goes over RDP to
 		 * those who have declined the video */
-		if ((!shows_screen(m) || (SHOWS_OVER_RDP && !has_video(m))) &&
+		if ((!shows_screen(m) || !has_video(m)) &&
 		    sipe_strequal(s->stream->id, "applicationsharing")) carries = TRUE;
 #endif
 		if (carries && s->selected[SIPE_COMPONENT_RTP]) {
 			m->share_active = TRUE;
-#ifdef SFB_RDP_SHOW
+#ifdef SFB_RDP
 			if (shows_screen(m) && s->type == SIPE_MEDIA_VIDEO) sfb_appshare_shown_as_video(m->call);
 #endif
 			call_event(m, SFB_CALL_ACTIVE, NULL);
@@ -1851,7 +1845,7 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 	}
 #endif
 	gboolean declined = !follow && m && m->share && s->type == SIPE_MEDIA_VIDEO && !m->ending;
-#ifndef SFB_RDP_SHOW
+#ifndef SFB_RDP
 	if (declined && m->share_active) declined = FALSE;
 #endif
 	if (declined) {
@@ -1866,7 +1860,7 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 			if (!media_alive(c, call) || !call->backend_private) return;
 			struct sipe_backend_media *mm = call->backend_private;
 			if (mm->ending || !mm->streams) return;
-#ifdef SFB_RDP_SHOW
+#ifdef SFB_RDP
 			if (shows_screen(mm) && sfb_appshare_show_over_rdp(call)) {
 				maybe_share_active(mm);
 				return;
@@ -2778,7 +2772,7 @@ void sfb_screen_set_input(sfb_client *c, sfb_input_cb cb, void *ctx)
 
 bool sfb_screen_over_rdp(void *call)
 {
-#ifdef SFB_RDP_SHOW
+#ifdef SFB_RDP
 	return call && sfb_appshare_wants_picture(call);
 #else
 	(void) call;
@@ -2788,7 +2782,7 @@ bool sfb_screen_over_rdp(void *call)
 
 void sfb_screen_frame(sfb_client *c, void *call, const uint8_t *bgrx, size_t stride, unsigned w, unsigned h)
 {
-#ifdef SFB_RDP_SHOW
+#ifdef SFB_RDP
 	if (!c || !call || !bgrx || !sfb_appshare_picture(call, bgrx, stride, w, h)) return;
 	dispatch_async(sfb_queue(), ^{
 		if (c->valid && media_alive(c, call)) sfb_appshare_picture_came(call);

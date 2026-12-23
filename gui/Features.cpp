@@ -355,6 +355,9 @@ QVariantMap Client::data() const
 #else
     d["media"]=offlineDemo;
 #endif
+#ifdef SFB_RDP
+    d["screenControl"]=true;   // our screen can go over RDP, and be controlled then
+#endif
     return d;
 }
 
@@ -771,9 +774,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     }
     case SFB_EV_CALL: case SFB_EV_CALL_ADDING: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
-#ifdef SFB_QT_MAC
     case SFB_EV_CALL_CONTROL: handleMedia(e); break;
-#endif
     default: return;
     }
     if (!refresh.isActive()) refresh.start(50);

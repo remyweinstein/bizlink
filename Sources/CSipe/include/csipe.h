@@ -118,7 +118,8 @@ typedef enum {
 	SFB_INPUT_MIDDLE,
 	SFB_INPUT_WHEEL,         /* value: 120 is a notch, up is positive */
 	SFB_INPUT_HWHEEL,        /* to the right is positive */
-	SFB_INPUT_KEY,           /* x = key code of macOS, value as for a button */
+	SFB_INPUT_KEY,           /* x = key code of macOS, elsewhere the scan code of a PC (set 1,
+	                          * 0x100 = extended); value as for a button */
 	SFB_INPUT_LET_GO,        /* everything held down is released; value 1: only the keys */
 } sfb_input;
 
@@ -258,11 +259,11 @@ void sfb_video_set_sink(sfb_client *c, sfb_video_cb cb, void *ctx);
 /* Any thread. ts90k: presentation time on a 90 kHz clock. */
 void sfb_video_send(sfb_client *c, void *call, const uint8_t *avcc, size_t len, uint32_t ts90k);
 /* Screen sharing (VbSS: the screen goes as H.264 video, the RDP line is
- * negotiated but unused; on macOS a screen can go over RDP too, either way). A sharing call is an SFB_EV_CALL with n2 = 1;
+ * negotiated but unused; a screen can go over RDP too, either way). A sharing call is an SFB_EV_CALL with n2 = 1;
  * accept / reject / stop it with sfb_call_accept / sfb_call_hangup, and its
  * video goes through sfb_video_* like a camera. */
 /* rdp: over RDP alone, so that the other person can control it (sfb_screen_control);
- * macOS, otherwise as without. */
+ * in builds with FreeRDP, otherwise as without. */
 void sfb_share_start(sfb_client *c, const char *uri, bool rdp);
 
 /* Ask the peer for a key frame (PLI), at most once a second. A screen that comes
@@ -272,7 +273,7 @@ void sfb_video_request_keyframe(sfb_client *c, void *call);
 /* Ask to control the screen we are shown (SFB_EV_CALL_CONTROL tells when that is
  * possible), or give the control up. In a call with our own screen: let the other
  * person control it once they ask (SFB_CONTROL_REQUESTED), or refuse and take the
- * control back at any time. Over RDP only: macOS. */
+ * control back at any time. Over RDP only. */
 void sfb_screen_control(sfb_client *c, void *call, bool want);
 /* The mouse and the keyboard, for the screen we control. */
 void sfb_screen_input(sfb_client *c, void *call, sfb_input kind, int x, int y, int value);

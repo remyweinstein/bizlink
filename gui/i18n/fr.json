@@ -125,6 +125,8 @@
  "%1 asks for control of the screen": "%1 demande le contrôle de l’écran",
  "%@ asks for control of the screen": "%@ demande le contrôle de l’écran",
  "%@ controls the screen": "%@ contrôle l’écran",
+ "%1 controls the screen": "%1 contrôle l’écran",
+ "The screen cannot be controlled as it is shown now. Share it again with “The other person may ask for control (over RDP)” ticked.": "L’écran ne peut pas être contrôlé tel qu’il est affiché. Partagez-le de nouveau en cochant « L’autre personne peut demander le contrôle (par RDP) ».",
  "Allow": "Autoriser",
  "Take the control back": "Reprendre le contrôle",
  "your screen is being controlled": "votre écran est contrôlé",

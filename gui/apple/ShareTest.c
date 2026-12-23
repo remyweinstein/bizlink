@@ -70,6 +70,10 @@ static BOOL count_flags(freerdp *instance, UINT16 channel, const BYTE *data, siz
 #include <stdio.h>
 #include <stdlib.h>
 #include <fcntl.h>
+#include <unistd.h>
+#ifdef SFB_PORTABLE
+#include "test-queue.h"
+#endif
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "%s:%d: %s\n", __FILE__, __LINE__, #x); exit(1); } } while (0)
 
@@ -232,6 +236,13 @@ static void wait_right(void)
 	CHECK(right_pictures);
 }
 
+/* a key of this system: its code on a Mac, else that of a PC */
+#ifdef SFB_PORTABLE
+#define K(mac, pc) (pc)
+#else
+#define K(mac, pc) (mac)
+#endif
+
 static void on_queue(void (^block)(void)) { dispatch_sync(queue, block); }
 static void input(int kind, int x, int y, int value) { on_queue(^{ sfb_rdp_user_input(viewer, kind, x, y, value); }); }
 static void want(gboolean yes) { on_queue(^{ sfb_rdp_control(viewer, yes); }); }
@@ -269,13 +280,14 @@ static void check_control(void)
 	input(SFB_INPUT_WHEEL, 5, 6, 120);
 	input(SFB_INPUT_WHEEL, 5, 6, -120);
 	expect(done, "1:101,50,1 1:102,51,0 2:5,6,1 2:5,6,0 4:5,6,120 4:5,6,-120 ", NULL);
-	input(SFB_INPUT_KEY, 0x37, 0, 1); /* Command and C, an arrow */
-	input(SFB_INPUT_KEY, 0x08, 0, 1);
-	input(SFB_INPUT_KEY, 0x08, 0, 0);
-	input(SFB_INPUT_KEY, 0x37, 0, 0);
-	input(SFB_INPUT_KEY, 0x7b, 0, 1);
-	input(SFB_INPUT_KEY, 0x7b, 0, 0);
-	expect(done, "6:55,0,1 6:8,0,1 6:8,0,0 6:55,0,0 6:123,0,1 6:123,0,0 ", NULL);
+	input(SFB_INPUT_KEY, K(0x37, 0x1d), 0, 1); /* Command and C, an arrow */
+	input(SFB_INPUT_KEY, K(0x08, 0x2e), 0, 1);
+	input(SFB_INPUT_KEY, K(0x08, 0x2e), 0, 0);
+	input(SFB_INPUT_KEY, K(0x37, 0x1d), 0, 0);
+	input(SFB_INPUT_KEY, K(0x7b, 0x14b), 0, 1);
+	input(SFB_INPUT_KEY, K(0x7b, 0x14b), 0, 0);
+	expect(done, K("6:55,0,1 6:8,0,1 6:8,0,0 6:55,0,0 6:123,0,1 6:123,0,0 ",
+		       "6:29,0,1 6:46,0,1 6:46,0,0 6:29,0,0 6:331,0,1 6:331,0,0 "), NULL);
 	allow(FALSE);                     /* taken back */
 	expect(done, "7:0,0,0 ", NULL);
 	input(SFB_INPUT_LEFT, 1, 1, 1);

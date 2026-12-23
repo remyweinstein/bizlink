@@ -13,7 +13,6 @@
 #include "sfb-share.h"
 
 #include <string.h>
-#include <unistd.h>
 
 #include <openssl/evp.h>
 #include <openssl/pem.h>
@@ -349,7 +348,7 @@ static gboolean send_some(struct sfb_share *s)
 /* who controls the screen (the thread)                                */
 /* ------------------------------------------------------------------ */
 
-static void tell(struct sfb_share *s, int state)
+static void say_control(struct sfb_share *s, int state)
 {
 	guint id = s->id;
 	dispatch_async(s->queue, ^{
@@ -446,7 +445,7 @@ static void offer(struct sfb_share *s)
 		m = g_byte_array_new();
 		put_participant(s, m, 1 | 8);
 		send_orders(s, m);
-		tell(s, SFB_CONTROL_AVAILABLE);
+		say_control(s, SFB_CONTROL_AVAILABLE);
 	}
 }
 
@@ -455,7 +454,7 @@ static void set_granted(struct sfb_share *s, gboolean granted)
 	if (s->granted && !granted) s->cb.input(s->ctx, SFB_INPUT_LET_GO, 0, 0, 0);
 	s->granted = granted;
 	s->asked = FALSE;
-	tell(s, granted ? SFB_CONTROL_GRANTED : SFB_CONTROL_AVAILABLE);
+	say_control(s, granted ? SFB_CONTROL_GRANTED : SFB_CONTROL_AVAILABLE);
 }
 
 /* The flags are those a real SfB was seen to use; 8 = may ask. */
@@ -493,7 +492,7 @@ static BOOL on_channel_data(freerdp_peer *p, UINT16 channel, const BYTE *d, size
 			if (wants && !s->granted) {
 				/* a real SfB also says flags 0 here; they would take the right to look away */
 				put_response(m, 0, mark);
-				if (!s->asked) tell(s, SFB_CONTROL_REQUESTED);
+				if (!s->asked) say_control(s, SFB_CONTROL_REQUESTED);
 				s->asked = TRUE;
 			} else {
 				put_response(m, wants ? 2 : 1, mark);
@@ -533,7 +532,7 @@ static BOOL on_mouse(rdpInput *input, UINT16 flags, UINT16 px, UINT16 py)
 
 static BOOL on_key(rdpInput *input, UINT16 flags, UINT8 code)
 {
-	int key = sfb_rdp_mac_key(code | (flags & KBD_FLAGS_EXTENDED ? 0x100u : 0));
+	int key = sfb_rdp_key_of(code | (flags & KBD_FLAGS_EXTENDED ? 0x100u : 0));
 	if (key >= 0) user_input(share_of(input->context), SFB_INPUT_KEY, key, 0, !(flags & KBD_FLAGS_RELEASE));
 	return TRUE;
 }
@@ -559,7 +558,7 @@ static gboolean set_key(rdpSettings *s)
 			X509_gmtime_adj(X509_getm_notBefore(x), -86400);
 			X509_gmtime_adj(X509_getm_notAfter(x), 365 * 86400L);
 			X509_set_pubkey(x, pkey);
-			X509_NAME_add_entry_by_txt(X509_get_subject_name(x), "CN", MBSTRING_ASC,
+			X509_NAME_add_entry_by_txt((void *) X509_get_subject_name(x), "CN", MBSTRING_ASC,
 						   (const guchar *) "BizLink", -1, -1, 0);
 			X509_set_issuer_name(x, X509_get_subject_name(x));
 			char *text;
@@ -806,7 +805,7 @@ void sfb_share_stop(struct sfb_share *s)
 	sfb_pipe_shutdown(s->pipe);
 	g_thread_join(s->thread);
 	sfb_pipe_close(s->pipe);
-	if (s->peer_fd >= 0) close(s->peer_fd);
+	if (s->peer_fd >= 0) sfb_pipe_close_peer(s->peer_fd);
 	CloseHandle(s->wake);
 	sfb_share_picture_unref(s->picture);
 	g_free(s->name);

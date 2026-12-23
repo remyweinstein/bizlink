@@ -43,8 +43,8 @@ void sfb_rdp_init(void);
 /* A message about the control for the log: "what: 08 00 …". */
 void sfb_rdp_log_bytes(const char *what, const guint8 *data, gsize len);
 
-/* PC scan code (set 1, 0x100 = extended) -> Mac key code, -1 if there is none. The
- * left Ctrl is Command, as in the other direction; the right one is Control. */
-int sfb_rdp_mac_key(guint scan);
+/* PC scan code (set 1, 0x100 = extended) -> the key of SFB_INPUT_KEY, -1 if there is none:
+ * on macOS the left Ctrl is Command, as in the other direction; the right one is Control. */
+int sfb_rdp_key_of(guint scan);
 
 #endif

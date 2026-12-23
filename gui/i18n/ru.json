@@ -129,6 +129,8 @@
  "%1 asks for control of the screen": "%1 просит управление экраном",
  "%@ asks for control of the screen": "%@ просит управление экраном",
  "%@ controls the screen": "%@ управляет экраном",
+ "%1 controls the screen": "%1 управляет экраном",
+ "The screen cannot be controlled as it is shown now. Share it again with “The other person may ask for control (over RDP)” ticked.": "Сейчас этим экраном управлять нельзя. Покажите его заново с отметкой «Собеседник может попросить управление (показ по RDP)».",
  "Allow": "Разрешить",
  "Take the control back": "Забрать управление",
  "your screen is being controlled": "вашим экраном управляют",

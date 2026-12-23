@@ -4,6 +4,7 @@
 #endif
 #include "devices.h"
 #include "sfb-audio.h"
+#include "hands.h"
 #if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
 #include "wavein.h"
 #endif
@@ -347,6 +348,15 @@ struct video {
     gsize size;
     int width,height;
     gboolean fresh;
+    // Our screen over RDP: whole pictures go out, and the other person may control it.
+    gboolean whole;               // on the capture thread
+    volatile gint sent_width,sent_height;
+    struct hands *hands;          // while the user allows it
+#ifdef HAVE_PORTAL
+    gboolean remote_desktop;      // the session takes a mouse and a keyboard
+    guint stream;
+    int area_width,area_height;
+#endif
 };
 static GMutex lock;
 static GHashTable *streams;
@@ -366,6 +376,83 @@ static GstFlowReturn video_sample(GstAppSink *sink,struct video *v)
     }
     gst_sample_unref(sample);
     return GST_FLOW_OK;
+}
+
+static GstFlowReturn picture_sample(GstAppSink *sink,struct video *v)
+{
+    GstSample *sample=gst_app_sink_pull_sample(sink);
+    if (!sample) return GST_FLOW_EOS;
+    GstVideoInfo info;
+    GstVideoFrame frame;
+    if (gst_video_info_from_caps(&info,gst_sample_get_caps(sample)) &&
+        gst_video_frame_map(&frame,&info,gst_sample_get_buffer(sample),GST_MAP_READ)) {
+        const int w=GST_VIDEO_FRAME_WIDTH(&frame),h=GST_VIDEO_FRAME_HEIGHT(&frame);
+        g_atomic_int_set(&v->sent_width,w);
+        g_atomic_int_set(&v->sent_height,h);
+        sfb_screen_frame(current,v->call,GST_VIDEO_FRAME_PLANE_DATA(&frame,0),
+                         GST_VIDEO_FRAME_PLANE_STRIDE(&frame,0),w,h);
+        gst_video_frame_unmap(&frame);
+    }
+    gst_sample_unref(sample);
+    return GST_FLOW_OK;
+}
+
+// Which of the two ways the screen takes can change at any time: the encoder rests meanwhile.
+static GstPadProbeReturn choose_way(GstPad *pad,GstPadProbeInfo *info,gpointer ctx)
+{
+    struct video *v=ctx;
+    const gboolean whole=sfb_screen_over_rdp(v->call);
+    if (whole!=v->whole) {
+        GstElement *tee=gst_pad_get_parent_element(pad);
+        GstObject *bin=tee?gst_element_get_parent(tee):NULL;
+        const char *names[]={"encoded","whole"};
+        for (int i=0;bin && i<2;++i) {
+            GstElement *gate=gst_bin_get_by_name(GST_BIN(bin),names[i]);
+            g_object_set(gate,"drop",i?!whole:whole,NULL);
+            gst_object_unref(gate);
+        }
+        if (bin) gst_object_unref(bin);
+        if (tee) gst_object_unref(tee);
+        v->whole=whole;
+    }
+    return GST_PAD_PROBE_OK;
+}
+
+// What the person who controls our screen does. Comes on a thread that must not wait.
+struct deed { void *call; int kind,x,y,value; };
+static gboolean act(gpointer data)
+{
+    const struct deed *d=data;
+    struct video *v=streams?g_hash_table_lookup(streams,d->call):NULL;
+    const int w=v?g_atomic_int_get(&v->sent_width):0,h=v?g_atomic_int_get(&v->sent_height):0;
+    if (v && v->hands && w>0 && h>0)
+        hands_act(v->hands,d->kind,(d->x+0.5)/w,(d->y+0.5)/h,d->value,d->x);
+    return G_SOURCE_REMOVE;
+}
+static void done_to_screen(void *ctx,void *call,int kind,int x,int y,int value)
+{
+    (void) ctx;
+    struct deed *d=g_new(struct deed,1);
+    *d=(struct deed){call,kind,x,y,value};
+    g_idle_add_full(G_PRIORITY_DEFAULT,act,d,g_free);
+}
+
+static bool may_control;
+void gst_offer_control(bool offered) { may_control=offered; }
+bool gst_let_control(void *call,bool let)
+{
+    struct video *v=streams?g_hash_table_lookup(streams,call):NULL;
+    if (!v) return false;
+    if (!let) { hands_close(v->hands); v->hands=NULL; return true; }
+    if (v->hands) return true;
+#ifdef HAVE_PORTAL
+    if (v->session) {
+        if (v->remote_desktop) v->hands=hands_open_portal(v->session,v->stream,v->area_width,v->area_height);
+        return v->hands!=NULL;
+    }
+#endif
+    v->hands=hands_open();
+    return v->hands!=NULL;
 }
 
 static void receive(void *ctx,void *call,sfb_video_kind kind,const uint8_t *data,size_t len,unsigned w,unsigned h)
@@ -410,6 +497,7 @@ static void destroy(gpointer value)
 {
     struct video *v=value;
     stop(v->sender); stop(v->receiver);
+    hands_close(v->hands);
 #ifdef HAVE_PORTAL
     if (v->request) {
         g_cancellable_cancel(v->request);
@@ -436,7 +524,10 @@ void gst_session(sfb_client *client)
     g_mutex_unlock(&lock);
     if (old) g_hash_table_unref(old);
     current=client;
-    if (client) sfb_video_set_sink(client,receive,NULL);
+    if (client) {
+        sfb_video_set_sink(client,receive,NULL);
+        sfb_screen_set_input(client,done_to_screen,NULL);
+    }
 }
 
 static gst_screen_callback screen_callback;
@@ -451,11 +542,33 @@ static void screen_shown(struct video *v,int area,int x,int y)
     if (screen_callback) screen_callback(screen_context,v->call,area,x,y);
 }
 
+#define ENCODER(size) "videoconvert ! videoscale ! videorate ! video/x-raw,format=I420," size ",framerate=15/1 ! " \
+    "x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate=900 ! h264parse config-interval=-1 ! " \
+    "video/x-h264,profile=constrained-baseline,stream-format=avc,alignment=au ! " \
+    "appsink name=capture emit-signals=true sync=false"
+#define CAMERA " ! " ENCODER("width=640,height=360")
+// A screen goes as video or, over RDP, as it is.
+#define SCREEN " ! videoconvert ! videorate ! video/x-raw,format=BGRx,framerate=15/1 ! tee name=ways " \
+    "ways. ! valve name=encoded ! queue max-size-buffers=2 leaky=downstream ! " ENCODER("width=1280,height=720") " async=false " \
+    "ways. ! valve name=whole drop=true ! queue max-size-buffers=1 leaky=downstream ! " \
+    "appsink name=picture emit-signals=true sync=false async=false max-buffers=1 drop=true"
+
 static bool send_video(struct video *v,const char *source,bool screen)
 {
-    char *desc=g_strdup_printf("%s ! videoconvert ! videoscale ! videorate ! video/x-raw,format=I420,width=%d,height=%d,framerate=15/1 ! x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate=900 ! h264parse config-interval=-1 ! video/x-h264,profile=constrained-baseline,stream-format=avc,alignment=au ! appsink name=capture emit-signals=true sync=false",source,screen?1280:640,screen?720:360);
+    char *desc=g_strconcat(source,screen?SCREEN:CAMERA,NULL);
     v->sender=pipeline(desc);
     g_free(desc);
+    v->whole=FALSE;
+    if (v->sender && screen) {
+        GstElement *sink=gst_bin_get_by_name(GST_BIN(v->sender),"picture");
+        g_signal_connect(sink,"new-sample",G_CALLBACK(picture_sample),v);
+        gst_object_unref(sink);
+        GstElement *tee=gst_bin_get_by_name(GST_BIN(v->sender),"ways");
+        GstPad *pad=gst_element_get_static_pad(tee,"sink");
+        gst_pad_add_probe(pad,GST_PAD_PROBE_TYPE_BUFFER,choose_way,v,NULL);
+        gst_object_unref(pad);
+        gst_object_unref(tee);
+    }
     if (start(v->sender,G_CALLBACK(video_sample),v)) return true;
     stop(v->sender); v->sender=NULL;
     return false;
@@ -464,7 +577,7 @@ static bool send_video(struct video *v,const char *source,bool screen)
 #ifdef HAVE_PORTAL
 // Portal completion runs on the same main context as call teardown.
 // Hold the cancellation token independently, never retain a freed call.
-struct selection { struct video *video; GCancellable *token; };
+struct selection { struct video *video; GCancellable *token; bool control; };
 static void release_selection(struct selection *s)
 {
     g_object_unref(s->token);
@@ -484,6 +597,7 @@ static void portal_started(GObject *obj,GAsyncResult *result,gpointer ctx)
         struct video *v=s->video;
         GVariant *list=ok?xdp_session_get_streams(v->session):NULL;
         gboolean running=FALSE;
+        v->remote_desktop=ok && xdp_session_get_session_type(v->session)==XDP_SESSION_REMOTE_DESKTOP;
         if (list && g_variant_n_children(list)==1) {
             guint node;
             GVariant *about;
@@ -493,10 +607,12 @@ static void portal_started(GObject *obj,GAsyncResult *result,gpointer ctx)
             int x=0,y=0;
             g_variant_lookup(about,"source_type","u",&type);
             gboolean placed=g_variant_lookup(about,"position","(ii)",&x,&y);
+            v->stream=node;
+            g_variant_lookup(about,"size","(ii)",&v->area_width,&v->area_height);
             g_variant_unref(about);
             v->remote=xdp_session_open_pipewire_remote(v->session);
             if (v->remote>=0) {
-                char *source=g_strdup_printf("pipewiresrc fd=%d path=%u do-timestamp=true",v->remote,node);
+                char *source=g_strdup_printf("pipewiresrc fd=%d path=%u do-timestamp=true keepalive-time=1000",v->remote,node);
                 running=send_video(v,source,true);
                 g_free(source);
                 if (running) screen_shown(v,type==2?GST_SCREEN_WINDOW:placed?GST_SCREEN_MONITOR:GST_SCREEN_PRIMARY,x,y);
@@ -507,16 +623,34 @@ static void portal_started(GObject *obj,GAsyncResult *result,gpointer ctx)
     release_selection(s);
 }
 
+static void portal_created(GObject *obj,GAsyncResult *result,gpointer ctx);
+static void ask_portal(XdpPortal *portal,struct selection *s,bool control)
+{
+    s->control=control;
+    // A window cannot be controlled: the mouse has a place on a display only.
+    if (control)
+        xdp_portal_create_remote_desktop_session(portal,XDP_DEVICE_POINTER|XDP_DEVICE_KEYBOARD,XDP_OUTPUT_MONITOR,
+            XDP_REMOTE_DESKTOP_FLAG_NONE,XDP_CURSOR_MODE_EMBEDDED,s->token,portal_created,s);
+    else
+        xdp_portal_create_screencast_session(portal,XDP_OUTPUT_MONITOR|XDP_OUTPUT_WINDOW,
+            XDP_SCREENCAST_FLAG_NONE,XDP_CURSOR_MODE_EMBEDDED,XDP_PERSIST_MODE_NONE,
+            NULL,s->token,portal_created,s);
+}
+
 static void portal_created(GObject *obj,GAsyncResult *result,gpointer ctx)
 {
     struct selection *s=ctx;
-    XdpSession *session=xdp_portal_create_screencast_session_finish(XDP_PORTAL(obj),result,NULL);
+    XdpSession *session=s->control?xdp_portal_create_remote_desktop_session_finish(XDP_PORTAL(obj),result,NULL)
+                                  :xdp_portal_create_screencast_session_finish(XDP_PORTAL(obj),result,NULL);
     if (g_cancellable_is_cancelled(s->token)) {
         if (session) { xdp_session_close(session); g_object_unref(session); }
     } else if (session) {
         s->video->session=session;
         g_signal_connect(session,"closed",G_CALLBACK(portal_closed),s->video);
         xdp_session_start(session,NULL,s->token,portal_started,s);
+        return;
+    } else if (s->control) {   // a desktop without it can still show the screen
+        ask_portal(XDP_PORTAL(obj),s,false);
         return;
     } else sfb_call_hangup(current,s->video->call);
     release_selection(s);
@@ -530,9 +664,7 @@ static bool start_portal(struct video *v)
     v->request=g_cancellable_new();
     struct selection *s=g_new0(struct selection,1);
     s->video=v; s->token=g_object_ref(v->request);
-    xdp_portal_create_screencast_session(portal,XDP_OUTPUT_MONITOR|XDP_OUTPUT_WINDOW,
-        XDP_SCREENCAST_FLAG_NONE,XDP_CURSOR_MODE_EMBEDDED,XDP_PERSIST_MODE_NONE,
-        NULL,s->token,portal_created,s);
+    ask_portal(portal,s,may_control);
     g_object_unref(portal);
     return true;
 }
