@@ -85,7 +85,7 @@ DropArea {
         biz.file("send",dropZone.peerId,drop.urls[0])
     }
 // Over the window's wallpaper the header and the composer float as half see-through cards.
-readonly property bool glass:win.wallpaperOn && !inCallWindow
+readonly property bool glass:win.wallpaperOn
 Rectangle {
     objectName:"headerCard"; visible:dropZone.glass && header.visible
     x:10; width:dropZone.width-20; y:header.y-9; height:header.height+18
@@ -210,8 +210,6 @@ ColumnLayout {
         onCountChanged:Qt.callLater(end)
         onWidthChanged:Qt.callLater(end)
         onHeightChanged:if(follow || atYEnd || compose.activeFocus) Qt.callLater(end)
-        // In the main window the wallpaper is behind the whole window; a call window has its own.
-        Wallpaper { parent:thread; anchors.fill:parent; z:-1; objectName:"threadWallpaper"; visible:(!!theme || custom) && !dropZone.glass }
         delegate:Item {
             id:row
             readonly property int rowIndex:index

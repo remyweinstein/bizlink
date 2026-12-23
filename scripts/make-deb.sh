@@ -26,6 +26,10 @@ cat > "$PKG/usr/share/applications/bizlink.desktop" <<'EOF'
 Type=Application
 Name=BizLink
 Comment=Skype for Business Server client
+Comment[de]=Client für Skype for Business Server
+Comment[es]=Cliente de Skype for Business Server
+Comment[fr]=Client Skype for Business Server
+Comment[pt_BR]=Cliente do Skype for Business Server
 Comment[ru]=Клиент Skype for Business Server
 Comment[zh_CN]=Skype for Business Server 客户端
 Exec=bizlink

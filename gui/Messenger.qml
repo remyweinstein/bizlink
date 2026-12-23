@@ -91,7 +91,18 @@ Item {
                                 text:!card.has?qsTr("Double-click a contact to start a conversation"):page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?qsTr("The meeting is cancelled"):""].join("\n"):page.tab===2?win.callKind(card.p.kind)+" · "+page.when(card.p.start):card.p.multi?(card.p.members||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
                             }
                             Flow {
-                                visible:card.has; width:parent.width; spacing:6
+                                objectName:"cardActions"; visible:card.has; spacing:6; anchors.horizontalCenter:parent.horizontalCenter
+                                // A Flow packs to the left: it is only as wide as its longest row, so that it can be centred.
+                                width:{
+                                    let row=0, widest=0
+                                    for(const button of children) {
+                                        if(!button.visible || !button.width) continue
+                                        const next=row?row+spacing+button.width:button.width
+                                        row=next>card.width?button.width:next
+                                        widest=Math.max(widest,row)
+                                    }
+                                    return Math.min(card.width,Math.ceil(widest))
+                                }
                                 ActionButton { visible:page.tab!==1 && !card.p.audioConference; text:qsTr("Open the chat"); primary:true; onClicked:{ if(card.p.multi){ page.details=false; page.tab=0 } else biz.contact("open",card.p.uri,"") } }
                                 ActionButton { visible:page.tab!==1 && !card.p.multi && !card.p.audioConference && !!biz.data.media; text:qsTr("Call"); onClicked:biz.media("audio",card.p.uri) }
                                 ActionButton { visible:page.tab===2; text:qsTr("Delete the history"); onClicked:{ biz.clearCalls(card.p.uri); page.recent={} } }

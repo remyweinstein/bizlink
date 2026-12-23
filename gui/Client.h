@@ -84,6 +84,8 @@ public:
     Q_INVOKABLE void shareScreen(QString key, qint64 display);
     Q_INVOKABLE void file(QString action, QString key, QUrl path);
     Q_INVOKABLE void answer(QString token, bool yes);
+    Q_INVOKABLE QString presenceTone(int status) const;
+    Q_INVOKABLE QString presenceGlyph(int status) const;
     Q_INVOKABLE QString presenceImage(QString color, QString mark, bool dark) const;
     Q_INVOKABLE QString symbol(QString name,QString color) const;
     Q_INVOKABLE void copy(QString text);
@@ -229,7 +231,7 @@ private:
     void checkIdle();
     void watchPower();
     void watchNetwork();
-    QTimer offlineGrace;
+    QTimer offlineGrace, noticeTime;
     // The user's own status before the connection dropped, put back after reconnecting.
     int resumeStatus = 0;
     static int publishableStatus(int activity);
@@ -270,7 +272,8 @@ private:
     QString requestedMeeting;
     QVariantMap invitation;
     void demoExtras();
-    void warn(const QString &reason);
+    // A notice goes away by itself in 20 seconds, unless it "stays".
+    void warn(const QString &reason, bool stays = false);
     void append(const QString &id, QString text, bool mine, QString time = {}, QString receipt = {}, QVariantMap fields = {});
     QVariantMap info(const QString &id, const Person &p) const;
     static void event(void *, const sfb_event *);

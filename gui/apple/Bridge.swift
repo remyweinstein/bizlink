@@ -162,17 +162,22 @@ public func playAlertSound(_ wav: UnsafePointer<CChar>?, _ size: Int32, _ path: 
     alertSound?.play()
 }
 
-// While the connection is lost, the Dock icon carries a grey mark with a crossed-out
-// network symbol in its lower left corner, away from the unread badge.
-private final class OfflineDockView: NSView {
+// The Dock icon carries the own status in its lower right corner, below the unread badge.
+// While the connection is lost, a grey mark with a crossed-out network symbol is there.
+private final class DockView: NSView {
     override func draw(_ dirtyRect: NSRect) {
         NSApp.applicationIconImage?.draw(in: bounds)
-        let side = bounds.width * 0.4
-        let mark = NSRect(x: bounds.width * 0.04, y: bounds.height * 0.04, width: side, height: side)
+        let side = bounds.width * 0.38
+        let mark = NSRect(x: bounds.width * 0.96 - side, y: bounds.height * 0.04, width: side, height: side)
+        if dockIsOffline { drawOffline(mark) } else { dockStatus?.draw(in: mark) }
+    }
+
+    private func drawOffline(_ mark: NSRect) {
+        let side = mark.width
         NSColor.white.setFill()
         NSBezierPath(ovalIn: mark).fill()
         NSColor.systemGray.setFill()
-        NSBezierPath(ovalIn: mark.insetBy(dx: side * 0.07, dy: side * 0.07)).fill()
+        NSBezierPath(ovalIn: mark.insetBy(dx: side / 12, dy: side / 12)).fill()
         let config = NSImage.SymbolConfiguration(pointSize: side * 0.42, weight: .bold)
             .applying(.init(paletteColors: [.white]))
         if let symbol = NSImage(systemSymbolName: "wifi.slash", accessibilityDescription: nil)?
@@ -184,12 +189,28 @@ private final class OfflineDockView: NSView {
     }
 }
 
+@MainActor private var dockIsOffline = false
+@MainActor private var dockStatus: NSImage?
+
+@MainActor private func redrawDock() {
+    let tile = NSApp.dockTile
+    let plain = !dockIsOffline && dockStatus == nil
+    tile.contentView = plain ? nil : DockView(frame: NSRect(origin: .zero, size: tile.size))
+    tile.display()
+}
+
 @_cdecl("apple_dock_offline") @MainActor
 public func dockOffline(_ offline: Bool) {
-    let tile = NSApp.dockTile
-    guard (tile.contentView != nil) != offline else { return }
-    tile.contentView = offline ? OfflineDockView(frame: NSRect(origin: .zero, size: tile.size)) : nil
-    tile.display()
+    guard dockIsOffline != offline else { return }
+    dockIsOffline = offline
+    redrawDock()
+}
+
+// A PNG with the mark, or nothing.
+@_cdecl("apple_dock_status") @MainActor
+public func dockStatusMark(_ png: UnsafeRawPointer?, _ size: Int32) {
+    dockStatus = png.flatMap { size > 0 ? NSImage(data: Data(bytes: $0, count: Int(size))) : nil }
+    redrawDock()
 }
 
 @_cdecl("apple_mic") @MainActor

@@ -24,15 +24,15 @@ private:
 // The interface language: the user's choice in Settings, or the system's.
 class Languages final : public QObject {
     Q_OBJECT
-    // "system", "en", "ru" or "zh_CN"
+    // "system" or one of available()
     Q_PROPERTY(QString choice READ choice NOTIFY changed)
-    // The language in use: "en", "ru" or "zh_CN"
+    // The language in use, one of available()
     Q_PROPERTY(QString current READ current NOTIFY changed)
 public:
     explicit Languages(QObject *parent = nullptr);
     ~Languages() override;
     static QString systemLanguage();
-    static QStringList available() { return {"en", "ru", "zh_CN"}; }
+    static QStringList available() { return {"en", "de", "es", "fr", "pt_BR", "ru", "zh_CN"}; }
     QString choice() const;
     QString current() const { return active; }
     // Saves the choice and switches the interface at once.

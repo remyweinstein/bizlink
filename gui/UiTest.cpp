@@ -4,6 +4,7 @@
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
 #include "EmojiFont.h"
+#include "PresenceMark.h"
 #include "Calendar.h"
 #include "FilePolicy.h"
 #include "Updates.h"
@@ -47,6 +48,38 @@ class UiTest : public QObject {
     QTemporaryDir logs;
     std::unique_ptr<Languages> language;
 private Q_SLOTS:
+    void statusOnIcon()
+    {
+        QVERIFY(PresenceMark::image(0,64).isNull());
+        QPixmap blue(64,64); blue.fill(QColor("#0000ff"));
+        const QIcon icon(blue);
+        const auto at=[](const QIcon &i,int size,double x,double y){
+            return i.pixmap(QSize(size,size),1.0).toImage().pixelColor(int(x*size),int(y*size)); };
+        for (int size:{16,32,64}) {
+            // The tone shows beside the glyph; the rest of the icon stays.
+            for (auto [status,tone]:{std::pair{1,"#5cb838"},{4,"#db382e"},{6,"#990000"},{8,"#fabd1a"},{10,"#808080"}}) {
+                const auto marked=PresenceMark::over(icon,status);
+                QCOMPARE(at(marked,size,.2,.2),QColor("#0000ff"));
+                if (size==64) QCOMPARE(at(marked,size,.57,.6).name(),QString(tone));
+                QVERIFY(at(marked,size,.72,.72)!=QColor("#0000ff"));
+            }
+            QCOMPARE(at(PresenceMark::over(icon,0),size,.72,.72),QColor("#0000ff"));
+        }
+        if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
+            QImage sheet(6*140,140,QImage::Format_ARGB32); sheet.fill(QColor("#1f3350"));
+            QPainter p(&sheet);
+            const QIcon app(":/icon_128x128.png");
+            int x=0;
+            for (int status:{1,4,6,8,10}) {
+                PresenceMark::over(app,status).paint(&p,x+4,8,64,64);
+                PresenceMark::over(app,status).paint(&p,x+80,20,32,32);
+                PresenceMark::over(app,status).paint(&p,x+80,70,16,16);
+                x+=140;
+            }
+            p.end();
+            QVERIFY(sheet.save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/status-icon.png"));
+        }
+    }
     void initTestCase()
     {
         // Keep the user's sipe.log, history and wallpapers out of the tests.
@@ -153,6 +186,14 @@ private Q_SLOTS:
         QCOMPARE(JsonTranslator::pluralForm("en",1),0);
         QCOMPARE(JsonTranslator::pluralForm("en",2),1);
         QCOMPARE(JsonTranslator::pluralForm("zh_CN",5),0);
+        QCOMPARE(JsonTranslator::pluralForm("de",0),1);
+        QCOMPARE(JsonTranslator::pluralForm("fr",0),0);
+        QCOMPARE(JsonTranslator::pluralForm("pt_BR",2),1);
+        for (const auto &language:Languages::available()) {
+            JsonTranslator any;
+            QVERIFY2(any.load(language),qPrintable(language));
+            QVERIFY(QLocale(language).language()!=QLocale::C);
+        }
         // Notices kept in the history: in English now, in Russian from older builds.
         const QByteArray forced=qgetenv("BIZLINK_LANGUAGE");
         qputenv("BIZLINK_LANGUAGE","ru");
@@ -183,14 +224,27 @@ private Q_SLOTS:
                     return failed.error();
                 };
                 QCOMPARE(notice("User unavailable","User sip:Bob@example.org is not available"),
-                         QString("Пользователь недоступен · Пользователь Борис Ким сейчас недоступен"));
+                         QString("Пользователь Борис Ким сейчас недоступен"));
                 QCOMPARE(notice("Call with sip:bob@example.org failed","Media error"),
                          QString("Не удался звонок: Борис Ким · Ошибка медиапотока"));
                 QCOMPARE(notice("User unavailable","User sip:eve@example.org is not available"),
-                         QString("Пользователь недоступен · Пользователь eve@example.org сейчас недоступен"));
+                         QString("Пользователь eve@example.org сейчас недоступен"));
                 QVERIFY(notice("Failed to join the conference","\"sip:bob@example.org;gruu;opaque=app\" is not a valid conference URI")
                         .contains("«sip:bob@example.org;gruu;opaque=app»"));
                 QVERIFY(!failed.peers.contains("eve@example.org"));
+                // It goes away by itself, but not from the sign-in page and not with a button to press.
+                QCOMPARE(failed.noticeTime.interval(),20000);
+                failed.noticeTime.setInterval(20);
+                failed.mode="online";
+                notice("User unavailable","User sip:bob@example.org is not available");
+                QTRY_VERIFY_WITH_TIMEOUT(failed.error().isEmpty(),1000);
+                failed.handleExtra({SFB_EV_NOTIFY_ERROR,"Media error","Media error",nullptr,nullptr,SFB_HELP_MICROPHONE,0,nullptr});
+                QTest::qWait(80);
+                QVERIFY(!failed.error().isEmpty());
+                failed.mode="login";
+                failed.warn("Sign-in failed");
+                QTest::qWait(80);
+                QVERIFY(!failed.error().isEmpty());
             }
             {
                 // A question of the core and its buttons.
@@ -232,7 +286,7 @@ private Q_SLOTS:
         QCoreApplication::setOrganizationName("BizLinkLanguageTest");
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
         qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
-        const QMap<QString,QString> demo{{"en","BizLink · Demo"},{"ru","BizLink · Демо"},{"zh_CN","BizLink · 演示"}};
+        const QMap<QString,QString> demo{{"en","BizLink · Demo"},{"de","BizLink · Demo"},{"es","BizLink · Demo"},{"fr","BizLink · Démo"},{"pt_BR","BizLink · Demonstração"},{"ru","BizLink · Демо"},{"zh_CN","BizLink · 演示"}};
         for (const auto &language:Languages::available()) {
             qputenv("BIZLINK_LANGUAGE",language.toUtf8());
             Languages languages;
@@ -1629,14 +1683,16 @@ private Q_SLOTS:
                     return -1;
                 };
                 auto choose=[&](const QString &uri,const QString &level,const char *picture=nullptr) {
+                    // The list may be made anew while waiting: the row is looked up after that.
+                    QTRY_VERIFY(!client.refresh.isActive());
+                    QTest::qWait(50);
                     const auto row=QString::number(rowOf(uri));
                     auto person=item("personRow"+row);
                     QVERIFY(person);
-                    QTest::qWait(50);
                     QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,
                                       person->mapToScene(QPointF(person->width()/2,person->height()/2)).toPoint());
                     QTRY_VERIFY(item("removeContact"+row) && item("removeContact"+row)->isVisible());
-                    auto menu=item("removeContact"+row)->property("menu").value<QObject*>();
+                    QPointer<QObject> menu=item("removeContact"+row)->property("menu").value<QObject*>();
                     QTRY_VERIFY(menu && menu->property("opened").toBool());
                     QObject *levels=nullptr;
                     QQuickItem *entry=nullptr;
@@ -1656,7 +1712,7 @@ private Q_SLOTS:
                     if (picture) capture(picture);
                     if (level.isEmpty()) return;
                     click(item("privacyMenu"+row+"_"+level));
-                    QTRY_VERIFY(!menu->property("visible").toBool());
+                    QTRY_VERIFY(!menu || !menu->property("visible").toBool());
                 };
                 const QString anna="anna@example.org";
                 QCOMPARE(client.peers[anna].access,int(SFB_ACCESS_COLLEAGUES));
@@ -1749,6 +1805,20 @@ private Q_SLOTS:
                 Q_EMIT client.peopleChanged();
                 QTRY_COMPARE(item("people")->property("count").toInt(), 4);
             }
+            {
+                // The buttons of the chosen call are in the middle of the card, under the name.
+                auto *page=item("cardActions");
+                while (page && !page->property("recent").isValid()) page=page->parentItem();
+                QVERIFY(page);
+                page->setProperty("recent",QVariantMap{{"uri","anna@example.org"},{"title","Анна"},{"start",300},{"kind","Исходящий"}});
+                auto *actions=item("cardActions");
+                QTRY_VERIFY(actions->isVisible() && actions->width()>0);
+                capture("call-card");
+                QVERIFY(qAbs(actions->x()+actions->width()/2-actions->parentItem()->width()/2)<=1);
+                // One row: the width was enough for every button.
+                QCOMPARE(actions->height(),29.);
+                page->setProperty("recent",QVariantMap{});
+            }
             menuAction("anna@example.org","deleteCall");
             QTRY_COMPARE(client.recentCalls.size(),3);
             QCOMPARE(client.recentCalls.at(0).toMap().value("start").toLongLong(),200);
@@ -1833,6 +1903,25 @@ private Q_SLOTS:
         QVERIFY(!callItem("shareCall")->isEnabled());
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
             QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-window.png"));
+        {
+            // The chat's background is behind the whole call window, but not behind a picture.
+            QVERIFY(!callItem("callWallpaper")->isVisible());
+            QVERIFY(!callItem("callBarCard")->isVisible());
+            const auto look=client.settings().value("look").toString();
+            client.setting("chatTheme","forest");
+            QTRY_VERIFY(callItem("callWallpaper")->isVisible() && callItem("callBarCard")->isVisible());
+            QCOMPARE(callItem("callStage")->property("color").value<QColor>().alpha(),0);
+            for (bool dark:{false,true}) {
+                client.setting("look",dark?"dark":"light");
+                QTRY_COMPARE(window->property("dark").toBool(),dark);
+                QTest::qWait(150);
+                if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                    QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+(dark?"/call-glass-dark.png":"/call-glass.png")));
+            }
+            client.setting("look",look);
+            client.setting("chatTheme","");
+            QTRY_VERIFY(!callItem("callWallpaper")->isVisible());
+        }
         client.calls["demo"]["state"]=4;
         client.calls["demo"]["started"]=QDateTime::currentSecsSinceEpoch()-65;
         Q_EMIT client.peopleChanged();
@@ -2289,7 +2378,6 @@ private Q_SLOTS:
             client.setting("chatTheme","forest");
             QTRY_VERIFY(item("listPanel")->property("radius").toInt()>0);
             QVERIFY(item("headerCard")->isVisible() && item("composerCard")->isVisible());
-            QVERIFY(!item("threadWallpaper")->isVisible());
             capture("glass");
             item("tab3")->setProperty("checked",true);
             QMetaObject::invokeMethod(item("tab3"),"clicked");

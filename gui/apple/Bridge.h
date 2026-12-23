@@ -19,6 +19,7 @@ void apple_badge(int);
 void apple_call_sound(const char *, int, const char *);
 void apple_alert_sound(const char *, int, const char *);
 void apple_dock_offline(bool);
+void apple_dock_status(const void *, int);
 void apple_details(const char *);
 void apple_calendar(const char *, const char *, const char *);
 char *apple_events();

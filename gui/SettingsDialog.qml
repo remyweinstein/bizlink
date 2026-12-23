@@ -228,6 +228,7 @@ Popup {
                 Repeater {
                     // Each language under its own name, so it can be found in any of them.
                     model:[{id:"system",title:qsTr("Like the system")},{id:"en",title:"English"},
+                           {id:"de",title:"Deutsch"},{id:"es",title:"Español"},{id:"fr",title:"Français"},{id:"pt_BR",title:"Português (Brasil)"},
                            {id:"ru",title:"\u0420\u0443\u0441\u0441\u043a\u0438\u0439"},{id:"zh_CN",title:"中文"}]
                     Option {
                         required property var modelData

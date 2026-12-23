@@ -46,6 +46,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   Clicking a notification opens the chat or meeting. On macOS, allow BizLink
   notifications at the first sign-in. On Windows, the tray icon leads to the
   last notification.
+- Your status is shown on the BizLink icon: in the Dock on macOS, on the taskbar and in the
+  tray on Windows, in the tray on Ubuntu.
 - In a one-to-one chat, paste a picture with ⌘V or Ctrl+V and confirm sending.
   The PNG is kept in the `Sent` folder of the application data; other sent files
   open from where they are. Clicking a thumbnail enlarges the picture, clicking

@@ -50,6 +50,12 @@ Client::Client()
     // Contacts tell their status themselves; other people are asked, all at once.
     asking.setSingleShot(true);
     connect(&asking, &QTimer::timeout, this, &Client::askStrangers);
+    noticeTime.setSingleShot(true);
+    noticeTime.setInterval(20000);
+    connect(&noticeTime, &QTimer::timeout, this, [this] {
+        // Why the sign-in failed stays on the sign-in page.
+        if (mode != "login") dismiss();
+    });
     refresh.setSingleShot(true);
     connect(&refresh, &QTimer::timeout, this, &Client::peopleChanged);
     deadline.setSingleShot(true);
@@ -81,10 +87,12 @@ void Client::disconnectCore()
     }
 }
 
-void Client::warn(const QString &reason)
+void Client::warn(const QString &reason, bool stays)
 {
     problem = nativeText(reason);
     problemSettings.clear();
+    if (problem.isEmpty() || stays) noticeTime.stop();
+    else noticeTime.start();
     Q_EMIT errorChanged();
 }
 

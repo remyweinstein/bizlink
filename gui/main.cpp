@@ -19,7 +19,12 @@
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
 #include "EmojiFont.h"
+#include "PresenceMark.h"
+#ifdef Q_OS_WIN
+#include "windows/TaskbarMark.h"
+#endif
 #include <QApplication>
+#include <QBuffer>
 #include <QFileInfo>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -133,6 +138,13 @@ int main(int argc, char **argv)
         if (!client.demo() && client.state()=="online") apple_alerts();
     });
     QObject::connect(&client,&Client::stateChanged,window,[&]{ apple_dock_offline(client.state()=="retry"); });
+    const auto showStatus=[](int status){
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        PresenceMark::image(status,256).save(&buffer,"PNG");
+        apple_dock_status(png.constData(),int(png.size()));
+    };
     QObject::connect(&client,&Client::notification,window,[&](QString title,QString body,QString target){
         apple_notify(title.toUtf8(),body.left(512).toUtf8(),target.toUtf8(),!callSounds.alert());
     });
@@ -153,11 +165,20 @@ int main(int argc, char **argv)
     QObject::connect(&tray,&QSystemTrayIcon::activated,window,[&](QSystemTrayIcon::ActivationReason reason){
         if (reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) Q_EMIT client.raiseWindow();
     });
+#ifdef Q_OS_WIN
+    TaskbarMark taskbar(window);
+#endif
+    const auto showStatus=[&](int status){
+        // Without a connection the tray icon turns grey.
+        tray.setIcon(client.state()=="retry"?QIcon(app.windowIcon().pixmap(64,QIcon::Disabled))
+                                            :PresenceMark::over(app.windowIcon(),status));
+#ifdef Q_OS_WIN
+        taskbar.set(PresenceMark::image(status,TaskbarMark::side()));
+#endif
+    };
     QObject::connect(&client,&Client::stateChanged,&tray,[&]{
         last.clear();
-        // Without a connection the tray icon turns grey and says so.
         const bool offline=client.state()=="retry";
-        tray.setIcon(offline?QIcon(app.windowIcon().pixmap(64,QIcon::Disabled)):app.windowIcon());
         tray.setToolTip(offline?QCoreApplication::translate("Client","BizLink · no connection, reconnecting…"):QStringLiteral("BizLink"));
     });
     QObject::connect(&client,&Client::notification,&tray,[&](QString title,QString body,QString target){
@@ -172,6 +193,18 @@ int main(int argc, char **argv)
         if (!last.isEmpty()) client.activateNotification(last);
     });
 #endif
+    // The own status on the application icon. People change often, the icon seldom.
+    QString shown;
+    const auto syncStatus=[&]{
+        const int status=client.state()=="online"?client.presence():0;
+        const auto now=client.state()+QString::number(status);
+        if (shown==now) return;
+        shown=now;
+        showStatus(status);
+    };
+    QObject::connect(&client,&Client::peopleChanged,window,syncStatus);
+    QObject::connect(&client,&Client::stateChanged,window,syncStatus);
+    syncStatus();
     if (!client.demo()) client.restoreLogin();
     return app.exec();
 }

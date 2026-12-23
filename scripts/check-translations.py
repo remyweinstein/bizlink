@@ -3,8 +3,8 @@
 """Checks the interface translations (gui/i18n/*.json).
 
 Every string marked for translation in the sources (qsTr, tr, QT_TR_NOOP,
-QT_TRANSLATE_NOOP, QCoreApplication::translate) needs a Russian and a Chinese
-translation, plural strings ("%n") need their forms in every language, no
+QT_TRANSLATE_NOOP, QCoreApplication::translate) needs a translation into
+every language, plural strings ("%n") need their forms in every language, no
 translation may be left without a source, and no Cyrillic text may stay in the
 sources outside the translations (the tests and the command line tool aside).
 """
@@ -15,7 +15,7 @@ import sys
 
 root = pathlib.Path(__file__).resolve().parent.parent
 gui = root / "gui"
-forms = {"en": 2, "ru": 3, "zh_CN": 1}
+forms = {"en": 2, "de": 2, "es": 2, "fr": 2, "pt_BR": 2, "ru": 3, "zh_CN": 1}
 literal = r'"((?:[^"\\]|\\.)*)"'
 marks = [
     re.compile(r'\b(?:qsTr|tr|QT_TR_NOOP)\(\s*' + literal),

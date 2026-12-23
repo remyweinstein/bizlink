@@ -31,6 +31,7 @@ int JsonTranslator::pluralForm(const QString &code, int n)
         return 2;
     }
     if (code.startsWith("zh")) return 0;
+    if (code == "fr" || code == "pt_BR") return n <= 1 ? 0 : 1;
     return n == 1 ? 0 : 1;
 }
 
@@ -64,9 +65,8 @@ QString Languages::systemLanguage()
     // The first of the user's preferred languages that BizLink has.
     for (const auto &name : QLocale::system().uiLanguages()) {
         const auto lower = name.toLower();
-        if (lower.startsWith("ru")) return "ru";
-        if (lower.startsWith("zh")) return "zh_CN";
-        if (lower.startsWith("en")) return "en";
+        for (const auto &code : available())
+            if (lower.startsWith(code.left(2))) return code;
     }
     return "en";
 }
@@ -92,7 +92,7 @@ void Languages::apply()
     translator.load(wanted);
     if (!translator.isEmpty()) QCoreApplication::installTranslator(&translator);
     active = wanted;
-    QLocale::setDefault(QLocale(wanted == "zh_CN" ? QStringLiteral("zh_CN") : wanted));
+    QLocale::setDefault(QLocale(wanted));
     if (engine) engine->retranslate();
     Q_EMIT changed();
 }

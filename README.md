@@ -41,7 +41,8 @@ affiliated with Microsoft.
 - Light and dark appearance, colour themes and wallpapers behind the whole
   window, with see-through panels over them
 - Checking for and installing updates from GitHub releases
-- Interface in English, Russian and Chinese: the system language by default,
+- Interface in English, German, Spanish, French, Portuguese (Brazil), Russian
+  and Chinese: the system language by default,
   changed in Settings → Language
 
 ## Installation

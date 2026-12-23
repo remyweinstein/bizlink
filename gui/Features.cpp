@@ -1,5 +1,6 @@
 // Desktop features shared by the Qt platforms. GPLv2+
 #include "Client.h"
+#include "PresenceMark.h"
 #include "Calendar.h"
 #include <QUuid>
 #include <QClipboard>
@@ -609,9 +610,11 @@ void Client::handleExtra(const sfb_event &e)
     const auto id=normalized(a), key=token(e.ptr), room="chat:"+key;
     switch (e.kind) {
     case SFB_EV_NOTIFY_ERROR:
-        warn(withNames(a)+" · "+withNames(b));
+        // The text says the same as this title, and with the name.
+        warn(a=="User unavailable" && !b.isEmpty() ? withNames(b) : withNames(a)+" · "+withNames(b));
         if (e.n1==SFB_HELP_MICROPHONE) {
             problemSettings="ms-settings:privacy-microphone";
+            noticeTime.stop(); // it has a button to press
             Q_EMIT errorChanged();
         }
         return;
@@ -874,7 +877,7 @@ void Client::loadHistory()
     QFile file(historyFile);
     if (!file.open(QIODevice::ReadOnly)) return;
     auto data=QJsonDocument::fromJson(file.readAll());
-    if (!data.isObject()) { historyFile.clear(); warn(tr("The history file is damaged. Overwriting it is off.")); return; }
+    if (!data.isObject()) { historyFile.clear(); warn(tr("The history file is damaged. Overwriting it is off."),true); return; }
     auto root=data.toVariant().toMap();
     recentCalls=root.value("calls").toList();
     for (const auto &id:root.value("bizlink").toStringList()) bizlinkUsers.insert(id);
@@ -928,6 +931,9 @@ void Client::loadHistory()
     }
     if (repaired) saveSoon();
 }
+
+QString Client::presenceTone(int status) const { return PresenceMark::tone(status); }
+QString Client::presenceGlyph(int status) const { return PresenceMark::glyph(status); }
 
 QString Client::presenceImage(QString color, QString mark, bool dark) const
 {
