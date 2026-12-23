@@ -4,7 +4,7 @@
 
 **BizLink is an open-source desktop client for Skype for Business Server
 (on-premises).** It is for people whose company still runs its own Skype for
-Business server and who need chat, calls, screen sharing and meetings on Ubuntu,
+Business server and who need chat, calls, screen sharing and meetings on Linux,
 a Mac or Windows. Microsoft has no Linux client, and its Mac client
 [needs an Edge Server and a reverse proxy](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/mac-requirements); BizLink signs in
 to the server directly over SIP/TLS.
@@ -40,7 +40,7 @@ affiliated with Microsoft.
   and you can stop that at any time
 - Exchange (EWS) meetings for the coming week, with reminders
 - Notifications, unread count on the Dock icon and a mark on it while the
-  connection is lost (macOS); a grey tray icon on Windows and Ubuntu
+  connection is lost (macOS); a grey tray icon on Windows and Linux
 - Your own sounds for new messages and incoming calls
 - The close button quits or keeps BizLink running, minimized
 - Light and dark appearance, colour themes and wallpapers behind the whole
@@ -152,7 +152,7 @@ Contacts, replies, calls and meetings are simulated on your computer.
   so or the other person's program declines the video.
 - To let others control your screen, macOS wants BizLink to be allowed in
   Privacy & Security → Accessibility. On Windows, windows of programs run as
-  administrator do not obey them. On Ubuntu with Wayland, tick the control before sharing:
+  administrator do not obey them. On Linux with Wayland, tick the control before sharing:
   the system then asks whether to allow the mouse and the keyboard.
 - While you control a screen, letters depend on the keyboard layout chosen on the
   other computer, and on yours while others control it. Between a Mac and a PC,

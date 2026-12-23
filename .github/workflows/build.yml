@@ -275,10 +275,10 @@ jobs:
         run: |
           if command -v dnf; then
             dnf -y install --setopt=install_weak_deps=False mesa-libGL mesa-libEGL libglvnd-glx libglvnd-egl fontconfig \
-              libwayland-cursor libwayland-egl pipewire-libs alsa-lib dejavu-sans-fonts
+              libwayland-cursor libwayland-egl libXfixes pipewire-libs alsa-lib dejavu-sans-fonts
           else
             apt-get update
-            apt-get install -y --no-install-recommends libgl1 libegl1 libfontconfig1 libwayland-cursor0 libwayland-egl1 \
+            apt-get install -y --no-install-recommends libgl1 libegl1 libfontconfig1 libwayland-cursor0 libwayland-egl1 libxfixes3 \
               libpipewire-0.3-0t64 libasound2t64 fonts-dejavu-core
           fi
       - uses: actions/download-artifact@v4
@@ -290,7 +290,8 @@ jobs:
           # a container has no FUSE to mount it
           ./BizLink-*.AppImage --appimage-extract > /dev/null
           find squashfs-root/usr -type f \( -name '*.so*' -o -name bizlink \) -exec ldd {} + > libraries.txt
-          ! grep 'not found' libraries.txt
+          # not "! grep": the shell does not stop at it
+          if grep 'not found' libraries.txt; then exit 1; fi
           QT_QPA_PLATFORM=offscreen timeout 15 squashfs-root/AppRun --demo || [ $? = 124 ]
 
   release:
