@@ -9,6 +9,7 @@
 #include <atomic>
 #include <map>
 #include <memory>
+#include <optional>
 #include <QVariant>
 #if defined(SFB_QT_MEDIA)
 #include "ShareOverlay.h"
@@ -22,8 +23,8 @@ class Client final : public QObject {
     Q_PROPERTY(QString errorSettings READ errorSettings NOTIFY errorChanged)
     Q_PROPERTY(QString account READ account NOTIFY stateChanged)
     Q_PROPERTY(bool demo READ demo NOTIFY stateChanged)
-    Q_PROPERTY(QVariantList people READ people NOTIFY peopleChanged)
-    Q_PROPERTY(QVariantList callHistory READ callHistory NOTIFY peopleChanged)
+    Q_PROPERTY(QVariantList people READ shownPeople NOTIFY listsChanged)
+    Q_PROPERTY(QVariantList callHistory READ shownCalls NOTIFY listsChanged)
     Q_PROPERTY(QVariantMap current READ current NOTIFY peopleChanged)
     Q_PROPERTY(QVariantList messages READ messages NOTIFY messagesChanged)
     Q_PROPERTY(QString selected READ selected NOTIFY selectedChanged)
@@ -43,6 +44,10 @@ public:
     QString selected() const { return active; }
     QVariantList people() const;
     QVariantList callHistory() const;
+    // For QML, which reads a list property anew for every element it touches:
+    // the lists are made once per change, not once per element.
+    QVariantList shownPeople() const;
+    QVariantList shownCalls() const;
     QVariantMap current() const;
     QVariantList messages() const;
     Q_INVOKABLE QVariantList messagesFor(const QString &id) const;
@@ -139,6 +144,7 @@ Q_SIGNALS:
     void stateChanged();
     void errorChanged();
     void peopleChanged();
+    void listsChanged();   // follows peopleChanged, once the lists for QML are dropped
     void selectedChanged();
     void messagesChanged();
     void draftChanged(QString id);
@@ -213,7 +219,8 @@ private:
     int ownStatus = 0;
     qint64 sequence = 0, lastSent = 0;
     sfb_client *client = nullptr;
-    QTimer pump, deadline, refresh;
+    QTimer pump, deadline, refresh, draftPause;
+    mutable std::optional<QVariantList> peopleShown, callsShown;
     QString ownNote, ownName, profile, loginName, hostName, servicePort, historyFile;
     QByteArray credential;
     bool kerberos = false;   // signed in with the ticket of the system: no login, no password

@@ -18,6 +18,7 @@
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
+#include <QQmlComponent>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QQuickWindow>
@@ -302,6 +303,38 @@ private Q_SLOTS:
             QCOMPARE(Client::storedText("Файл получен · a.png"),QString("File received · a.png"));
         }
         qputenv("BIZLINK_LANGUAGE",forced);
+    }
+
+    // Typing does not rebuild the lists for every letter, and a rebuild makes them once.
+    void typingLeavesListsAlone()
+    {
+        Client client;
+        const QString id="bob@example.org";
+        client.peers[id].groups={"Team"};
+        client.peers[id].name="Bob";
+        QQmlEngine engine;
+        engine.rootContext()->setContextProperty("biz",&client);
+        Q_EMIT client.peopleChanged();
+        QCOMPARE(client.shownPeople().size(),1);
+        QCOMPARE(client.shownPeople().constData(),client.shownPeople().constData());
+        QQmlComponent component(&engine);
+        component.setData("import QtQml\nQtObject { property string title:biz.people[0].title }",{});
+        std::unique_ptr<QObject> bound(component.create());
+        QVERIFY(bound);
+        QCOMPARE(bound->property("title").toString(),QString("Bob"));
+
+        QSignalSpy changes(&client,&Client::peopleChanged);
+        for (const auto text:{"h","he","hel","hell","hello"}) {
+            client.setDraft(id,text);
+            QTest::qWait(200);
+        }
+        QCOMPARE(changes.count(),0);
+        QTRY_COMPARE(changes.count(),1);
+        QVERIFY(client.shownPeople().first().toMap()["hasDraft"].toBool());
+
+        client.peers[id].name="Robert";
+        Q_EMIT client.peopleChanged();
+        QCOMPARE(bound->property("title").toString(),QString("Robert"));
     }
 
     // The whole window in each language, and switching it in Settings.

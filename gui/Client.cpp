@@ -25,6 +25,13 @@ static QString address(QString s)
 
 Client::Client()
 {
+    // QML hears a signal before any connection made here: with peopleChanged itself
+    // it would still read the old lists.
+    connect(this, &Client::peopleChanged, this, [this] {
+        peopleShown.reset();
+        callsShown.reset();
+        Q_EMIT listsChanged();
+    });
     watchPower();
     watchNetwork();
     // Qt on macOS and Windows does not normally dispatch the GLib default context.
@@ -58,6 +65,9 @@ Client::Client()
     });
     refresh.setSingleShot(true);
     connect(&refresh, &QTimer::timeout, this, &Client::peopleChanged);
+    // The list of chats shows the draft after a pause: not rebuilt for every letter.
+    draftPause.setSingleShot(true);
+    connect(&draftPause, &QTimer::timeout, this, &Client::peopleChanged);
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
         lost(tr("The server did not answer in 25 seconds."));
@@ -102,6 +112,7 @@ void Client::reset(bool keepLog)
 {
     deadline.stop();
     refresh.stop();
+    draftPause.stop();
     pump.stop();
     saveHistory();
     disconnectCore();
@@ -256,6 +267,18 @@ QVariantList Client::people() const
     return rows;
 }
 
+QVariantList Client::shownPeople() const
+{
+    if (!peopleShown) peopleShown = people();
+    return *peopleShown;
+}
+
+QVariantList Client::shownCalls() const
+{
+    if (!callsShown) callsShown = callHistory();
+    return *callsShown;
+}
+
 QVariantMap Client::current() const
 {
     auto it = peers.constFind(active);
@@ -302,7 +325,7 @@ void Client::setDraft(QString id, QString text)
     if (!peers.contains(id) || peers[id].draft == text) return;
     peers[id].draft = text;
     Q_EMIT draftChanged(id);
-    refresh.start(160);
+    draftPause.start(700);
 }
 
 void Client::select(QString id)
