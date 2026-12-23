@@ -29,7 +29,7 @@ DropArea {
         threadMessages=rows
     }
     function loadPeer() {
-        typing.stop(); chat.quote=null; chat.searching=false; query.clear()
+        typing.stop(); chat.quote=null; chat.important=false; chat.searching=false; query.clear()
         syncDraft()
         loadThread()
         Qt.callLater(thread.end)
@@ -104,10 +104,12 @@ ColumnLayout {
     property var person: { const people=biz.people; return biz.personFor(dropZone.peerId) }
     property bool searching:false
     property var quote:null
+    // For the message being written; group chats have no importance.
+    property bool important:false
     function send() {
         if(!compose.text.trim()) return
         const prefix=quote ? quoted(quote) : ""
-        if(biz.send(dropZone.peerId,prefix+compose.text)) { quote=null; compose.clear(); compose.forceActiveFocus() }
+        if(biz.send(dropZone.peerId,prefix+compose.text,important)) { quote=null; important=false; compose.clear(); compose.forceActiveFocus() }
     }
     function splitQuote(text) {
         let lines=text.replace(/\r\n/g,"\n").split("\n"), i=0, quoted=[]
@@ -243,11 +245,16 @@ ColumnLayout {
                 objectName:"bubble"+index
                 property var parts:chat.splitQuote(row.m.text)
                 property color ink:row.m.mine?"white":win.ink
-                width:Math.min(row.width-(row.m.mine?130:174),Math.max(body.implicitWidth,author.implicitWidth,quoted.implicitWidth+10,by.implicitWidth+10,row.attachment?Math.max(214,filename.implicitWidth+34):0)+20)
+                width:Math.min(row.width-(row.m.mine?130:174),Math.max(row.m.important?urgent.implicitWidth:0,body.implicitWidth,author.implicitWidth,quoted.implicitWidth+10,by.implicitWidth+10,row.attachment?Math.max(214,filename.implicitWidth+34):0)+20)
                 height:content.height+12; radius:12
                 color:row.m.mine?win.mine:win.theirs
                 Column {
                     id:content; x:10; y:6; width:parent.width-20; spacing:6
+                    Row {
+                        id:urgent; objectName:"important"+index; visible:!!row.m.important; spacing:3
+                        Glyph { name:"important"; width:11; height:11; weight:4; anchors.verticalCenter:parent.verticalCenter; tint:row.m.mine?"white":"#ff3b30" }
+                        Caption { text:qsTr("Important"); font.pixelSize:11; font.weight:Font.DemiBold; color:row.m.mine?"white":"#ff3b30" }
+                    }
                     Caption { id:author; text:row.m.author||""; visible:!!text; font.weight:Font.DemiBold; color:win.blue; width:parent.width }
                     Item {
                         visible:!!bubble.parts.excerpt; width:parent.width; height:excerpt.height
@@ -584,6 +591,12 @@ ColumnLayout {
                     if(edge!==pos) remove(Math.min(pos,edge),Math.max(pos,edge))
                 }
             }
+        }
+        IconButton {
+            objectName:"importance"; visible:!chat.person.multi; glyph:"important"; iconSize:15
+            tip:chat.important?qsTr("Important message. Click to make it an ordinary one"):qsTr("Mark the message as important")
+            tint:chat.important?"#ff3b30":"#85858a"; base:chat.important?"#26ff3b30":"transparent"
+            onClicked:{ chat.important=!chat.important; compose.forceActiveFocus() }
         }
         IconButton { objectName:"send"; glyph:"send"; tip:qsTr("Send"); enabled:!!compose.text.trim() && biz.state==="online"; tint:enabled?win.blue:win.sub; iconSize:15; onClicked:chat.send() }
     }

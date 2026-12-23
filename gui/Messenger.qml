@@ -144,6 +144,7 @@ Item {
                         if(k==="ask") biz.answer(dialog.token,true)
                         else if(k==="clear") { biz.clearCalls(""); page.recent={} }
                         else if(k==="clearWith") { biz.clearCalls(t); if(page.recent.uri===t) page.recent={} }
+                        else if(k==="block") biz.privacy(t,32000)
                         else if(k==="join") biz.meeting(entry.text,false)
                         else if(["invite","leave","new"].includes(k)) biz.group(k,t,entry.text)
                         else biz.contact(k,k==="add"?entry.text:t,k==="add"?category.text:"")

@@ -28,6 +28,13 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   conference". While you share your screen, the client publishes the
   presenting status at the Do not disturb level; your previous status comes
   back when sharing ends.
+- The contacts have three views: Groups, Status (the available first, then busy, do
+  not disturb, away and offline; everyone once) and Relationships, by privacy level.
+- A contact's privacy level (what they see of you) is in their right-click menu:
+  friends and family, workgroup, colleagues, external contacts, blocked, or
+  automatic. The server keeps the levels, Skype for Business shares them. The
+  Relationships view of the contacts lists people by level, the blocked ones too
+  even if they are not contacts.
 - While you show a screen, it has a yellow frame and a panel with pens: draw
   over the screen, undo, erase, stop presenting. Esc (on Ubuntu with Wayland,
   a right click) ends drawing, the drawing stays until you erase it. The other
@@ -61,6 +68,9 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   A grey "?" means the client is not known yet. Contacts online whose client is not
   known yet are asked with a silent SIP OPTIONS request, one every 2.5 seconds and
   once per session; opening a contact asks at once.
+- Important messages: press "!" next to the send button before sending. It applies to
+  one message and only in one-to-one chats. BizLink on the other side shows
+  "Important" on the message and "❗" in the notification.
 - Reactions: point at a message, press the heart and choose an emoji. If the
   other person uses BizLink, both of you see it on the message itself; click it
   to take it back. A faded reaction is not confirmed yet: the person is offline

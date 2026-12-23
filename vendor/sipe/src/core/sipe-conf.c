@@ -884,7 +884,7 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 			g_free(reason);
 #endif
 		} else if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->audio)
-			sipe_backend_notify_error(SIPE_CORE_PUBLIC, _("Call"),
+			sipe_backend_notify_error(SIPE_CORE_PUBLIC, _("Unable to establish a call"),
 						  _("Failed to create the conversation for the call."));
 		return FALSE;
 	}

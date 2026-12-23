@@ -118,3 +118,14 @@ Qt desktop:
   still taken (a timeout callback returning FALSE keeps the transaction). An answer to our INVITE after the
   other side's own INVITE no longer changes the conversation in use.
   Checked by scripts/test_message_fate.py.
+- sipe-ocs2007.c / sipe-subscriptions.c / sipe-core-private.h (SfbMac): privacy levels for the interface.
+  sfb_core_access_set() changes the level of a person and waits for the answer: our copy of the containers
+  changes only when the server agreed, a refusal is reported, on 409 the levels are asked for anew. Changes
+  go one by one, as each names the container versions. sfb_access_told() gives the backend the level of every
+  contact, and of others with a level of their own. sipe_ocs2007_find_access_level() knows "federated"
+  members. sipe_ocs2007_free() clears the freed list.
+  Checked by scripts/test_privacy.py.
+- sipe-im.c / sipe-incoming.c / sipe-session.h (SfbMac): important messages. One goes out with
+  "Priority: urgent" (RFC 3261) in its INVITE or MESSAGE; the same header, or "emergency", marks an incoming
+  one. On an INVITE without text it is about the first message of the conversation.
+  Checked by scripts/test_message_fate.py important.

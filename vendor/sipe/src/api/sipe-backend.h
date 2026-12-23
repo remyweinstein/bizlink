@@ -989,6 +989,9 @@ void sipe_backend_buddy_request_authorization(struct sipe_core_public *sipe_publ
 					      sipe_backend_buddy_request_authorization_cb deny_cb,
 					      gpointer data);
 
+/* SfbMac: the privacy level of a person; without a person all the levels told before are void */
+void sfb_access_told(struct sipe_core_public *sipe_public,
+		     const gchar *who, int level, gboolean automatic);
 gboolean sipe_backend_buddy_is_blocked(struct sipe_core_public *sipe_public,
 				       const gchar *who);
 

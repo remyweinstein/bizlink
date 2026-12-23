@@ -166,10 +166,32 @@ private Q_SLOTS:
             QCOMPARE(Client::nativeText("The message for bob@example.org was not delivered: the person is offline"),
                      QString("Сообщение для bob@example.org не доставлено: собеседник не в сети"));
             QCOMPARE(Client::nativeText("Screen sharing · Could not prepare the media streams"),
-                     QString("Демонстрация экрана · Не удалось подготовить медиапотоки"));
+                     QString("Презентация · Не удалось подготовить медиапотоки"));
             QCOMPARE(Client::nativeText("Meeting audio is unavailable · text\n(error 3110)"),
                      QString("Звук собрания недоступен · text\n(ошибка 3110)"));
             QCOMPARE(Client::nativeText("TLS error (5)"),QString("Ошибка TLS (5)"));
+            QCOMPARE(Client::nativeText("User unavailable · User sip:bob@example.org is not available"),
+                     QString("Пользователь недоступен · Пользователь sip:bob@example.org сейчас недоступен"));
+            QCOMPARE(Client::nativeText("Invitation · bob@example.org declined the invitation or is unavailable"),
+                     QString("Приглашение · bob@example.org не принимает приглашение или недоступен"));
+            {
+                // A failed call names the person, not the address.
+                Client failed;
+                failed.peers["bob@example.org"].name="Борис Ким";
+                const auto notice=[&](const char *title,const char *text) {
+                    failed.handleExtra({SFB_EV_NOTIFY_ERROR,title,text,nullptr,nullptr,0,0,nullptr});
+                    return failed.error();
+                };
+                QCOMPARE(notice("User unavailable","User sip:Bob@example.org is not available"),
+                         QString("Пользователь недоступен · Пользователь Борис Ким сейчас недоступен"));
+                QCOMPARE(notice("Call with sip:bob@example.org failed","Media error"),
+                         QString("Не удался звонок: Борис Ким · Ошибка медиапотока"));
+                QCOMPARE(notice("User unavailable","User sip:eve@example.org is not available"),
+                         QString("Пользователь недоступен · Пользователь eve@example.org сейчас недоступен"));
+                QVERIFY(notice("Failed to join the conference","\"sip:bob@example.org;gruu;opaque=app\" is not a valid conference URI")
+                        .contains("«sip:bob@example.org;gruu;opaque=app»"));
+                QVERIFY(!failed.peers.contains("eve@example.org"));
+            }
             {
                 // A question of the core and its buttons.
                 Client asked;
@@ -190,6 +212,8 @@ private Q_SLOTS:
             Languages languages;
             QCOMPARE(Client::storedText("Звонок завершён, 1:05"),QString("通话已结束，1:05"));
             QCOMPARE(Client::storedText("Missed call"),QString("未接来电"));
+            QCOMPARE(Client::nativeText("User unavailable · User sip:bob@example.org is not available"),
+                     QString("用户不可用 · 用户 sip:bob@example.org 当前不可用"));
         }
         qputenv("BIZLINK_LANGUAGE","en");
         {
@@ -1363,6 +1387,38 @@ private Q_SLOTS:
         }
         capture("chats");
         {
+            // Important: for one message, then the button is off again. The echo is ordinary.
+            const auto id=client.selected();
+            const int before=client.messagesFor(id).size();
+            QVERIFY(!item("important0")->isVisible());
+            click(item("importance"));
+            item("compose")->setProperty("text","Срочно посмотри");
+            capture("important-compose");
+            click(item("send"));
+            QTRY_COMPARE(client.messagesFor(id).size(),before+2);
+            QVERIFY(client.messagesFor(id).at(before).toMap()["important"].toBool());
+            QVERIFY(!client.messagesFor(id).at(before+1).toMap()["important"].toBool());
+            item("compose")->setProperty("text","Обычное");
+            click(item("send"));
+            QTRY_COMPARE(client.messagesFor(id).size(),before+4);
+            QVERIFY(!client.messagesFor(id).at(before+2).toMap()["important"].toBool());
+            // From the other side, with a mark in the notification of a chat that is not open.
+            sfb_event im{}; im.kind=SFB_EV_IM; im.a="sip:anna@example.org"; im.b="Горит!"; im.c="Горит!"; im.n1=1;
+            client.handle(im);
+            QTRY_VERIFY(item("important"+QString::number(before+4)) && item("important"+QString::number(before+4))->isVisible());
+            capture("important");
+            client.offlineDemo=false; client.focused=false;
+            QSignalSpy alerts(&client,&Client::notification);
+            client.handle(im);
+            client.offlineDemo=true; client.focused=true;
+            QCOMPARE(alerts.size(),1);
+            QCOMPARE(alerts.first().at(1).toString(),QString("❗ Горит!"));
+            auto &items=client.peers[id].items;
+            while (items.size()>before) items.removeLast();
+            client.peers[id].unread=0;
+            Q_EMIT client.messagesChanged();
+        }
+        {
             // Not delivered: a red mark, and "send again" next to "quote" on hover.
             client.append(client.selected(),"Не дошло",true,{},"failed");
             const auto index=QString::number(client.messagesFor(client.selected()).size()-1);
@@ -1563,6 +1619,119 @@ private Q_SLOTS:
             QTest::qWait(150);
             click(item("promptOk"));
             QTRY_VERIFY(client.peers["dmitry@example.org"].groups.isEmpty());
+            {
+                // Privacy levels: the menu of a contact and the list by level.
+                auto model=[&](int row,const char *key) {
+                    return engine.toScriptValue(item("people")->property("model")).property(row).property(key).toString();
+                };
+                auto rowOf=[&](const QString &uri) {
+                    for (int i=0;i<item("people")->property("count").toInt();++i) if (model(i,"uri")==uri) return i;
+                    return -1;
+                };
+                auto choose=[&](const QString &uri,const QString &level,const char *picture=nullptr) {
+                    const auto row=QString::number(rowOf(uri));
+                    auto person=item("personRow"+row);
+                    QVERIFY(person);
+                    QTest::qWait(50);
+                    QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,
+                                      person->mapToScene(QPointF(person->width()/2,person->height()/2)).toPoint());
+                    QTRY_VERIFY(item("removeContact"+row) && item("removeContact"+row)->isVisible());
+                    auto menu=item("removeContact"+row)->property("menu").value<QObject*>();
+                    QTRY_VERIFY(menu && menu->property("opened").toBool());
+                    QObject *levels=nullptr;
+                    QQuickItem *entry=nullptr;
+                    for (int i=0;i<menu->property("count").toInt() && !entry;++i) {
+                        QQuickItem *at=nullptr;
+                        QMetaObject::invokeMethod(menu,"itemAt",Q_RETURN_ARG(QQuickItem*,at),Q_ARG(int,i));
+                        if (!at) continue;
+                        levels=at->property("subMenu").value<QObject*>();
+                        if (levels && levels->objectName()=="privacyMenu"+row) entry=at;
+                    }
+                    QVERIFY(entry);
+                    // As by hand: over the entry, and the levels open beside it.
+                    QTest::qWait(150);
+                    QTest::mouseMove(window,entry->mapToScene(entry->boundingRect().center()).toPoint());
+                    QTRY_VERIFY(levels->property("opened").toBool());
+                    QTest::qWait(150);
+                    if (picture) capture(picture);
+                    if (level.isEmpty()) return;
+                    click(item("privacyMenu"+row+"_"+level));
+                    QTRY_VERIFY(!menu->property("visible").toBool());
+                };
+                const QString anna="anna@example.org";
+                QCOMPARE(client.peers[anna].access,int(SFB_ACCESS_COLLEAGUES));
+                QVERIFY(client.peers[anna].accessAuto);
+                choose(anna,"300","privacy-menu");
+                QCOMPARE(client.peers[anna].access,int(SFB_ACCESS_WORKGROUP));
+                QVERIFY(!client.peers[anna].accessAuto);
+                // Somebody's status comes while the levels are open: the list is made anew under them.
+                choose(anna,"");
+                Q_EMIT client.peopleChanged();
+                QTest::qWait(300);
+                QTest::keyClick(window,Qt::Key_Escape);
+                QTest::keyClick(window,Qt::Key_Escape);
+                QTest::qWait(150);
+                click(item("view_levels"));
+                QTRY_COMPARE(model(rowOf(anna),"category"),QString(":level300"));
+                QCOMPARE(model(0,"category"),QString(":level400"));   // an empty level is shown as such
+                QCOMPARE(model(0,"empty"),QString("true"));
+                capture("privacy-levels");
+                // Blocking asks first.
+                choose(anna,"32000");
+                QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+                QTest::qWait(150);
+                QCOMPARE(client.peers[anna].access,int(SFB_ACCESS_WORKGROUP));
+                click(item("promptOk"));
+                QTRY_COMPARE(client.peers[anna].access,int(SFB_ACCESS_BLOCKED));
+                QTRY_COMPARE(model(rowOf(anna),"category"),QString(":level32000"));
+                QTest::qWait(150);
+                choose(anna,"automatic");
+                QCOMPARE(client.peers[anna].access,int(SFB_ACCESS_COLLEAGUES));
+                QVERIFY(client.peers[anna].accessAuto);
+                // A blocked stranger is listed, or could not be unblocked; other strangers are not.
+                client.handleExtra({SFB_EV_ACCESS,"sip:rude@other.org",nullptr,nullptr,nullptr,SFB_ACCESS_BLOCKED,0,nullptr});
+                QTRY_COMPARE(model(rowOf("rude@other.org"),"category"),QString(":level32000"));
+                client.handleExtra({SFB_EV_ACCESS,"sip:rude@other.org",nullptr,nullptr,nullptr,SFB_ACCESS_EXTERNAL,1,nullptr});
+                QTRY_COMPARE(rowOf("rude@other.org"),-1);
+                client.peers.remove("rude@other.org");
+                // The server took its levels back: the groups again, and nothing to choose.
+                const auto kept=client.peers;
+                client.handleExtra({SFB_EV_ACCESS,nullptr,nullptr,nullptr,nullptr,0,0,nullptr});
+                QTRY_VERIFY(!item("view_levels")->isVisible());
+                QVERIFY(item("view_status")->isVisible());
+                QTRY_COMPARE(model(rowOf(anna),"category").startsWith(":level"),false);
+                client.privacy(anna,SFB_ACCESS_BLOCKED);
+                QCOMPARE(client.peers[anna].access,0);
+                client.peers=kept;
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(item("view_levels")->isVisible());
+                QTest::qWait(150);
+                // By status: the available first, everyone once; a new status moves the person.
+                click(item("view_status"));
+                QTRY_COMPARE(model(rowOf(anna),"category"),QString(":status1"));
+                QStringList order, once;
+                for (int i=0;i<item("people")->property("count").toInt();++i) { order << model(i,"category"); once << model(i,"uri"); }
+                QCOMPARE(QSet<QString>(once.cbegin(),once.cend()).size(),once.size());
+                int contacts=0;
+                for (const auto &p:client.peers) contacts+=!p.groups.isEmpty();
+                QCOMPARE(once.size(),contacts);
+                const QStringList sections{":status1",":status4",":status6",":status8",":status10",":status0"};
+                QVERIFY(std::is_sorted(order.cbegin(),order.cend(),[&](const QString &a,const QString &b){ return sections.indexOf(a)<sections.indexOf(b); }));
+                QCOMPARE(model(rowOf("max@example.org"),"category"),QString(":status4"));
+                QCOMPARE(model(rowOf("oleg@example.org"),"category"),QString(":status8"));
+                QCOMPARE(model(rowOf("vera@example.org"),"category"),QString(":status10"));
+                capture("contacts-status");
+                client.peers[anna].status=6;
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(model(rowOf(anna),"category"),QString(":status6"));
+                QCOMPARE(rowOf(anna),rowOf("max@example.org")+1);   // after the busy one
+                client.peers[anna].status=1;
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(model(rowOf(anna),"category"),QString(":status1"));
+                click(item("view_groups"));
+                QTRY_COMPARE(model(rowOf(anna),"category").startsWith(":"),true);
+                QTRY_COMPARE(model(rowOf(anna),"category").startsWith(":status"),false);
+            }
             // The call log: one entry, then every call with the person.
             client.recentCalls={QVariantMap{{"uri","anna@example.org"},{"start",300},{"kind","Исходящий"}},
                                 QVariantMap{{"uri","anna@example.org"},{"start",200},{"kind","Входящий"}},

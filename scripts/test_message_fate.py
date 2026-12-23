@@ -81,10 +81,10 @@ def order(text):
     request("MESSAGE", "orders@example.org", text, "Content-Type: text/plain; charset=UTF-8\r\n")
 
 
-def bob_invites():
+def bob_invites(extra=""):
     request("INVITE", "from-bob@example.org",
             "v=0\r\no=- 0 0 IN IP4 127.0.0.1\r\ns=session\r\nc=IN IP4 127.0.0.1\r\nt=0 0\r\nm=message 5060 sip null\r\n",
-            "Content-Type: application/sdp\r\n", ("bobs", ""))
+            "Content-Type: application/sdp\r\n" + extra, ("bobs", ""))
 
 
 def open_chat():
@@ -145,6 +145,29 @@ elif scenario == "reopened":
     assert third[2] == "three", third
     answer(third)
     expected = ["UNDELIVERED one", "ACCEPTED two", "ACCEPTED three"]
+    once.append("three")
+elif scenario == "important":
+    # "Priority: urgent" on what is sent as important, in the INVITE and in a MESSAGE, and only there.
+    order("shout one")
+    invite = wait("INVITE")
+    assert invite[1].get("priority") == "urgent", invite
+    answer(invite, extra="Supported: ms-text-format\r\n")
+    order("shout two")
+    message = wait("MESSAGE")
+    assert message[1].get("priority") == "urgent", message
+    answer(message)
+    order("say three")
+    message = wait("MESSAGE")
+    assert "priority" not in message[1], message
+    answer(message)
+    plain = "Content-Type: text/plain; charset=UTF-8\r\n"
+    request("MESSAGE", "orders@example.org", "fire", plain + "Priority: Urgent\r\n")
+    request("MESSAGE", "orders@example.org", "calm", plain + "Priority: non-urgent\r\n")
+    # Skype for Business gives it to the conversation: that is its first message.
+    bob_invites("Priority: urgent\r\n")
+    request("MESSAGE", "from-bob@example.org", "first", plain)
+    request("MESSAGE", "from-bob@example.org", "second", plain)
+    expected = ["ACCEPTED one", "ACCEPTED two", "ACCEPTED three"]
     once.append("three")
 elif scenario == "refused":
     order("say one")
@@ -219,4 +242,9 @@ if scenario == "late" and not line.startswith("UNCONFIRMED"):
     sys.exit(f"A message without an answer is called undelivered: {line}")
 if run.returncode or sorted(fates) != sorted(expected) or sorted(text for _, text, _ in sent) != sorted(once):
     sys.exit(f"Expected {expected} and {once} once each\nGot {fates} and {sent}\n({run.returncode}) {output}\n{errors[-4000:]}")
+if scenario == "important":
+    got = [f"{line.split()[0]} {line.split()[-1]}" for line in output.splitlines()
+           if line.split()[-1:] and line.split()[-1] in ("fire", "calm", "first", "second")]
+    if got != ["IMPORTANT fire", "IM calm", "IMPORTANT first", "IM second"]:
+        sys.exit(f"Importance of incoming messages: {got}\n{output}")
 print(fates)

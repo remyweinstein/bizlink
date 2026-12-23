@@ -57,12 +57,12 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
   -DBIZLINK_GSTREAMER=ON -DBIZLINK_TEST_CODECS=ON
 ```
 
-Для показа экрана в Wayland нужен работающий портал ScreenCast и PipeWire.
+Для презентаций в Wayland нужен работающий портал ScreenCast и PipeWire.
 В X11 используется ximagesrc. Определение бездействия на Linux использует
 GNOME Mutter. Сохранение паролей требует доступной службы Secret Service.
 
 **Windows x64**. В MSYS2 CLANG64 установите пакеты из задания Windows в CI.
-Для звука, видео и показа экрана дополнительно нужны плагины GStreamer
+Для звука, видео и презентаций дополнительно нужны плагины GStreamer
 good, bad, ugly и libav с x264enc, avdec_h264 и d3d11screencapturesrc.
 
 ```sh
@@ -71,7 +71,7 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 ```
 
 На Windows и Ubuntu без `BIZLINK_GSTREAMER` собирается клиент без звонков,
-показа экрана и файлов. Завершите сборку на выбранной платформе
+презентаций и файлов. Завершите сборку на выбранной платформе
 
 ```sh
 cmake --build .build/desktop
@@ -135,7 +135,7 @@ Sources/CSipe/
     sfb-media.c           звонки, видео, ICE (libnice), SRTP (libsrtp2)
     sfb-audio.c           звук (VoiceProcessingIO), G.722 / G.711
     sfb-ft.c              передача файлов
-    sfb-appshare.c        демонстрация экрана
+    sfb-appshare.c        презентация
 Sources/SfbKit/         адаптеры macOS для видео, календаря и Keychain
 gui/                    интерфейс Qt/QML и адаптеры платформ
 portable/               переносимый бэкенд SIPE и консольные клиенты

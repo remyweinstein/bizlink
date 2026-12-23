@@ -25,7 +25,29 @@ ApplicationWindow {
         return id==="outgoing"?qsTr("Outgoing"):id==="incoming"?qsTr("Incoming"):id==="missed"?qsTr("Missed"):kind
     }
     // Contact list sections: the built-in ones have ids, the rest are group names.
+    // Privacy levels of Skype for Business, by the number of their container on the server.
+    readonly property var privacyLevels:[400,300,200,100,32000]
+    function privacyTitle(level) {
+        return level===400?qsTr("Friends and family"):level===300?qsTr("Workgroup"):level===200?qsTr("Colleagues")
+              :level===100?qsTr("External contacts"):qsTr("Blocked contacts")
+    }
+    function privacyHint(level) {
+        return level===400?qsTr("See your location, note and all contact details, but not meeting details")
+              :level===300?qsTr("See your location, note and contact details except home and other phones; can reach you even in \"Do not disturb\"")
+              :level===200?qsTr("See your location, note and contact details except home, other and mobile phones and meeting details")
+              :level===100?qsTr("See only your name, title, email, company and picture")
+              :qsTr("See only your name and email and cannot contact you")
+    }
+    // Contacts by status, the reachable first; each section is named after one of its statuses.
+    readonly property var statusSections:[1,4,6,8,10,0]
+    function statusSection(p) {
+        if (p.fields?.disabled) return 10
+        const n=p.status
+        return [1,2].includes(n)?1:[4,5,12,13,14].includes(n)?4:[6,16,17].includes(n)?6:[3,7,8,9,15].includes(n)?8:[10,11].includes(n)?10:0
+    }
     function categoryTitle(c) {
+        if ((c||"").startsWith(":status")) return activity(Number(c.slice(7)))
+        if ((c||"").startsWith(":level")) return privacyTitle(Number(c.slice(6)))
         return c===":favorites"?qsTr("Favorites"):c===":other"?qsTr("Other contacts"):c===":directory"?qsTr("Directory"):(c||"")
     }
     readonly property int titleInset: Qt.platform.os==="osx" ? 25 : 0

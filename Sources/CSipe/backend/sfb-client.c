@@ -302,11 +302,11 @@ void sfb_set_status(sfb_client *c, unsigned activity, const char *note)
 	});
 }
 
-void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id)
+void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id, bool important)
 {
 	gchar *uri = normalize_uri(who), *html = text_to_html(plain_text);
 	ASYNC({
-		sfb_core_im_send(c->public, uri, html, id);
+		sfb_core_im_send(c->public, uri, html, id, important);
 		g_free(uri); g_free(html);
 	});
 }
@@ -365,6 +365,12 @@ void sfb_buddy_get_info(sfb_client *c, const char *uri_in)
 {
 	gchar *uri = normalize_uri(uri_in);
 	ASYNC({ sipe_core_buddy_get_info(c->public, uri); g_free(uri); });
+}
+
+void sfb_access_set(sfb_client *c, const char *uri_in, int level)
+{
+	gchar *uri = normalize_uri(uri_in);
+	ASYNC({ sfb_core_access_set(c->public, uri, level); g_free(uri); });
 }
 
 void sfb_peer_probe(struct sipe_core_public *sipe_public, const gchar *uri); /* sip-transport.c */
@@ -807,13 +813,21 @@ void sipe_backend_status_and_note(struct sipe_core_public *sipe_public,
 /* backend: IM, typing, notifications, questions                       */
 /* ------------------------------------------------------------------ */
 
-void sipe_backend_im_message(struct sipe_core_public *sipe_public,
-			     const gchar *from, const gchar *html)
+void sfb_im_message(struct sipe_core_public *sipe_public,
+		    const gchar *from, const gchar *html, gboolean important);
+void sfb_im_message(struct sipe_core_public *sipe_public,
+		    const gchar *from, const gchar *html, gboolean important)
 {
 	sfb_client *c = sfb_client_of(sipe_public);
 	gchar *text = sfb_html_to_text(html);
-	sfb_emit(c, SFB_EV_IM, from, text, html, NULL, 0, time(NULL), NULL);
+	sfb_emit(c, SFB_EV_IM, from, text, html, NULL, important, time(NULL), NULL);
 	g_free(text);
+}
+
+void sipe_backend_im_message(struct sipe_core_public *sipe_public,
+			     const gchar *from, const gchar *html)
+{
+	sfb_im_message(sipe_public, from, html, FALSE);
 }
 
 void sipe_backend_im_topic(struct sipe_core_public *sipe_public,

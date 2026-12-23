@@ -180,6 +180,7 @@ sipe_backend_buddy sipe_backend_buddy_add(struct sipe_core_public *sipe_public, 
 	c->buddies = g_list_append(c->buddies, b);
 	if (groupname) sipe_backend_buddy_group_add(sipe_public, groupname);
 	emit_buddy(c, b, TRUE);
+	sfb_core_access_tell(sipe_public, b->uri);
 	return b;
 }
 
@@ -209,6 +210,11 @@ void sipe_backend_buddy_request_authorization(SIPE_UNUSED_PARAMETER struct sipe_
 {
 	SIPE_DEBUG_INFO("buddy_request_authorization: auto-allow %s", who);
 	auth_cb(data);
+}
+
+void sfb_access_told(struct sipe_core_public *sipe_public, const gchar *who, int level, gboolean automatic)
+{
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_ACCESS, who, NULL, NULL, NULL, level, automatic, NULL);
 }
 
 gboolean sipe_backend_buddy_is_blocked(SIPE_UNUSED_PARAMETER struct sipe_core_public *p,

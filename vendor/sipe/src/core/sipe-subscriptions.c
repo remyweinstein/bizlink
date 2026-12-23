@@ -409,6 +409,12 @@ static void sipe_subscribe_roaming_self(struct sipe_core_private *sipe_private,
 			    "<roaming type=\"subscribers\"/></roamingList>");
 }
 
+/* SfbMac: once more, e.g. when our copy of the containers proved old */
+void sfb_subscribe_roaming_self(struct sipe_core_private *sipe_private)
+{
+	sipe_subscribe_roaming_self(sipe_private, NULL);
+}
+
 static void sipe_presence_timeout_mime_cb(gpointer user_data,
 					  SIPE_UNUSED_PARAMETER const GSList *fields,
 					  const gchar *body,

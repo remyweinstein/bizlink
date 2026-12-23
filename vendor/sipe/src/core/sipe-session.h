@@ -82,6 +82,8 @@ struct sip_session {
 	 * Call-ID of that call, until the conference audio takes over
 	 * (see sfb_media_add_person) */
 	gchar *sfb_replaces;
+	/* SfbMac: opened by the other side as important: their first message is */
+	gboolean sfb_important;
 
 	/*
 	 * Group Chat related fields
@@ -107,6 +109,8 @@ struct queued_message {
 	guint cseq;
 	/** SfbMac patch: the number the UI knows the message by, 0 = none */
 	gint64 id;
+	/** SfbMac patch: goes out with "Priority: urgent" */
+	gboolean important;
 };
 
 /**

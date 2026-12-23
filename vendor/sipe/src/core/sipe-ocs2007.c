@@ -37,6 +37,7 @@
 
 #include "sipe-common.h"
 #include "sipmsg.h"
+#include "sipe-subscriptions.h"
 #include "sip-csta.h"
 #include "sip-transport.h"
 #include "sipe-backend.h"
@@ -265,6 +266,9 @@ struct sipe_container_member {
 static const guint containers[] = {32000, 400, 300, 200, 100};
 #define CONTAINERS_LEN (sizeof(containers) / sizeof(guint))
 
+struct sfb_access_change;
+static void sfb_access_change_free(struct sfb_access_change *change);
+
 static void free_container_member(struct sipe_container_member *member)
 {
 	if (!member) return;
@@ -324,6 +328,10 @@ void sipe_ocs2007_free(struct sipe_core_private *sipe_private)
 {
 	sipe_utils_slist_free_full(sipe_private->containers,
 				   (GDestroyNotify) sipe_ocs2007_free_container);
+	sipe_private->containers = NULL;
+	sipe_utils_slist_free_full(sipe_private->sfb_access_changes,
+				   (GDestroyNotify) sfb_access_change_free);
+	sipe_private->sfb_access_changes = NULL;
 }
 
 /**
@@ -507,6 +515,15 @@ int sipe_ocs2007_find_access_level(struct sipe_core_private *sipe_private,
 			return container_id;
 		}
 
+		/* SfbMac: people of other organizations */
+		container_id = sipe_find_member_access_level(sipe_private, "federated", NULL);
+		if ((container_id >= 0) && domain &&
+		    !sipe_strcase_equal(sipe_private->public.sip_domain, domain) &&
+		    !sipe_is_public_domain(domain)) {
+			if (is_group_access) *is_group_access = TRUE;
+			return container_id;
+		}
+
 		container_id = sipe_find_member_access_level(sipe_private, "everyone", NULL);
 		if ((container_id >= 0)) {
 			if (is_group_access) *is_group_access = TRUE;
@@ -581,15 +598,17 @@ static void sipe_send_container_members_prepare(const guint container_id,
 	}
 }
 
-static void sipe_send_set_container_members(struct sipe_core_private *sipe_private,
-					    char *container_xmls)
+static struct transaction *sfb_send_set_container_members(struct sipe_core_private *sipe_private,
+							  const char *container_xmls,
+							  TransCallback callback,
+							  guint timeout,
+							  TransCallback timeout_callback)
 {
+	struct transaction *trans;
 	gchar *self;
 	gchar *contact;
 	gchar *hdr;
 	gchar *body;
-
-	if (!container_xmls) return;
 
 	self = sip_uri_self(sipe_private);
 	body = g_strdup_printf(
@@ -603,15 +622,28 @@ static void sipe_send_set_container_members(struct sipe_core_private *sipe_priva
 			      "Content-Type: application/msrtc-setcontainermembers+xml\r\n", contact);
 	g_free(contact);
 
-	sip_transport_service(sipe_private,
-			      self,
-			      hdr,
-			      body,
-			      NULL);
+	trans = sip_transport_request_timeout(sipe_private,
+					      "SERVICE",
+					      self,
+					      self,
+					      hdr,
+					      body,
+					      NULL,
+					      callback,
+					      timeout,
+					      timeout_callback);
 
 	g_free(hdr);
 	g_free(body);
 	g_free(self);
+	return trans;
+}
+
+static void sipe_send_set_container_members(struct sipe_core_private *sipe_private,
+					    char *container_xmls)
+{
+	if (container_xmls)
+		sfb_send_set_container_members(sipe_private, container_xmls, NULL, 0, NULL);
 }
 
 /**
@@ -663,6 +695,215 @@ void sipe_ocs2007_change_access_level(struct sipe_core_private *sipe_private,
 		sipe_send_set_container_members(sipe_private, container_xmls);
 	}
 	g_free(container_xmls);
+}
+
+/*
+ * SfbMac: the privacy level of a person, for the interface.
+ *
+ * Unlike sipe_ocs2007_change_access_level() the answer of the server is
+ * awaited: our copy of the containers changes only once it agreed. Requests
+ * go one by one, as each names the version of the containers it changes.
+ */
+#define SFB_ACCESS_ANSWER_SECONDS 30
+
+struct sfb_access_change {
+	gchar *who;		/* without "sip:" */
+	int level;		/* container, -1 = automatic */
+	GHashTable *versions;	/* container -> version it was sent with */
+};
+
+static void sfb_access_change_free(struct sfb_access_change *change)
+{
+	g_free(change->who);
+	g_hash_table_destroy(change->versions);
+	g_free(change);
+}
+
+static void sfb_access_tell_one(struct sipe_core_private *sipe_private,
+				const gchar *who)
+{
+	gboolean automatic = TRUE;
+	int level = sipe_ocs2007_find_access_level(sipe_private, "user", who, &automatic);
+
+	/* no rule for them: they see what everybody does */
+	sfb_access_told(SIPE_CORE_PUBLIC, who, level < 0 ? 100 : level, level < 0 || automatic);
+}
+
+static void sfb_access_tell_buddy(gchar *who,
+				  SIPE_UNUSED_PARAMETER struct sipe_buddy *buddy,
+				  struct sipe_core_private *sipe_private)
+{
+	sfb_access_tell_one(sipe_private, who);
+}
+
+/* All contacts, and the others who have a level of their own (blocked strangers) */
+static void sfb_access_tell_all(struct sipe_core_private *sipe_private)
+{
+	unsigned int i;
+
+	sfb_access_told(SIPE_CORE_PUBLIC, NULL, 0, FALSE);
+	sipe_buddy_foreach(sipe_private, (GHFunc) sfb_access_tell_buddy, sipe_private);
+	for (i = 0; i < CONTAINERS_LEN; i++) {
+		struct sipe_container *container = sipe_find_container(sipe_private, containers[i]);
+		GSList *entry;
+
+		for (entry = container ? container->members : NULL; entry; entry = entry->next) {
+			struct sipe_container_member *member = entry->data;
+			if (sipe_strcase_equal(member->type, "user") && member->value)
+				sfb_access_tell_one(sipe_private, member->value);
+		}
+	}
+}
+
+void sfb_core_access_tell(struct sipe_core_public *sipe_public,
+			  const gchar *who)
+{
+	/* nothing to tell before the server sent the levels, and on OCS2005 */
+	if (SIPE_CORE_PRIVATE->containers)
+		sfb_access_tell_one(SIPE_CORE_PRIVATE, who);
+}
+
+static void sfb_access_send_next(struct sipe_core_private *sipe_private);
+
+static void sfb_access_done(struct sipe_core_private *sipe_private,
+			    const gchar *failure)
+{
+	struct sfb_access_change *change = sipe_private->sfb_access_changes->data;
+
+	if (failure)
+		sipe_backend_notify_error(SIPE_CORE_PUBLIC,
+					  "Could not change the privacy level",
+					  failure);
+	sfb_access_tell_one(sipe_private, change->who);
+	sipe_private->sfb_access_changes = g_slist_remove(sipe_private->sfb_access_changes, change);
+	sfb_access_change_free(change);
+	sfb_access_send_next(sipe_private);
+}
+
+/* The server agreed: the same in our copy, unless its notice has come before the answer */
+static void sfb_access_apply(struct sipe_core_private *sipe_private,
+			     struct sfb_access_change *change)
+{
+	unsigned int i;
+
+	for (i = 0; i < CONTAINERS_LEN; i++) {
+		gpointer version;
+		struct sipe_container *container;
+		struct sipe_container_member *member;
+
+		if (!g_hash_table_lookup_extended(change->versions, GUINT_TO_POINTER(containers[i]),
+						  NULL, &version))
+			continue;
+		container = sipe_find_container(sipe_private, containers[i]);
+		if (!container) {
+			container = g_new0(struct sipe_container, 1);
+			container->id = containers[i];
+			sipe_private->containers = g_slist_append(sipe_private->containers, container);
+		}
+		if (container->version != GPOINTER_TO_UINT(version)) continue;
+
+		container->version++;
+		member = sipe_find_container_member(container, "user", change->who);
+		if (member) {
+			container->members = g_slist_remove(container->members, member);
+			free_container_member(member);
+		} else {
+			member = g_new0(struct sipe_container_member, 1);
+			member->type  = g_strdup("user");
+			member->value = g_strdup(change->who);
+			container->members = g_slist_append(container->members, member);
+		}
+	}
+}
+
+static gboolean sfb_access_answer(struct sipe_core_private *sipe_private,
+				  struct sipmsg *msg,
+				  SIPE_UNUSED_PARAMETER struct transaction *trans)
+{
+	if (!sipe_private->sfb_access_changes) return TRUE;
+
+	if (msg->response >= 200 && msg->response < 300) {
+		sfb_access_apply(sipe_private, sipe_private->sfb_access_changes->data);
+		sfb_access_done(sipe_private, NULL);
+	} else if (msg->response >= 300) {
+		gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
+		gchar *text = reason ? g_strdup(reason) :
+			g_strdup_printf("%d %s", msg->response, msg->responsestr);
+
+		/* changed by another client meanwhile: ask for the levels anew */
+		if (msg->response == 409) sfb_subscribe_roaming_self(sipe_private);
+		sfb_access_done(sipe_private,
+				msg->response == 409 ?
+				"The levels were changed on another device. Try again." : text);
+		g_free(text);
+		g_free(reason);
+	}
+	return TRUE;
+}
+
+static gboolean sfb_access_unanswered(struct sipe_core_private *sipe_private,
+				      SIPE_UNUSED_PARAMETER struct sipmsg *msg,
+				      SIPE_UNUSED_PARAMETER struct transaction *trans)
+{
+	if (sipe_private->sfb_access_changes)
+		sfb_access_done(sipe_private, "The server does not answer");
+	return TRUE;
+}
+
+/* Sends the first change of the queue, it stays there until it is answered */
+static void sfb_access_send_next(struct sipe_core_private *sipe_private)
+{
+	while (sipe_private->sfb_access_changes) {
+		struct sfb_access_change *change = sipe_private->sfb_access_changes->data;
+		gchar *value = g_markup_escape_text(change->who, -1);
+		char *xmls = NULL;
+		unsigned int i;
+
+		for (i = 0; i < CONTAINERS_LEN; i++) {
+			struct sipe_container *container = sipe_find_container(sipe_private, containers[i]);
+			gboolean there = sipe_find_container_member(container, "user", change->who) != NULL;
+			guint version = container ? container->version : 0;
+
+			if (there == ((int) containers[i] == change->level)) continue;
+			sipe_send_container_members_prepare(containers[i], version,
+							    there ? "remove" : "add",
+							    "user", value, &xmls);
+			g_hash_table_insert(change->versions, GUINT_TO_POINTER(containers[i]),
+					    GUINT_TO_POINTER(version));
+		}
+		g_free(value);
+
+		if (xmls) {
+			sfb_send_set_container_members(sipe_private, xmls,
+						       sfb_access_answer,
+						       SFB_ACCESS_ANSWER_SECONDS,
+						       sfb_access_unanswered);
+			g_free(xmls);
+			return;
+		}
+		/* already so */
+		sfb_access_tell_one(sipe_private, change->who);
+		sipe_private->sfb_access_changes = g_slist_remove(sipe_private->sfb_access_changes, change);
+		sfb_access_change_free(change);
+	}
+}
+
+void sfb_core_access_set(struct sipe_core_public *sipe_public,
+			 const gchar *who,
+			 int level)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sfb_access_change *change;
+	gboolean busy = sipe_private->sfb_access_changes != NULL;
+
+	if (!sipe_private->containers) return;
+
+	change = g_new0(struct sfb_access_change, 1);
+	change->who = g_strdup(sipe_get_no_sip_uri(who));
+	change->level = level;
+	change->versions = g_hash_table_new(g_direct_hash, g_direct_equal);
+	sipe_private->sfb_access_changes = g_slist_append(sipe_private->sfb_access_changes, change);
+	if (!busy) sfb_access_send_next(sipe_private);
 }
 
 void sipe_core_change_access_level_from_container(struct sipe_core_public *sipe_public,
@@ -2488,6 +2729,9 @@ void sipe_ocs2007_process_roaming_self(struct sipe_core_private *sipe_private,
 		}
 		g_free(container_xmls);
 	}
+
+	/* SfbMac: the levels for the interface */
+	if (sipe_xml_child(xml, "containers")) sfb_access_tell_all(sipe_private);
 
 	/* Refresh contacts' blocked status */
 	sipe_refresh_blocked_status(sipe_private);

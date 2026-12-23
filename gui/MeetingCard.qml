@@ -52,7 +52,7 @@ ColumnLayout {
                 width:parent.width; spacing:6
                 visible:!!meeting.details.required?.length || !!meeting.details.optional?.length
                 Caption { text:qsTr("Participants"); font.bold:true }
-                Caption { text:qsTr("%1 — organizer").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:win.sub; width:parent.width }
+                Caption { text:qsTr("%1 — organizer").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; width:body.width; wrapMode:Text.Wrap }
                 Repeater {
                     model:meeting.details.required||[]
                     Caption { text:modelData; width:body.width; wrapMode:Text.Wrap }

@@ -193,6 +193,14 @@ void sipe_core_update_calendar(struct sipe_core_public *sipe_public);
 void sipe_core_reset_status(struct sipe_core_public *sipe_public);
 
 /* access levels */
+/* SfbMac: the privacy level of a person: 400, 300, 200, 100, 32000 = blocked, -1 = automatic.
+ * The answer comes with sfb_access_told(), a refusal with sipe_backend_notify_error() too. */
+void sfb_core_access_set(struct sipe_core_public *sipe_public,
+			 const gchar *who,
+			 int level);
+/* SfbMac: tell the level of one person, if the server sent the levels */
+void sfb_core_access_tell(struct sipe_core_public *sipe_public,
+			  const gchar *who);
 void sipe_core_change_access_level_from_container(struct sipe_core_public *sipe_public,
 						  gpointer parameter);
 void sipe_core_change_access_level_for_domain(struct sipe_core_public *sipe_public,
@@ -604,7 +612,8 @@ void sipe_core_im_send(struct sipe_core_public *sipe_public,
 void sfb_core_im_send(struct sipe_core_public *sipe_public,
 		      const gchar *who,
 		      const gchar *what,
-		      gint64 id);
+		      gint64 id,
+		      gboolean important);
 void sipe_core_im_close(struct sipe_core_public *sipe_public,
 			const gchar *who);
 

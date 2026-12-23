@@ -91,6 +91,7 @@ struct sipe_core_private {
 
 	/* [MS-PRES] */
 	GSList *containers;
+	GSList *sfb_access_changes; /* SfbMac: privacy levels to set, the first is sent */
 	GSList *our_publication_keys;
 	GHashTable *our_publications;
 	GHashTable *user_state_publications;

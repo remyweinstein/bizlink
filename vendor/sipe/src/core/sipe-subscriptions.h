@@ -54,3 +54,4 @@ void sipe_subscribe_poolfqdn_resource_uri(const gchar *host,
  * @param sipe_private SIPE core private data
  */
 void sipe_subscription_self_events(struct sipe_core_private *sipe_private);
+void sfb_subscribe_roaming_self(struct sipe_core_private *sipe_private);

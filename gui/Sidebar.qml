@@ -30,6 +30,10 @@ Item {
         if ((p.groups||[]).every(g=>favoriteNames.includes(g))) biz.contact("add",p.uri,otherGroup())
         biz.contact("remove",p.uri,group)
     }
+    readonly property bool byStatus:biz.settings.contactsView==="status"
+    // Contacts by privacy level instead of groups, if the server told the levels.
+    readonly property bool levelsKnown:biz.people.some(p=>p.access>0)
+    readonly property bool byLevel:levelsKnown && biz.settings.contactsView==="levels"
     function rows() {
         let q=filter.text.trim().toLowerCase()
         let result=[]
@@ -40,6 +44,17 @@ Item {
             result=biz.data.meetings.map(m=>Object.assign({},m,{category:day(m.start)}))
         } else if (page.tab===2) {
             result=biz.callHistory
+        } else if (byStatus) {
+            for (const section of win.statusSections)
+                result=result.concat(people.filter(p=>!p.multi && p.contact && win.statusSection(p)===section)
+                    .sort((a,b)=>a.title.localeCompare(b.title)).map(p=>Object.assign({},p,{category:":status"+section})))
+        } else if (byLevel) {
+            for (const level of win.privacyLevels) {
+                const category=":level"+level
+                const found=people.filter(p=>!p.multi && p.access===level && (p.contact || level===32000))
+                    .sort((a,b)=>a.title.localeCompare(b.title)).map(p=>Object.assign({},p,{category:category}))
+                result=result.concat(found.length || q?found:[{category:category,empty:true}])
+            }
         } else {
             for (let p of people) {
                 const categories = new Set()
@@ -53,10 +68,39 @@ Item {
             }
             function rank(c) { return c===":favorites"?0:c===":other"?2:1 }
             result.sort((a,b)=>rank(a.category)-rank(b.category)||a.category.localeCompare(b.category)||a.title.localeCompare(b.title))
-            if(q.length>=2) for(let r of biz.data.results)
-                if(!result.some(p=>p.uri===r.uri)) result.push(Object.assign({},r,{category:":directory"}))
         }
+        if (page.tab===3 && q.length>=2) for(let r of biz.data.results)
+            if(!result.some(p=>p.uri===r.uri)) result.push(Object.assign({},r,{category:":directory"}))
         return result.filter(p=>p.category===":directory" || [p.title,p.uri,p.preview,p.organizer,p.location,p.kind].join(" ").toLowerCase().includes(q))
+    }
+    // Outside the list: a menu in a row would go together with it, open or not.
+    BizMenu {
+        id:contactMenu; objectName:"contactMenu"+row; width:250
+        // The person as of the click: the rows are made anew with every status.
+        property var p:({})
+        property int row:-1
+        function show(person,index,x,y) { p=person; row=index; popup(x,y) }
+        readonly property bool contact:(p.groups||[]).length>0
+        readonly property string favorite:sidebar.favoriteOf(p)
+        // From the directory: into the other contacts first.
+        MenuCommand {
+            objectName:"addContact"+contactMenu.row; visible:!contactMenu.contact; height:visible?24:0
+            symbol:"+"; text:qsTr("Add to contacts"); onTriggered:biz.contact("add",contactMenu.p.uri,sidebar.otherGroup())
+        }
+        MenuCommand {
+            objectName:"addFavorite"+contactMenu.row; visible:contactMenu.contact && !contactMenu.favorite; height:visible?24:0
+            symbol:"★"; text:qsTr("Add to Favorites"); onTriggered:biz.contact("add",contactMenu.p.uri,sidebar.favoriteGroup())
+        }
+        MenuCommand {
+            objectName:"removeFavorite"+contactMenu.row; visible:!!contactMenu.favorite; height:visible?24:0
+            symbol:"☆"; text:qsTr("Remove from Favorites"); onTriggered:sidebar.unfavorite(contactMenu.p,contactMenu.favorite)
+        }
+        MenuCommand {
+            objectName:"removeContact"+contactMenu.row; visible:contactMenu.contact; height:visible?24:0
+            symbol:"✕"; text:qsTr("Remove the contact"); onTriggered:page.prompt("remove",qsTr("Remove %1 from contacts?").arg(contactMenu.p.title||contactMenu.p.uri),"",contactMenu.p.uri)
+        }
+        PrivacyMenu { objectName:"privacyMenu"+contactMenu.row; person:contactMenu.p; ask:page.prompt }
+        MenuCommand { text:qsTr("Send a message"); onTriggered:biz.contact("open",contactMenu.p.uri,"") }
     }
     component ThemeMenu:BizMenu {
         id:themeOptions; title:qsTr("Appearance")
@@ -189,18 +233,43 @@ Item {
             Timer { id:lookup; interval:400; onTriggered:if(page.tab===3) biz.search(filter.text) }
             Connections { target:page; function onTabChanged() { sidebar.selectedGroup=""; filter.clear(); biz.search("") } }
         }
+        RowLayout {
+            objectName:"contactsView"
+            visible:page.tab===3; spacing:14
+            Layout.leftMargin:14; Layout.rightMargin:12; Layout.bottomMargin:8
+            Repeater {
+                model:[["groups",qsTr("Groups")],["status",qsTr("Status")],["levels",qsTr("Relationships")]]
+                AbstractButton {
+                    id:viewButton
+                    readonly property bool current:modelData[0]===(sidebar.byStatus?"status":sidebar.byLevel?"levels":"groups")
+                    visible:modelData[0]!=="levels" || sidebar.levelsKnown
+                    objectName:"view_"+modelData[0]; text:modelData[1]; hoverEnabled:true
+                    Accessible.checked:current
+                    contentItem:Caption {
+                        text:viewButton.text; font.pixelSize:12; font.weight:viewButton.current?Font.DemiBold:Font.Normal
+                        color:viewButton.current || viewButton.hovered || viewButton.visualFocus?win.blue:win.sub
+                    }
+                    background:Rectangle { visible:viewButton.current; y:parent.height+1; width:parent.width; height:2; radius:1; color:win.blue }
+                    onClicked:{ sidebar.selectedGroup=""; biz.setting("contactsView",modelData[0]) }
+                }
+            }
+        }
         ListView {
             id:list; objectName:"people"; Layout.fillWidth:true; Layout.fillHeight:true; clip:true; model:sidebar.rows()
             ScrollBar.vertical:ScrollBar {}
             delegate: Column {
                 width:list.width
                 property var p:modelData
-                property bool chosen:page.tab===1 ? page.eventInfo.id===p.id : page.tab===2?page.recent.start===p.start:biz.selected===p.uri && (page.tab!==3 || (sidebar.selectedGroup || list.model.find(item=>item.uri===p.uri)?.category)===p.category)
+                property bool chosen:page.tab===1 ? page.eventInfo.id===p.id : page.tab===2?page.recent.start===p.start:biz.selected===p.uri && (page.tab!==3 || sidebar.byStatus || sidebar.byLevel || (sidebar.selectedGroup || list.model.find(item=>item.uri===p.uri)?.category)===p.category)
                 Caption {
                     visible:(page.tab===3 || page.tab===1) && (index===0 || list.model[index-1]?.category!==p.category)
                     text:win.categoryTitle(p.category); leftPadding:14; topPadding:3; bottomPadding:5; color:win.muted; font.weight:Font.DemiBold; font.pixelSize:11
                 }
+                Caption {
+                    visible:!!p.empty; text:qsTr("No contacts with this level"); leftPadding:16; bottomPadding:10; color:win.sub; font.pixelSize:12
+                }
                 Rectangle {
+                    visible:!p.empty
                     x:10; width:parent.width-20; height:page.tab===3?(p.fields?.note?47:44):page.tab===1?45:50; radius:5
                     color:chosen?win.selected:mouse.containsMouse?"#18888888":"transparent"
                     RowLayout {
@@ -258,7 +327,12 @@ Item {
                     }
                     TapHandler {
                         enabled:page.tab===0 || page.tab===2 || (page.tab===3 && !p.multi); acceptedButtons:Qt.RightButton
-                        onTapped:point=>(page.tab===0?chatMenu:page.tab===2?callMenu:contactMenu).popup(point.position.x,point.position.y)
+                        onTapped:point=>{
+                            if (page.tab===3) {
+                                const at=parent.mapToItem(sidebar,point.position.x,point.position.y)
+                                contactMenu.show(p,index,at.x,at.y)
+                            } else (page.tab===0?chatMenu:callMenu).popup(point.position.x,point.position.y)
+                        }
                     }
                     BizMenu {
                         id:chatMenu; objectName:"chatMenu"+index; width:200
@@ -289,29 +363,6 @@ Item {
                             text:qsTr("Delete all calls with %1").arg(p.title||p.uri)
                             onTriggered:page.prompt("clearWith",qsTr("Delete all calls with %1 from the call log?").arg(p.title||p.uri),"",p.uri)
                         }
-                    }
-                    BizMenu {
-                        id:contactMenu; objectName:"contactMenu"+index; width:200
-                        readonly property bool contact:(p.groups||[]).length>0
-                        readonly property string favorite:sidebar.favoriteOf(p)
-                        // From the directory: into the other contacts first.
-                        MenuCommand {
-                            objectName:"addContact"+index; visible:!contactMenu.contact; height:visible?24:0
-                            symbol:"+"; text:qsTr("Add to contacts"); onTriggered:biz.contact("add",p.uri,sidebar.otherGroup())
-                        }
-                        MenuCommand {
-                            objectName:"addFavorite"+index; visible:contactMenu.contact && !contactMenu.favorite; height:visible?24:0
-                            symbol:"★"; text:qsTr("Add to Favorites"); onTriggered:biz.contact("add",p.uri,sidebar.favoriteGroup())
-                        }
-                        MenuCommand {
-                            objectName:"removeFavorite"+index; visible:!!contactMenu.favorite; height:visible?24:0
-                            symbol:"☆"; text:qsTr("Remove from Favorites"); onTriggered:sidebar.unfavorite(p,contactMenu.favorite)
-                        }
-                        MenuCommand {
-                            objectName:"removeContact"+index; visible:contactMenu.contact; height:visible?24:0
-                            symbol:"✕"; text:qsTr("Remove the contact"); onTriggered:page.prompt("remove",qsTr("Remove %1 from contacts?").arg(p.title||p.uri),"",p.uri)
-                        }
-                        MenuCommand { text:qsTr("Send a message"); onTriggered:biz.contact("open",p.uri,"") }
                     }
                 }
             }

@@ -41,7 +41,7 @@ typedef enum {
 	SFB_EV_BUDDY_STATUS,     /* a = uri, n1 = activity, n2 = last active (unix) */
 	SFB_EV_BUDDY_INFO,       /* a = uri, b = field name, c = value */
 	SFB_EV_SELF_STATUS,      /* n1 = activity, a = note */
-	SFB_EV_IM,               /* a = from uri, b = plain text, c = html */
+	SFB_EV_IM,               /* a = from uri, b = plain text, c = html, n1 = 1 important */
 	SFB_EV_IM_TOPIC,         /* a = with, b = topic */
 	SFB_EV_TYPING,           /* a = from uri, n1 = 1 typing / 0 stopped */
 	SFB_EV_MESSAGE_ERROR,    /* a = who, b = text, ptr = chat (or NULL), n2 = id of the
@@ -64,6 +64,8 @@ typedef enum {
 	SFB_EV_PHOTO,            /* a = uri, b = image file (~/Library/Caches/BizLink/photos/<sha1(uri)>.img) */
 	SFB_EV_CALL_VIDEO,       /* ptr = call, n1 = 1 video negotiated / 0 video gone */
 	SFB_EV_EWS,              /* a = Exchange Web Services URL, b = mailbox (primary SMTP) */
+	SFB_EV_ACCESS,           /* a = uri, n1 = sfb_access, n2 = 1 automatic (by the organization) / 0 set for the
+	                          * person; a = NULL: all the levels told before are void, the new ones follow */
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
 	SFB_EV_IM_ACCEPTED,      /* a = peer, b = SIP method, n1 = response code, n2 = id */
 	SFB_EV_IM_UNCONFIRMED,   /* a = peer, n2 = id: no answer, the fate is unknown; a late answer still follows */
@@ -128,8 +130,9 @@ void sfb_client_connect(sfb_client *c);
 void sfb_client_free(sfb_client *c);
 
 void sfb_set_status(sfb_client *c, unsigned activity, const char *note);
-/* "id" (not 0) comes back in the events about this message. */
-void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id);
+/* "id" (not 0) comes back in the events about this message. An important one goes
+ * out with "Priority: urgent". */
+void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id, bool important);
 void sfb_im_close(sfb_client *c, const char *who);
 void sfb_typing(sfb_client *c, const char *who, bool typing);
 /* Tell a peer what we have read: "last" marks its newest message we saw.
@@ -144,6 +147,18 @@ void sfb_reaction(sfb_client *c, const char *who, bool typing, const char *messa
 void sfb_buddy_add(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_remove(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_get_info(sfb_client *c, const char *uri);
+
+/* The privacy level (relationship): what of our presence a person sees. Kept by the server. */
+typedef enum {
+	SFB_ACCESS_AUTOMATIC = -1,      /* only to set: as the organization has it */
+	SFB_ACCESS_EXTERNAL = 100,
+	SFB_ACCESS_COLLEAGUES = 200,
+	SFB_ACCESS_WORKGROUP = 300,
+	SFB_ACCESS_FAMILY = 400,
+	SFB_ACCESS_BLOCKED = 32000,
+} sfb_access;
+/* SFB_EV_ACCESS follows once the server answered; a refusal is SFB_EV_NOTIFY_ERROR too. */
+void sfb_access_set(sfb_client *c, const char *uri, int level);
 /* Ask the person's client for its name, unnoticed by them; SFB_EV_CLIENT if it answers. */
 void sfb_buddy_probe(sfb_client *c, const char *uri);
 /* Ask once for the status of people outside the contact list (addresses, one a line,

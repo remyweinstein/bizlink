@@ -459,6 +459,18 @@ void Client::contact(QString action,QString id,QString groupName)
     Q_EMIT peopleChanged();
 }
 
+void Client::privacy(QString id,int level)
+{
+    id=normalized(id);
+    if (mode!="online" || !peers.contains(id) || !peers[id].access) return;
+    // Shown once the server has agreed (SFB_EV_ACCESS).
+    if (client) { sfb_access_set(client,id.toUtf8().constData(),level); return; }
+    peers[id].accessAuto=level==SFB_ACCESS_AUTOMATIC;
+    peers[id].access=level==SFB_ACCESS_AUTOMATIC?SFB_ACCESS_COLLEAGUES:level;
+    // Not at once: the list is made anew, and with it the menu this was chosen in.
+    if (!refresh.isActive()) refresh.start(50);
+}
+
 void Client::search(QString query)
 {
     directory.clear();
@@ -573,13 +585,31 @@ static QString avatarSource(const QString &path)
     return "data:image/png;base64,"+QString::fromLatin1(png.toBase64());
 }
 
+// "sip:anna@example.org" in a text for the user: the person's name, or the bare
+// address of a stranger. Addresses with parameters (conferences) stay as they are.
+QString Client::withNames(const QString &text) const
+{
+    static const QRegularExpression address(
+        QStringLiteral(R"((?<![\w.:/@+-])(?:sip:)?([\w.+'-]++@[\w-]++(?:\.[\w-]++)*+)(?![;:/?@]))"),
+        QRegularExpression::CaseInsensitiveOption|QRegularExpression::UseUnicodePropertiesOption);
+    QString shown;
+    qsizetype from=0;
+    for (auto found=address.globalMatch(text); found.hasNext();) {
+        const auto match=found.next();
+        const auto name=peers.value(normalized(match.captured(1))).name;
+        shown+=text.mid(from,match.capturedStart()-from)+(name.isEmpty()?match.captured(1):name);
+        from=match.capturedEnd();
+    }
+    return shown+text.mid(from);
+}
+
 void Client::handleExtra(const sfb_event &e)
 {
     const auto a=QString::fromUtf8(e.a), b=QString::fromUtf8(e.b), c=QString::fromUtf8(e.c);
     const auto id=normalized(a), key=token(e.ptr), room="chat:"+key;
     switch (e.kind) {
     case SFB_EV_NOTIFY_ERROR:
-        warn(a+" · "+b);
+        warn(withNames(a)+" · "+withNames(b));
         if (e.n1==SFB_HELP_MICROPHONE) {
             problemSettings="ms-settings:privacy-microphone";
             Q_EMIT errorChanged();
@@ -609,6 +639,14 @@ void Client::handleExtra(const sfb_event &e)
         peers[id].fields[b]=c;
         if (id==user && b=="display_name") ownName=c.simplified();
         else if (b=="display_name" && peers[id].name.isEmpty()) peers[id].name=c.simplified();
+        break;
+    case SFB_EV_ACCESS:
+        if (a.isEmpty()) {
+            for (auto &p:peers) { p.access=0; p.accessAuto=false; }
+        } else {
+            peers[id].access=int(e.n1);
+            peers[id].accessAuto=e.n2;
+        }
         break;
     case SFB_EV_PHOTO: {
         const auto source=avatarSource(b);

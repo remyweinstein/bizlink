@@ -56,6 +56,11 @@ void sfb_appshare_incoming(struct sipe_core_private *sipe_private, struct sipmsg
 #include "sipe-utils.h"
 #include "sipe-xml.h"
 
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+void sfb_im_message(struct sipe_core_public *pub, const gchar *from,
+		    const gchar *html, gboolean important);
+#endif
+
 void process_incoming_bye(struct sipe_core_private *sipe_private,
 			  struct sipmsg *msg)
 {
@@ -402,6 +407,14 @@ void sipe_incoming_cancel_delayed_invite(struct sipe_core_private *sipe_private,
 	sipe_schedule_cancel(sipe_private, delayed_invite->action);
 }
 
+/* SfbMac patch: the importance the sender gave, a standard header (RFC 3261) */
+static gboolean is_important(const struct sipmsg *msg)
+{
+	const gchar *priority = sipmsg_find_header(msg, "Priority");
+	return(sipe_strcase_equal(priority, "urgent") ||
+	       sipe_strcase_equal(priority, "emergency"));
+}
+
 void process_incoming_invite(struct sipe_core_private *sipe_private,
 			     struct sipmsg *msg)
 {
@@ -545,6 +558,7 @@ void process_incoming_invite(struct sipe_core_private *sipe_private,
 		session = sipe_session_find_or_add_im(sipe_private, from);
 
 	/* session is now initialized */
+	session->sfb_important = is_important(msg);
 	g_free(session->callid);
 	session->callid = g_strdup(callid);
 
@@ -723,10 +737,17 @@ void process_incoming_message(struct sipe_core_private *sipe_private,
 							  html);
 			}
 		} else {
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+			sfb_im_message(SIPE_CORE_PUBLIC, from, html,
+				       is_important(msg) || (session && session->sfb_important));
+#else
 			sipe_backend_im_message(SIPE_CORE_PUBLIC,
 						from,
 						html);
+#endif
 		}
+		if (session)
+			session->sfb_important = FALSE;
 		g_free(html);
 		sip_transport_response(sipe_private, msg, 200, "OK", NULL);
 		found = TRUE;

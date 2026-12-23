@@ -265,7 +265,7 @@ static void send_once(App *app, Peer *p, const char *body)
 	app->pending = p;
 	app->pending_text = g_strdup(body);
 	g_print("Ожидаю ответ SIP для %s…\n", p->uri);
-	sfb_im_send(app->client, p->uri, body, 1);
+	sfb_im_send(app->client, p->uri, body, 1, false);
 }
 
 static void help(void)

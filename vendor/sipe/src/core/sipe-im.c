@@ -83,7 +83,8 @@ static void insert_unconfirmed_message(struct sip_session *session,
 				       const gchar *with,
 				       const gchar *body,
 				       const gchar *content_type,
-				       gint64 id)
+				       gint64 id,
+				       gboolean important)
 {
 	gchar *key = get_unconfirmed_message_key(dialog->callid, dialog->cseq + 1, with);
 	struct queued_message *message = g_new0(struct queued_message, 1);
@@ -93,6 +94,7 @@ static void insert_unconfirmed_message(struct sip_session *session,
 		message->content_type = g_strdup(content_type);
 	message->cseq = dialog->cseq + 1;
 	message->id = id;
+	message->important = important;
 
 	g_hash_table_insert(session->unconfirmed_messages, key, message);
 	SIPE_DEBUG_INFO("insert_unconfirmed_message: added %s to list (count=%d)",
@@ -247,7 +249,9 @@ static void process_replaced_invite_response(struct sipe_core_private *sipe_priv
 			} else if (current) {
 				/* the text was not taken from the INVITE: a MESSAGE carries it */
 				sipe_session_enqueue_message(session, message->body, message->content_type);
-				((struct queued_message *)g_slist_last(session->outgoing_message_queue)->data)->id = message->id;
+				struct queued_message *again = g_slist_last(session->outgoing_message_queue)->data;
+				again->id = message->id;
+				again->important = message->important;
 			} else {
 				gchar *alias = sipe_buddy_get_alias(sipe_private, with);
 				sipe_user_present_message_undelivered(sipe_private, session, -1, -1,
@@ -447,6 +451,7 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 	gchar *self;
 	char  *ms_text_format = NULL;
 	char  *ms_conversation_id = NULL;
+	gboolean important = FALSE;
 	gchar *roster_manager;
 	gchar *end_points;
 	gchar *referred_by_str;
@@ -519,9 +524,11 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 			GSList *entry = session->outgoing_message_queue;
 			while (entry && !sipe_strequal(((struct queued_message *)entry->data)->body, msg_body))
 				entry = entry->next;
+			important = entry && ((struct queued_message *)entry->data)->important;
 			insert_unconfirmed_message(session, dialog, NULL,
 						   msg_body, content_type,
-						   entry ? ((struct queued_message *)entry->data)->id : 0);
+						   entry ? ((struct queued_message *)entry->data)->id : 0,
+						   important);
 		}
 	} else if (!session->chat_session) {
 		/* SfbMac patch: opened for a reaction, see above for the reason */
@@ -550,6 +557,7 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 		"%s"
 		"Contact: %s\r\n%s"
 		"%s"
+		"%s"
 		"Content-Type: application/sdp\r\n",
 		is_multiparty && sipe_strcase_equal(session->chat_session->id, self) ? roster_manager : "",
 		referred_by_str,
@@ -557,7 +565,8 @@ sipe_im_invite(struct sipe_core_private *sipe_private,
 		is_triggered || is_multiparty ? "Require: com.microsoft.rtc-multiparty\r\n" : "",
 		contact,
 		ms_text_format ? ms_text_format : "",
-		ms_conversation_id ? ms_conversation_id : "");
+		ms_conversation_id ? ms_conversation_id : "",
+		important ? "Priority: urgent\r\n" : "");
 	g_free(ms_text_format);
 	g_free(ms_conversation_id);
 	g_free(self);
@@ -726,7 +735,8 @@ process_message_timeout(struct sipe_core_private *sipe_private,
 static void sipe_im_send_message(struct sipe_core_private *sipe_private,
 				 struct sip_dialog *dialog,
 				 const gchar *msg_body,
-				 const gchar *content_type)
+				 const gchar *content_type,
+				 gboolean important)
 {
 	gchar *hdr;
 	gchar *tmp;
@@ -759,7 +769,8 @@ static void sipe_im_send_message(struct sipe_core_private *sipe_private,
 	//hdr = g_strdup("Content-Type: text/rtf\r\n");
 	//hdr = g_strdup("Content-Type: text/plain; charset=UTF-8;msgr=WAAtAE0ATQBTAC....AoADQA\r\nSupported: timer\r\n");
 
-	hdr = g_strdup_printf("Contact: %s\r\nContent-Type: %s; charset=UTF-8%s\r\n", tmp, content_type, msgr);
+	hdr = g_strdup_printf("Contact: %s\r\n%sContent-Type: %s; charset=UTF-8%s\r\n", tmp,
+			      important ? "Priority: urgent\r\n" : "", content_type, msgr);
 	g_free(tmp);
 	g_free(tmp2);
 
@@ -808,9 +819,9 @@ void sipe_im_process_queue(struct sipe_core_private *sipe_private,
 			if (dialog->outgoing_invite) continue; /* do not send messages as INVITE is not responded. */
 
 			insert_unconfirmed_message(session, dialog, dialog->with,
-						   msg->body, msg->content_type, msg->id);
+						   msg->body, msg->content_type, msg->id, msg->important);
 
-			sipe_im_send_message(sipe_private, dialog, msg->body, msg->content_type);
+			sipe_im_send_message(sipe_private, dialog, msg->body, msg->content_type, msg->important);
 		} SIPE_DIALOG_FOREACH_END;
 
 		entry2 = sipe_session_dequeue_message(session);
@@ -821,14 +832,15 @@ void sipe_core_im_send(struct sipe_core_public *sipe_public,
 		       const gchar *who,
 		       const gchar *what)
 {
-	sfb_core_im_send(sipe_public, who, what, 0);
+	sfb_core_im_send(sipe_public, who, what, 0, FALSE);
 }
 
 /* SfbMac patch: "id" comes back with the fate of the message */
 void sfb_core_im_send(struct sipe_core_public *sipe_public,
 		      const gchar *who,
 		      const gchar *what,
-		      gint64 id)
+		      gint64 id,
+		      gboolean important)
 {
 	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
 	struct sip_session *session;
@@ -842,7 +854,11 @@ void sfb_core_im_send(struct sipe_core_public *sipe_public,
 
 	/* Queue the message */
 	sipe_session_enqueue_message(session, what, NULL);
-	((struct queued_message *)g_slist_last(session->outgoing_message_queue)->data)->id = id;
+	{
+		struct queued_message *queued = g_slist_last(session->outgoing_message_queue)->data;
+		queued->id = id;
+		queued->important = important;
+	}
 
 	if (dialog && !dialog->outgoing_invite) {
                 if (dialog->delayed_invite)

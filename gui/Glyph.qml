@@ -45,6 +45,7 @@ Item {
         settings: "M3 6 H21 M3 12 H21 M3 18 H21 M8 4 V8 M16 10 V14 M10 16 V20",
         arrow: "M5 12 H19 M13 6 L19 12 L13 18",
         smile: "M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 M8 10 V9 M16 10 V9 M8 15 Q12 19 16 15",
+        important: "M12 3 V14 M12 20 V20.5",
         tick: "M4 12 L10 19 L20 5",
         clock:"M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M12 7 V12 L9 14",
         minus:"M4 12 H20",

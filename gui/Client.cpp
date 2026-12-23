@@ -227,7 +227,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
             {"members",QStringList(p.members.values())},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
-            {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"hasDraft", !p.draft.isEmpty()},
+            {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"access",id==user?0:p.access}, {"accessAuto",p.accessAuto}, {"hasDraft", !p.draft.isEmpty()},
             {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(last.value("text").toString())) : tr("Draft · %1").arg(p.draft)},
             {"time", last.value("time").toString()}, {"order", p.order}};
 }
@@ -236,7 +236,8 @@ QVariantList Client::people() const
 {
     QVariantList rows;
     for (auto it = peers.cbegin(); it != peers.cend(); ++it)
-        if (it->multi || !it->groups.isEmpty() || !it->items.isEmpty() || !it->draft.isEmpty())
+        // The blocked are listed too, contacts or not: else there is no way to unblock them.
+        if (it->multi || !it->groups.isEmpty() || !it->items.isEmpty() || !it->draft.isEmpty() || it->access==SFB_ACCESS_BLOCKED)
             rows.append(info(it.key(), *it));
     return rows;
 }
@@ -364,7 +365,7 @@ void Client::append(const QString &id, QString text, bool mine, QString time, QS
     p.order = ++sequence;
     if (!mine && !notice && (active != id || !focused) && !readingCallChats.values().contains(id)) {
         p.unread++;
-        if (!offlineDemo && !attachment) Q_EMIT notification(p.name.isEmpty() ? id : p.name, text, id);
+        if (!offlineDemo && !attachment) Q_EMIT notification(p.name.isEmpty() ? id : p.name, fields.value("important").toBool() ? QStringLiteral("\u2757 ")+text : text, id);
     } else if (!mine && !notice) sendReceipt(id);
     saveSoon();
     Q_EMIT messagesChanged();
@@ -672,12 +673,12 @@ void Client::resend(QString id, qint64 date)
         items.removeAt(i);
         saveSoon();
         Q_EMIT messagesChanged();
-        send(id, m.value("text").toString());
+        send(id, m.value("text").toString(), m.value("important").toBool());
         return;
     }
 }
 
-bool Client::send(QString id, QString text)
+bool Client::send(QString id, QString text, bool important)
 {
     text = text.trimmed();
     if (mode != "online" || !peers.contains(id) || id.isEmpty() || text.isEmpty() ||
@@ -693,7 +694,8 @@ bool Client::send(QString id, QString text)
     // names its message (see settle).
     typing(false,id);
     setDraft(id,{});
-    deliver(id, text);
+    // Group chats have no importance: the server passes the text only.
+    deliver(id, text, important && !p.multi ? QVariantMap{{"important",true}} : QVariantMap{});
     return true;
 }
 
@@ -702,7 +704,7 @@ void Client::deliver(const QString &id, const QString &text, const QVariantMap &
     auto &p = peers[id];
     append(id, text, true, {}, offlineDemo ? "ok" : p.multi ? "" : "pending", fields);
     if (offlineDemo) {
-        if (fields.isEmpty()) append(id, tr("Echo · %1").arg(text), false);
+        if (!fields.contains("reactionFor")) append(id, tr("Echo · %1").arg(text), false);
     } else if (p.multi) {
         sfb_chat_send(client, p.chat, text.toUtf8().constData());
     } else {
@@ -712,7 +714,7 @@ void Client::deliver(const QString &id, const QString &text, const QVariantMap &
         const qint64 stamp=lastSent=qMax(sent.value("date").toLongLong(),lastSent+1);
         sent["date"]=stamp;
         p.items.last()=sent;
-        sfb_im_send(client, id.toUtf8().constData(), text.toUtf8().constData(), stamp);
+        sfb_im_send(client, id.toUtf8().constData(), text.toUtf8().constData(), stamp, fields.value("important").toBool());
         QTimer::singleShot(60000,this,[this,id,stamp,g=epoch.load()]{
             if (g!=epoch.load() || !peers.contains(id)) return;
             settle(id,stamp,"unknown");
@@ -811,7 +813,7 @@ void Client::handle(const sfb_event &e)
     case SFB_EV_IM:
         peers[id].typing = false;
         markRead(id);
-        append(id, markedText(QString::fromUtf8(e.c), b), false);
+        append(id, markedText(QString::fromUtf8(e.c), b), false, {}, {}, e.n1 ? QVariantMap{{"important",true}} : QVariantMap{});
         break;
     case SFB_EV_MESSAGE_INFO:
     case SFB_EV_MESSAGE_ERROR: {
@@ -847,6 +849,7 @@ void Client::startDemo()
         p.name = name;
         p.status = status;
         p.groups.insert(tr("Team"));
+        p.access=SFB_ACCESS_COLLEAGUES; p.accessAuto=true;
         append(key, text, false, time);
         p.unread = 0;
     };

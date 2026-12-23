@@ -95,6 +95,7 @@ Flickable {
         id:actions
         MenuCommand { text:qsTr("Add to a group"); onTriggered:page.prompt("add",qsTr("Add to a group"),biz.selected) }
         MenuCommand { text:qsTr("Remove the contact"); enabled:!!profile.p.contact; onTriggered:page.prompt("remove",qsTr("Remove from all groups?"),"") }
+        PrivacyMenu { person:profile.p; ask:page.prompt }
         MenuCommand { text:qsTr("Delete the conversation"); onTriggered:page.prompt("delete",qsTr("Delete the conversation?"),"") }
     }
 }

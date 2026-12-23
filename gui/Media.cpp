@@ -113,12 +113,44 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("Conference calls are not supported on this server."),
         QT_TR_NOOP("Invitation"),
         QT_TR_NOOP("%1 declined the invitation or is unavailable"),
+        // privacy levels
+        QT_TR_NOOP("Could not change the privacy level"),
+        QT_TR_NOOP("The levels were changed on another device. Try again."),
+        // failed calls and meetings
+        QT_TR_NOOP("User unavailable"),
+        QT_TR_NOOP("User %1 is not available"),
+        QT_TR_NOOP("%1 does not want to be disturbed"),
+        QT_TR_NOOP("Call rejected"),
+        QT_TR_NOOP("User %1 rejected call"),
+        QT_TR_NOOP("Call with %1 failed"),
+        QT_TR_NOOP("Unable to establish a call"),
+        QT_TR_NOOP("Encryption settings of peer are incompatible with ours."),
+        QT_TR_NOOP("Unsupported media type"),
+        QT_TR_NOOP("Error occurred"),
+        QT_TR_NOOP("Couldn't create stream"),
+        QT_TR_NOOP("Connection timed out"),
+        QT_TR_NOOP("Request timed out"),
+        QT_TR_NOOP("Call could not be answered"),
+        QT_TR_NOOP("Error creating audio stream"),
+        QT_TR_NOOP("Error creating video stream"),
+        QT_TR_NOOP("Media error"),
+        QT_TR_NOOP("Error while reading from stream"),
+        QT_TR_NOOP("Invalid phone number"),
+        QT_TR_NOOP("Audio Test Service is not available."),
+        QT_TR_NOOP("Join conference call"),
+        QT_TR_NOOP("Failed to create the conversation for the call."),
+        QT_TR_NOOP("Failed to join the conference"),
+        QT_TR_NOOP("no reason given"),
+        QT_TR_NOOP("Can't find a conference URI on this page:"),
+        QT_TR_NOOP("\"%1\" is not a valid conference URI"),
+        QT_TR_NOOP("Incomplete conference information provided"),
     };
     static const auto patterns=[]{
         QList<QPair<QRegularExpression,const char *>> list;
         for (const char *source:known) {
             auto pattern=QRegularExpression::escape(QString::fromUtf8(source));
-            pattern.replace(QStringLiteral("\\%1"),QStringLiteral("(.*)"));
+            // The name stays within its part: "title · User %1 …" is two texts.
+            pattern.replace(QStringLiteral("\\%1"),QStringLiteral("((?:(?! · ).)*)"));
             list.append({QRegularExpression("^"+pattern+"$"),source});
         }
         return list;

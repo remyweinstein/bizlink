@@ -55,7 +55,7 @@ public:
     Q_INVOKABLE void startDemo();
     Q_INVOKABLE void logout(bool explicitExit=true);
     Q_INVOKABLE void select(QString id);
-    Q_INVOKABLE bool send(QString id, QString text);
+    Q_INVOKABLE bool send(QString id, QString text, bool important = false);
     // An undelivered message of mine, sent once more.
     Q_INVOKABLE void resend(QString id, qint64 date);
     // My reaction to a message. Between BizLink users "" takes it back. Other clients
@@ -71,6 +71,8 @@ public:
     Q_INVOKABLE void setting(QString key, QVariant value);
     Q_INVOKABLE void status(int activity, QString note);
     Q_INVOKABLE void contact(QString action, QString id, QString group);
+    // The privacy level of a person (sfb_access), -1 = automatic
+    Q_INVOKABLE void privacy(QString id, int level);
     Q_INVOKABLE void search(QString query);
     Q_INVOKABLE void group(QString action, QString id, QString value);
     Q_INVOKABLE void meeting(QString link, bool audio);
@@ -113,6 +115,7 @@ public:
     Q_INVOKABLE QString shown(const QString &text) const { return storedText(text); }
     static QString storedText(const QString &text);
     static QString nativeText(const QString &text);
+    QString withNames(const QString &text) const;
     // "Not delivered: the person is offline", as the core says it or older history kept it.
     static bool undeliveredOffline(const QString &text);
     // Bold, italic, underline and strikethrough of an incoming HTML message as *…*, _…_, __…__ and ~…~.
@@ -170,6 +173,8 @@ private:
         bool multi = false, meeting = false, typing = false;
         QSet<QString> groups;
         int status = 0, unread = 0;
+        int access = 0;            // privacy level (sfb_access), 0 = not told by the server
+        bool accessAuto = false;   // the organization's, not set for the person
         QVariantList items;
         qint64 order = 0, lastActive = 0;
     };

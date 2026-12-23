@@ -25,14 +25,20 @@ static void display(const char *kind, const char *who, const char *value)
 
 extern guint sfb_im_answer_seconds;
 
-/* For the tests, by the server's order: "say one two" sends two messages, "type" a typing notice. */
+/* For the tests, by the server's order: "say one two" sends two messages, "shout one" an important one, "type" a typing notice. */
 static void obey(Session *s, const char *order)
 {
 	gchar **words = g_strsplit(order, " ", 0);
+	/* "access who 300 who -1": privacy levels, all at once */
+	if (!g_strcmp0(words[0], "access")) {
+		for (guint i = 1; words[i] && words[i + 1]; i += 2) sfb_access_set(s->client, words[i], atoi(words[i + 1]));
+		g_strfreev(words);
+		return;
+	}
 	if (!g_strcmp0(words[0], "type")) sfb_typing(s->client, s->obey, true);
 	for (guint i = 1; words[0] && words[i]; i++) {
 		g_ptr_array_add(s->said, g_strdup(words[i]));
-		sfb_im_send(s->client, s->obey, words[i], s->said->len);
+		sfb_im_send(s->client, s->obey, words[i], s->said->len, !g_strcmp0(words[0], "shout"));
 	}
 	g_strfreev(words);
 }
@@ -71,8 +77,14 @@ static void event(void *ctx, const sfb_event *ev)
 		break;
 	case SFB_EV_IM:
 		s->messages++;
-		if (!s->summary) display("IM", ev->a, ev->b);
+		if (!s->summary) display(ev->n1 ? "IMPORTANT" : "IM", ev->a, ev->b);
 		if (s->obey && ev->b) obey(s, ev->b);
+		break;
+	case SFB_EV_ACCESS:
+		if (s->obey) g_print("ACCESS %s %d%s\n", ev->a ? ev->a : "-", (int) ev->n1, ev->n2 ? " automatic" : "");
+		break;
+	case SFB_EV_NOTIFY_ERROR:
+		if (s->obey) display("PROBLEM", ev->a, ev->b);
 		break;
 	case SFB_EV_IM_ACCEPTED:
 		if (s->obey) fate(s, "ACCEPTED", ev);
