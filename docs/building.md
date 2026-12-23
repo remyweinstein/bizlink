@@ -69,7 +69,7 @@ basic build with GIO TLS; for it and for the CLI, see the TLS setup below.
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  freerdp3-dev libportal-dev libxcb-xtest0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libxcb-xtest0-dev libxcb-screensaver0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -80,7 +80,8 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 ```
 
 Screen sharing on Wayland needs a working ScreenCast portal and PipeWire;
-on X11 ximagesrc is used. Idle detection on Linux uses GNOME Mutter. Saving
+on X11 ximagesrc is used. Idle detection works on any X11 desktop
+(Cinnamon, Xfce, MATE, GNOME) and, on Wayland, in GNOME and Cinnamon. Saving
 passwords needs a Secret Service.
 
 **Windows x64**. In MSYS2 CLANG64, install the packages from the Windows job

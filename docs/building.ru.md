@@ -68,7 +68,7 @@ Exchange. Параметр `-DBIZLINK_APPLE_MEDIA=OFF` переключает н
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  freerdp3-dev libportal-dev libxcb-xtest0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libxcb-xtest0-dev libxcb-screensaver0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -79,8 +79,8 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 ```
 
 Для презентаций в Wayland нужен работающий портал ScreenCast и PipeWire.
-В X11 используется ximagesrc. Определение бездействия на Linux использует
-GNOME Mutter. Сохранение паролей требует доступной службы Secret Service.
+В X11 используется ximagesrc. Бездействие определяется на любом рабочем столе
+с X11 (Cinnamon, Xfce, MATE, GNOME), а в Wayland — в GNOME и Cinnamon. Сохранение паролей требует доступной службы Secret Service.
 
 **Windows x64**. В MSYS2 CLANG64 установите пакеты из задания Windows в CI.
 Для звука, видео и презентаций дополнительно нужны плагины GStreamer

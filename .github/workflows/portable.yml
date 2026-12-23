@@ -18,7 +18,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking
-          sudo apt-get install -y clang libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev libxcb-xtest0-dev gstreamer1.0-pipewire freerdp3-dev xvfb
+          sudo apt-get install -y clang libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev libxcb-xtest0-dev libxcb-screensaver0-dev gstreamer1.0-pipewire freerdp3-dev xvfb
           sudo apt-get install -y gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav
           echo "CC=clang" >> "$GITHUB_ENV"
           echo "MEDIA_FLAGS=-DBIZLINK_GSTREAMER=ON -DBIZLINK_TEST_CODECS=ON" >> "$GITHUB_ENV"

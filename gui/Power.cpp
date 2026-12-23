@@ -24,6 +24,29 @@ public:
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
+#ifdef HAVE_XSCREENSAVER
+#include <QGuiApplication>
+#include <cstdlib>
+#include <xcb/screensaver.h>
+
+// Any X11 desktop (Cinnamon, Xfce, MATE...): the X server itself knows when the last
+// input was. Under Wayland XWayland sees only the input to its own windows.
+static bool x11Idle(double &seconds)
+{
+    if (qEnvironmentVariableIsSet("WAYLAND_DISPLAY")) return false;
+    const auto app=qGuiApp->nativeInterface<QNativeInterface::QX11Application>();
+    const auto x11=app ? app->connection() : nullptr;
+    if (!x11 || xcb_connection_has_error(x11)) return false;
+    const auto extension=xcb_get_extension_data(x11,&xcb_screensaver_id);
+    if (!extension || !extension->present) return false;
+    const auto root=xcb_setup_roots_iterator(xcb_get_setup(x11)).data->root;
+    const auto info=xcb_screensaver_query_info_reply(x11,xcb_screensaver_query_info(x11,root),nullptr);
+    if (!info) return false;
+    seconds=info->ms_since_user_input/1000.;
+    free(info);
+    return true;
+}
+#endif
 #endif
 
 void Client::watchNetwork()
@@ -100,8 +123,15 @@ void Client::checkIdle()
     LASTINPUTINFO info={sizeof(LASTINPUTINFO),0};
     if (GetLastInputInfo(&info)) updateIdle(DWORD(GetTickCount()-info.dwTime)/1000.);
 #elif defined(Q_OS_LINUX)
-    auto req=QDBusMessage::createMethodCall("org.gnome.Mutter.IdleMonitor",
-        "/org/gnome/Mutter/IdleMonitor/Core","org.gnome.Mutter.IdleMonitor","GetIdletime");
+#ifdef HAVE_XSCREENSAVER
+    double seconds=0;
+    if (x11Idle(seconds)) { updateIdle(seconds); return; }
+#endif
+    // Wayland: GNOME, or Cinnamon with its fork of Mutter.
+    const bool cinnamon=qEnvironmentVariable("XDG_CURRENT_DESKTOP").contains("Cinnamon");
+    const QString name=cinnamon ? "org.cinnamon.Muffin.IdleMonitor" : "org.gnome.Mutter.IdleMonitor";
+    const QString path=cinnamon ? "/org/cinnamon/Muffin/IdleMonitor/Core" : "/org/gnome/Mutter/IdleMonitor/Core";
+    auto req=QDBusMessage::createMethodCall(name,path,name,"GetIdletime");
     auto watcher=new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(req,3000),this);
     connect(watcher,&QDBusPendingCallWatcher::finished,this,[this,g=epoch.load()](QDBusPendingCallWatcher *w){
         QDBusPendingReply<qulonglong> result=*w;

@@ -59,7 +59,7 @@ TLS 设置见下文。
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \
-  freerdp3-dev libportal-dev libxcb-xtest0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
+  freerdp3-dev libportal-dev libxcb-xtest0-dev libxcb-screensaver0-dev libgstreamer-plugins-base1.0-dev gstreamer1.0-pipewire gstreamer1.0-libav \
   gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
   qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev fonts-dejavu-core \
   qml6-module-qtquick qml6-module-qtquick-controls qml6-module-qtquick-layouts \
@@ -70,7 +70,7 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 ```
 
 在 Wayland 下共享屏幕需要可用的 ScreenCast 门户和 PipeWire；在 X11 下使用 ximagesrc。
-Linux 上的空闲检测依赖 GNOME Mutter。保存密码需要 Secret Service。
+空闲检测适用于任何 X11 桌面（Cinnamon、Xfce、MATE、GNOME），在 Wayland 下适用于 GNOME 和 Cinnamon。保存密码需要 Secret Service。
 
 **Windows x64**。在 MSYS2 CLANG64 中安装 CI 中 Windows 任务列出的软件包。
 语音、视频和屏幕共享还需要 GStreamer 的 good、bad、ugly 和 libav 插件，
