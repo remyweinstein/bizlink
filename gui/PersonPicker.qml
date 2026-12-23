@@ -2,25 +2,34 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Whom to add to the call: a contact found by name, or an address typed in full.
+// Whom to add to a call or a group chat: found by name among the contacts and in
+// the address book of the server, or an address typed in full.
 Popup {
     id:picker
     objectName:"personPicker"
     property string callKey
+    property string chatId
     readonly property var call:biz.data.calls.find(item=>item.key===callKey) || null
-    readonly property var inCall: {
+    readonly property var chat:biz.people.find(p=>p.uri===chatId && p.multi) || null
+    readonly property bool useful:!!(chatId?chat:call)
+    readonly property var present: {
+        if (chatId) return chat?.members || []
         if (!call) return []
         const room=biz.people.find(p=>p.uri===call.person)
         return [call.uri].concat(call.adding || [], room?.members || [])
     }
     readonly property string typed:query.text.trim().toLowerCase()
+    // What the address book was asked for: its answer belongs to these words only.
+    property string asked
     readonly property bool address:/^[^@\s<>;]+@[^@\s<>;]+$/.test(typed)
     readonly property var found: {
         if (!opened) return []
-        const rows=biz.people.filter(p=>!p.multi && !p.audioConference && !inCall.includes(p.uri) &&
+        const rows=biz.people.filter(p=>!p.multi && !p.audioConference && !present.includes(p.uri) &&
             (!typed || p.title.toLowerCase().includes(typed) || p.uri.includes(typed)))
         rows.sort((a,b)=>a.title.localeCompare(b.title))
-        if (address && !rows.some(p=>p.uri===typed) && !inCall.includes(typed)) rows.unshift(biz.personFor(typed))
+        if (typed.length>=2 && asked===typed) for (const p of biz.data.results)
+            if (!present.includes(p.uri) && !rows.some(r=>r.uri===p.uri)) rows.push(p)
+        if (address && !rows.some(p=>p.uri===typed) && !present.includes(typed)) rows.unshift(biz.personFor(typed))
         return rows
     }
     parent:Overlay.overlay
@@ -29,19 +38,32 @@ Popup {
     width:Math.min(parent ? parent.width-40 : 380, 380)
     height:Math.min(parent ? parent.height-40 : 440, 440)
     closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
-    // The call has ended or was replaced: there is nothing to add to.
-    onCallChanged:if (!call) close()
-    function show(key) { callKey=key; query.text=""; open(); query.forceActiveFocus() }
-    function add(uri) { close(); biz.addToCall(callKey,uri) }
+    // The call or the chat has ended: there is nothing to add to.
+    onUsefulChanged:if (!useful) close()
+    // The list of contacts may show an answer of the address book too: give it back.
+    onClosed:{ lookup.stop(); if (asked) biz.search(win.directoryQuery); asked="" }
+    function start() { query.text=""; lookup.stop(); open(); query.forceActiveFocus() }
+    function show(key) { chatId=""; callKey=key; start() }
+    function showChat(id) { callKey=""; chatId=id; start() }
+    function add(uri) {
+        const room=chatId
+        close()
+        if (room) biz.group("invite",room,uri); else biz.addToCall(callKey,uri)
+    }
+    Timer {
+        id:lookup; interval:400
+        onTriggered:if (picker.typed.length>=2) { biz.search(picker.typed); picker.asked=picker.typed }
+    }
     background:Rectangle { radius:12; color:win.paper; border.color:win.line }
     contentItem:ColumnLayout {
         spacing:12
-        Caption { text:qsTr("Add a person to the call"); Layout.fillWidth:true; font.weight:Font.DemiBold; font.pixelSize:14 }
+        Caption { text:picker.chatId?qsTr("Invite a participant"):qsTr("Add a person to the call"); Layout.fillWidth:true; font.weight:Font.DemiBold; font.pixelSize:14 }
         Field {
             id:query
             objectName:"personQuery"
             Layout.fillWidth:true
             placeholderText:qsTr("Name or address")
+            onTextChanged:lookup.restart()
             onAccepted:if (picker.typed && picker.found.length) picker.add(picker.found[0].uri)
         }
         ListView {

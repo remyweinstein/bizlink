@@ -4,6 +4,8 @@ import "Themes.js" as Themes
 
 ApplicationWindow {
     id: win
+    // What the contact list looks for in the address book of the server.
+    property string directoryQuery
     visible: true
     SystemPalette { id: systemColors }
     readonly property bool dark: biz.settings.look === "dark" || (biz.settings.look !== "light" && systemColors.window.hslLightness < .5)

@@ -27,6 +27,8 @@ Item {
     }
     function when(t) { return t?Qt.formatDateTime(new Date(t*1000),"dd.MM  hh:mm"):"" }
     function pickScreen(uri,title) { screenPicker.show(uri,title) }
+    function invitePerson(chatId) { personPicker.showChat(chatId) }
+    PersonPicker { id:personPicker }
     ScreenPicker { id:screenPicker; onChosen:(uri,display)=>biz.shareScreen(uri,display) }
     function prompt(kind,title,value,target=biz.selected) {
         dialog.kind=kind; dialog.title=title; dialog.targetId=target
@@ -143,7 +145,7 @@ Item {
         contentItem:ColumnLayout {
             spacing:12
             Caption { text:dialog.title; Layout.fillWidth:true; wrapMode:Text.Wrap; font.weight:Font.DemiBold }
-            Field { id:entry; visible:["add","invite","join"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":"user@company.ru" }
+            Field { id:entry; visible:["add","join"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":"user@company.ru" }
             Field { id:category; visible:dialog.kind==="add"; Layout.fillWidth:true; placeholderText:qsTr("Group") }
             RowLayout {
                 Layout.alignment:Qt.AlignRight
@@ -159,7 +161,7 @@ Item {
                         else if(k==="clearWith") { biz.clearCalls(t); if(page.recent.uri===t) page.recent={} }
                         else if(k==="block") biz.privacy(t,32000)
                         else if(k==="join") biz.meeting(entry.text,false)
-                        else if(["invite","leave","new"].includes(k)) biz.group(k,t,entry.text)
+                        else if(["leave","new"].includes(k)) biz.group(k,t,entry.text)
                         else biz.contact(k,k==="add"?entry.text:t,k==="add"?category.text:"")
                     }
                 }

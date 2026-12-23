@@ -230,8 +230,8 @@ Item {
             placeholderText:[qsTr("Search chats"),qsTr("Search meetings"),qsTr("Search calls"),qsTr("Search contacts")][page.tab]
             Glyph { x:9; anchors.verticalCenter:parent.verticalCenter; name:"search"; width:14; height:14; tint:win.sub }
             onTextChanged:lookup.restart()
-            Timer { id:lookup; interval:400; onTriggered:if(page.tab===3) biz.search(filter.text) }
-            Connections { target:page; function onTabChanged() { sidebar.selectedGroup=""; filter.clear(); biz.search("") } }
+            Timer { id:lookup; interval:400; onTriggered:if(page.tab===3) { win.directoryQuery=filter.text; biz.search(filter.text) } }
+            Connections { target:page; function onTabChanged() { sidebar.selectedGroup=""; filter.clear(); win.directoryQuery=""; biz.search("") } }
         }
         RowLayout {
             objectName:"contactsView"

@@ -1851,7 +1851,25 @@ private Q_SLOTS:
         client.group("new","anna@example.org",{});
         QVERIFY(client.current()["multi"].toBool());
         capture("group-chat");
-        client.group("invite",client.selected(),"ira@example.org");
+        {
+            // A participant is found by name: a contact, or a stranger from the address book.
+            const auto room=client.selected();
+            const auto rows=[&]{ return item("personList")->property("count").toInt(); };
+            click(item("addPerson"));
+            QTRY_VERIFY(item("personQuery") && item("personQuery")->isVisible());
+            QTRY_VERIFY(rows()>1);
+            capture("invite-picker");
+            item("personQuery")->setProperty("text","Анна"); // in the chat already
+            QTRY_COMPARE(rows(),0);
+            item("personQuery")->setProperty("text","левин"); // not a contact
+            QTRY_COMPARE(rows(),1);
+            capture("invite-directory");
+            QVERIFY(QMetaObject::invokeMethod(item("personQuery"),"accepted"));
+            QTRY_VERIFY(client.peers[room].members.contains("dmitry@example.org"));
+            QTRY_VERIFY(!item("personQuery") || !item("personQuery")->isVisible());
+            QVERIFY(client.directory.isEmpty()); // the contact list searched for nothing
+            QCOMPARE(client.selected(),room);
+        }
         QCOMPARE(client.current()["members"].toStringList().size(),3);
         client.media("audio","anna@example.org");
         QVERIFY(!client.data()["calls"].toList().isEmpty());
