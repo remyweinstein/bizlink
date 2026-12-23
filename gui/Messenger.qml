@@ -95,7 +95,9 @@ Item {
                                 // A Flow packs to the left: it is only as wide as its longest row, so that it can be centred.
                                 width:{
                                     let row=0, widest=0
-                                    for(const button of children) {
+                                    // by index: Qt 6.4 (Ubuntu 24.04) cannot walk this list with "of"
+                                    for(let i=0;i<children.length;++i) {
+                                        const button=children[i]
                                         if(!button.visible || !button.width) continue
                                         const next=row?row+spacing+button.width:button.width
                                         row=next>card.width?button.width:next
