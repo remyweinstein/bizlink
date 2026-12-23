@@ -93,7 +93,7 @@ jobs:
           path: dist/BizLink-*-macos-arm64.zip
           if-no-files-found: error
 
-  # Windows and Ubuntu packages: built for tags and on request
+  # Windows and Linux packages: built for tags and on request
   # (pushes are checked by portable.yml).
   windows:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
@@ -209,32 +209,43 @@ jobs:
           path: dist/BizLink-*-windows-x64.zip
           if-no-files-found: error
 
-  ubuntu:
+  linux:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    strategy:
+      fail-fast: false
+      matrix:
+        # The package is built on the system it is for: library names differ.
+        include:
+          - { name: ubuntu24.04, image: 'ubuntu:24.04' }
+          - { name: ubuntu26.04, image: 'ubuntu:26.04' }
+          - { name: debian13, image: 'debian:13' }
     runs-on: ubuntu-24.04
+    container: ${{ matrix.image }}
+    env:
+      DEBIAN_FRONTEND: noninteractive
     steps:
       - uses: actions/checkout@v5
       - name: Packages
         run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config clang dpkg-dev libglib2.0-dev libssl-dev libxml2-dev \
+          apt-get update
+          apt-get install -y build-essential cmake ninja-build pkg-config clang dpkg-dev python3 libglib2.0-dev libssl-dev libxml2-dev \
             libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev libxcb-xtest0-dev freerdp3-dev \
             libsecret-1-dev qt6-base-dev qt6-declarative-dev qt6-svg-dev libgl-dev
       - name: Build package
         run: CC=clang scripts/make-deb.sh
       - name: Install and start
         run: |
-          sudo apt-get install -y ./dist/bizlink_*.deb
+          apt-get install -y ./dist/bizlink_*.deb
           QT_QPA_PLATFORM=offscreen timeout 15 bizlink --demo || [ $? = 124 ]
       - uses: actions/upload-artifact@v4
         with:
-          name: BizLink-ubuntu-amd64
+          name: BizLink-${{ matrix.name }}-amd64
           path: dist/bizlink_*.deb
           if-no-files-found: error
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [macos, windows, ubuntu]
+    needs: [macos, windows, linux]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4

@@ -49,6 +49,8 @@ BizLink 是非官方客户端，与微软没有关联。
 | macOS 14+（Apple Silicon） | `BizLink-<版本>-macos-arm64.zip` | 解压后将 `BizLink.app` 移到“应用程序”。该版本未经公证：首次运行时请右键点击 → “打开”。 |
 | Windows 10/11 x64 | `BizLink-<版本>-windows-x64.zip` | 将 `BizLink` 文件夹解压到任意位置并运行 `BizLink.exe`，无需安装。 |
 | Ubuntu 24.04 x64 | `bizlink_<版本>_amd64.deb` | `sudo apt install ./bizlink_<版本>_amd64.deb`。Qt、GStreamer 和 TLS 模块会从 Ubuntu 软件源安装。 |
+| Ubuntu 26.04 x64 | `bizlink_<版本>_amd64-ubuntu26.04.deb` | 使用此文件，方法相同。 |
+| Debian 13 x64 | `bizlink_<版本>_amd64-debian13.deb` | 使用此文件，方法相同。 |
 
 由于程序未签名，Windows 可能会显示 SmartScreen 警告：点击“更多信息”→“仍要运行”。
 参见 [Code signing policy](docs/code-signing.md)（英文）。
@@ -64,7 +66,7 @@ BizLink 会检查新版本，并在您同意后安装，见[更新](docs/usage.z
 
 | | BizLink | 微软 Skype for Business 客户端 | Pidgin + SIPE 插件 |
 |---|---|---|---|
-| Linux | Ubuntu 24.04 x64 | 不支持 | 支持 |
+| Linux | Ubuntu 24.04 和 26.04、Debian 13，x64 | 不支持 | 支持 |
 | macOS | 14+，Apple Silicon | [支持](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/mac-requirements)，需要边缘服务器和反向代理 | Pidgin 不支持；SIPE 有 Adium 插件 |
 | Windows | 10/11 x64，无需安装 | [支持](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/windows-requirements) | 支持 |
 | 单人和群组聊天 | 支持 | 支持 | 支持 |
@@ -82,7 +84,7 @@ BizLink 会检查新版本，并在您同意后安装，见[更新](docs/usage.z
 
 ### Linux 上有 Skype for Business 客户端吗？
 
-微软没有提供。BizLink 可在 Ubuntu 24.04 x64 上运行，提供 `.deb` 软件包，支持聊天、
+微软没有提供。BizLink 为 Ubuntu 24.04、Ubuntu 26.04 和 Debian 13（x64）提供 `.deb` 软件包，支持聊天、
 语音和视频通话、屏幕共享以及 Exchange 会议。在其他发行版上需要自行从源代码构建，
 我们没有测试过。
 
@@ -126,7 +128,7 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 - 控制对方屏幕时，输入的字母取决于对方电脑所选的键盘布局；⌘ 在那里相当于 Ctrl。
 - RDP 可能无法经由 Edge 连接（libnice 不中继 ICE-TCP）。
 - 在会议中查看屏幕时，服务器会改用 RDP 而非视频向所有人显示，与任何不支持视频共享的观看者相同。
-- macOS 压缩包仅适用于 Apple Silicon（Intel Mac 请[从源代码构建](docs/building.zh-CN.md)），Ubuntu 软件包仅适用于 x86_64。
+- macOS 压缩包仅适用于 Apple Silicon（Intel Mac 请[从源代码构建](docs/building.zh-CN.md)），Linux 软件包仅适用于 x86_64。
 - 除非设置了签名机密（见[构建](docs/building.zh-CN.md)），macOS 和 Windows 版本未经公证，
   也未使用开发者证书签名。
 - 如果服务器证书来自内部 CA，系统必须信任该组织的根证书

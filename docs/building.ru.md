@@ -31,9 +31,10 @@ scripts/make-release.sh # dist/BizLink-<версия>-macos-<arm64 или x86_64
 [Сборка релиза](../.github/workflows/build.yml) собирает пакеты для трёх
 систем: архив macOS с Qt и библиотеками (`scripts/make-release.sh`),
 переносимую папку Windows со всеми DLL, плагинами Qt и GStreamer
-(`scripts/bundle-windows.py`) и пакет `.deb` для Ubuntu (`scripts/make-deb.sh`).
+(`scripts/bundle-windows.py`) и пакеты `.deb` для Ubuntu 24.04,
+Ubuntu 26.04 и Debian 13 (`scripts/make-deb.sh`, запускается в каждой системе).
 Тег `vX.Y.Z`, совпадающий с версией в [`gui/apple/Info.plist`](../gui/apple/Info.plist),
-публикует все три файла в [Releases](../../../releases). Запуск workflow вручную
+публикует все файлы в [Releases](../../../releases). Запуск workflow вручную
 собирает их как артефакты без публикации. Архив macOS по умолчанию подписан
 ad hoc и не нотаризован. Идентификатор приложения — `ru.sfbmac.BizLink`.
 
@@ -59,7 +60,7 @@ ad hoc и не нотаризован. Идентификатор приложе
 Exchange. Параметр `-DBIZLINK_APPLE_MEDIA=OFF` переключает на базовую сборку
 с GIO TLS. Для неё и для CLI см. настройку TLS ниже.
 
-**Ubuntu 24.04**. Дополнительно к зависимостям ядра установите
+**Ubuntu 24.04, Ubuntu 26.04, Debian 13**. Дополнительно к зависимостям ядра установите
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \

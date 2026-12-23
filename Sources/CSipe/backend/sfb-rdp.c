@@ -774,7 +774,9 @@ void sfb_rdp_stop(struct sfb_rdp *r)
 	g_hash_table_remove(viewers, GUINT_TO_POINTER(r->id));
 	g_atomic_int_set(&r->stopping, 1);
 	SetEvent(r->wake);
-	freerdp_abort_connect_context(r->instance->context);
+	/* not freerdp_abort_connect_context(): it also writes to the connection, which the
+	 * thread may be freeing by now. Nobody would read that message anyway. */
+	SetEvent(freerdp_abort_event(r->instance->context));
 	sfb_pipe_shutdown(r->pipe);
 	g_thread_join(r->thread);
 	sfb_pipe_close(r->pipe);

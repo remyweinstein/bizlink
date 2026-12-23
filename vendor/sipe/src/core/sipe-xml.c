@@ -207,7 +207,7 @@ static xmlSAXHandler parser = {
 	NULL,                   /* getParameterEntity */
 	NULL,                   /* cdataBlock */
 	NULL,                   /* externalSubset */
-	XML_SAX2_MAGIC,         /* initialized */
+	1,                      /* initialized: SAX1. With XML_SAX2_MAGIC libxml2 of Debian 13 never calls startElement */
 	NULL,                   /* _private */
 	NULL,                   /* startElementNs */
 	NULL,                   /* endElementNs   */

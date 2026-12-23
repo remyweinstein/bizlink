@@ -29,9 +29,9 @@ Intel Mac 上 BizLink 会提示新版本，但不会安装：请更新源代码�
 
 [发布构建](../.github/workflows/build.yml)为三个系统生成安装包：包含 Qt 和依赖库的 macOS
 压缩包（`scripts/make-release.sh`）、包含全部 DLL 以及 Qt 和 GStreamer 插件的 Windows
-便携文件夹（`scripts/bundle-windows.py`），以及 Ubuntu 的 `.deb` 软件包
-（`scripts/make-deb.sh`）。与 [`gui/apple/Info.plist`](../gui/apple/Info.plist) 中版本一致的
-`vX.Y.Z` 标签会将这三个文件发布到 [Releases](../../../releases)。手动运行该 workflow
+便携文件夹（`scripts/bundle-windows.py`），以及 Ubuntu 24.04、Ubuntu 26.04 和 Debian 13 的 `.deb` 软件包
+（`scripts/make-deb.sh`，在各系统上分别运行）。与 [`gui/apple/Info.plist`](../gui/apple/Info.plist) 中版本一致的
+`vX.Y.Z` 标签会将所有文件发布到 [Releases](../../../releases)。手动运行该 workflow
 只会生成构建产物，不会发布。macOS 压缩包默认使用 ad hoc 签名，未经公证。
 应用程序标识符为 `ru.sfbmac.BizLink`。
 
@@ -52,7 +52,7 @@ SignPath 用户的令牌），`BizLink.exe` 由 [SignPath](code-signing.md) 签�
 `-DBIZLINK_APPLE_MEDIA=OFF` 会切换到使用 GIO TLS 的基础版本；该版本和命令行客户端的
 TLS 设置见下文。
 
-**Ubuntu 24.04**。除核心依赖外，还需安装
+**Ubuntu 24.04、Ubuntu 26.04、Debian 13**。除核心依赖外，还需安装
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \

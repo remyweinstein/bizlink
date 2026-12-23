@@ -1,11 +1,21 @@
 #!/bin/sh
-# Build a .deb of the Qt client for Ubuntu 24.04 (system Qt and GStreamer).
+# Build a .deb of the Qt client for the system it runs on: Ubuntu 24.04, Ubuntu 26.04
+# or Debian 13 (system Qt and GStreamer).
 set -eu
 cd "$(dirname "$0")/.."
 
 VERSION=$(python3 -c 'import plistlib; print(plistlib.load(open("gui/apple/Info.plist","rb"))["CFBundleShortVersionString"])')
 ARCH=$(dpkg --print-architecture)
-BUILD_DIR=.build/deb
+# The names of the libraries differ between systems, so each has its own package.
+# Ubuntu 24.04 keeps the plain name: clients up to 0.10.0 take the first *_amd64.deb
+# of a release. Updates::debSuffix() looks for the same names.
+case $(. /etc/os-release; echo "$ID$VERSION_ID") in
+    debian13) SYSTEM=-debian13 ;;
+    ubuntu26.04) SYSTEM=-ubuntu26.04 ;;
+    ubuntu24.04) SYSTEM= ;;
+    *) SYSTEM=-local ;;
+esac
+BUILD_DIR=.build/deb$SYSTEM
 cmake -G Ninja -S . -B "$BUILD_DIR" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
     -DBIZLINK_GUI=ON -DBIZLINK_GSTREAMER=ON -DCMAKE_C_COMPILER="${CC:-clang}"
 cmake --build "$BUILD_DIR" --target BizLink
@@ -67,6 +77,6 @@ Description: Unofficial Skype for Business Server client
  on-premises Skype for Business Server, based on SIPE and Qt 6.
 EOF
 mkdir -p dist
-DEB="dist/bizlink_${VERSION}_${ARCH}.deb"
+DEB="dist/bizlink_${VERSION}_${ARCH}${SYSTEM}.deb"
 dpkg-deb --root-owner-group --build "$PKG" "$DEB"
 echo "$DEB"

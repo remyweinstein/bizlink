@@ -51,6 +51,7 @@ public:
     // Exposed for tests.
     static int compare(const QString &a, const QString &b);
     static QString platformSuffix();
+    static QString debSuffix(const QString &architecture, const QString &osRelease);
     void apply(const QJsonObject &release);
 Q_SIGNALS:
     void changed();

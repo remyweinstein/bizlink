@@ -32,9 +32,9 @@ install them: update the sources and build again.
 The [release build](../.github/workflows/build.yml) makes packages for the three
 systems: a macOS archive with Qt and the libraries (`scripts/make-release.sh`),
 a portable Windows folder with every DLL and the Qt and GStreamer plugins
-(`scripts/bundle-windows.py`) and a `.deb` package for Ubuntu
-(`scripts/make-deb.sh`). A `vX.Y.Z` tag that matches the version in
-[`gui/apple/Info.plist`](../gui/apple/Info.plist) publishes all three files to
+(`scripts/bundle-windows.py`) and `.deb` packages for Ubuntu
+24.04, Ubuntu 26.04 and Debian 13 (`scripts/make-deb.sh`, run on each system). A `vX.Y.Z` tag that matches the version in
+[`gui/apple/Info.plist`](../gui/apple/Info.plist) publishes all the files to
 [Releases](../../../releases). Running the workflow by hand builds them as
 artifacts without publishing. The macOS archive is signed ad hoc by default
 and is not notarized. The application ID is `ru.sfbmac.BizLink`.
@@ -60,7 +60,7 @@ On macOS the client uses Network.framework and native modules for calls, files,
 video and Exchange by default. `-DBIZLINK_APPLE_MEDIA=OFF` switches to the
 basic build with GIO TLS; for it and for the CLI, see the TLS setup below.
 
-**Ubuntu 24.04**. In addition to the core dependencies, install
+**Ubuntu 24.04, Ubuntu 26.04, Debian 13**. In addition to the core dependencies, install
 
 ```sh
 sudo apt install clang g++ libblocksruntime-dev libnice-dev libsrtp2-dev libsecret-1-dev \

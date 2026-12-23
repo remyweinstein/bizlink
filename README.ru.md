@@ -59,6 +59,8 @@ BizLink входит на сервер напрямую по SIP/TLS.
 | macOS 14+ (Apple Silicon) | `BizLink-<версия>-macos-arm64.zip` | Распакуйте и перенесите `BizLink.app` в «Программы». Сборка не нотаризована: при первом запуске откройте её через правый щелчок → «Открыть». |
 | Windows 10/11 x64 | `BizLink-<версия>-windows-x64.zip` | Распакуйте папку `BizLink` в любое место и запустите `BizLink.exe`. Установка не требуется. |
 | Ubuntu 24.04 x64 | `bizlink_<версия>_amd64.deb` | `sudo apt install ./bizlink_<версия>_amd64.deb`. Пакет подтянет Qt, GStreamer и модуль TLS из репозиториев Ubuntu. |
+| Ubuntu 26.04 x64 | `bizlink_<версия>_amd64-ubuntu26.04.deb` | Так же, с этим файлом. |
+| Debian 13 x64 | `bizlink_<версия>_amd64-debian13.deb` | Так же, с этим файлом. |
 
 Windows может показать предупреждение SmartScreen, потому что сборка
 не подписана: нажмите «Подробнее» → «Выполнить в любом случае».
@@ -76,7 +78,7 @@ BizLink сам проверяет новые версии и ставит их �
 
 | | BizLink | Клиент Microsoft Skype for Business | Pidgin + плагин SIPE |
 |---|---|---|---|
-| Linux | Ubuntu 24.04 x64 | Нет | Да |
+| Linux | Ubuntu 24.04 и 26.04, Debian 13, x64 | Нет | Да |
 | macOS | 14+, Apple Silicon | [Да](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/mac-requirements), нужны Edge Server и обратный прокси | В Pidgin нет; у SIPE есть плагин для Adium |
 | Windows | 10/11 x64, без установки | [Да](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/windows-requirements) | Да |
 | Личные и групповые чаты | Да | Да | Да |
@@ -94,8 +96,8 @@ BizLink сам проверяет новые версии и ставит их �
 
 ### Есть ли Skype for Business для Linux?
 
-У Microsoft такого клиента нет. BizLink работает на Ubuntu 24.04 x64 и ставится
-из пакета `.deb`: чат, аудио- и видеозвонки, презентации, встречи Exchange.
+У Microsoft такого клиента нет. У BizLink есть пакеты `.deb` для Ubuntu 24.04,
+Ubuntu 26.04 и Debian 13 (x64): чат, аудио- и видеозвонки, презентации, встречи Exchange.
 Для других дистрибутивов его придётся собирать из исходников, мы это не проверяли.
 
 ### Работает ли BizLink с Microsoft Teams или Skype for Business Online?
@@ -150,7 +152,7 @@ BizLink сам проверяет новые версии и ставит их �
 - Через Edge RDP может не соединиться (libnice не передаёт ICE-TCP через ретранслятор).
 - Когда вы смотрите экран в собрании, сервер показывает его всем по RDP вместо видео:
   так бывает с любым зрителем, который не поддерживает показ через видео.
-- Архив macOS предназначен для Apple Silicon (для Intel — [сборка из исходников](docs/building.ru.md)), пакет Ubuntu — для x86_64.
+- Архив macOS предназначен для Apple Silicon (для Intel — [сборка из исходников](docs/building.ru.md)), пакеты Linux — для x86_64.
 - Сборки macOS и Windows не нотаризованы и не подписаны сертификатом разработчика,
   если не заданы секреты для подписи (см. [«Сборка»](docs/building.ru.md)).
 - Если сертификат сервера выдан внутренним УЦ, система должна доверять корневому

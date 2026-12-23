@@ -21,6 +21,7 @@
 #include <freerdp/channels/wtsvc.h>
 #include <freerdp/codec/interleaved.h>
 #include <freerdp/codec/planar.h>
+#include <freerdp/version.h>
 #include <freerdp/codec/rfx.h>
 #include <freerdp/crypto/certificate.h>
 #include <freerdp/crypto/privatekey.h>
@@ -255,8 +256,8 @@ static gboolean send_rfx(struct sfb_share *s, const RFX_RECT *rects, guint count
 	gboolean ok = list != NULL;
 	for (size_t i = 0; ok && i < n; i++) {
 		SURFACE_BITS_COMMAND cmd = { 0 };
-		Stream_ResetPosition(s->bits);
-		if (!rfx_write_message(s->rfx, s->bits, rfx_message_list_get(list, i))) { ok = FALSE; break; }
+		/* not Stream_ResetPosition(): FreeRDP before 3.24 (Debian 13) has none */
+		if (!Stream_SetPosition(s->bits, 0) || !rfx_write_message(s->rfx, s->bits, rfx_message_list_get(list, i))) { ok = FALSE; break; }
 		cmd.cmdType = CMDTYPE_STREAM_SURFACE_BITS;
 		cmd.destRight = s->w;
 		cmd.destBottom = s->h;
@@ -273,6 +274,51 @@ static gboolean send_rfx(struct sfb_share *s, const RFX_RECT *rects, guint count
 	return ok;
 }
 
+#if FREERDP_VERSION_MAJOR == 3 && FREERDP_VERSION_MINOR < 18
+/* freerdp_bitmap_compress_planar() of these versions (Debian 13 has 3.15) loses the sign
+ * of the differences between lines: the colours come out wrong. [MS-RDPEGDI] 3.1.9. */
+#define OWN_PLANAR 1
+
+/* A line of a plane: up to 15 bytes as they are, then how many times the last is repeated. */
+static BYTE *planar_line(BYTE *out, const BYTE *in, guint w)
+{
+	guint x = 0;
+	while (x < w) {
+		guint raw = 0, run = 0;
+		for (;; raw++) {
+			BYTE last = x + raw ? in[x + raw - 1] : 0;
+			for (run = 0; x + raw + run < w && in[x + raw + run] == last; run++) ;
+			if (run >= 3 || x + raw >= w || raw == 15) break;
+		}
+		if (run < 3) run = 0;
+		if (raw) run = MIN(run, 15);          /* longer ones have no room for the bytes */
+		else run = MIN(run, 47);
+		*out++ = (BYTE) (run >= 32 ? (run - 32) << 4 | 2 : run >= 16 ? (run - 16) << 4 | 1 : raw << 4 | run);
+		memcpy(out, in + x, raw);
+		out += raw;
+		x += raw + run;
+	}
+	return out;
+}
+
+/* px: BGRX, TILE to a line. out has room for twice that. The last line goes first. */
+static UINT32 planar_tile(const BYTE *px, guint w, guint h, BYTE *out)
+{
+	BYTE *end = out, line[TILE];
+	*end++ = PLANAR_FORMAT_HEADER_NA | PLANAR_FORMAT_HEADER_RLE;
+	for (int c = 2; c >= 0; c--)                  /* red, green, blue */
+		for (guint y = 0; y < h; y++) {
+			for (guint x = 0; x < w; x++) {
+				const BYTE *p = px + ((h - 1 - y) * TILE + x) * 4 + c;
+				int d = y ? (gint8) (BYTE) (*p - p[TILE * 4]) : 0;
+				line[x] = !y ? *p : (BYTE) (d >= 0 ? d * 2 : -d * 2 - 1);
+			}
+			end = planar_line(end, line, w);
+		}
+	return (UINT32) (end - out);
+}
+#endif
+
 /* One tile, exactly as it is. 0 = could not be made. */
 static UINT32 encode_tile(struct sfb_share *s, const RFX_RECT *r, BYTE *out, UINT32 size, UINT32 depth)
 {
@@ -288,7 +334,11 @@ static UINT32 encode_tile(struct sfb_share *s, const RFX_RECT *r, BYTE *out, UIN
 	if (depth < 32)
 		return interleaved_compress(s->interleaved, out, &len, w, h, px, PIXEL_FORMAT_BGRX32, TILE * 4,
 					    0, 0, NULL, depth) ? len : 0;
+#ifdef OWN_PLANAR
+	return planar_tile(px, w, h, out);
+#else
 	return freerdp_bitmap_compress_planar(s->planar, px, PIXEL_FORMAT_BGRX32, w, h, TILE * 4, out, &len) ? len : 0;
+#endif
 }
 
 /* A part of what has changed. FALSE: the connection is of no use any more. */

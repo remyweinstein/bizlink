@@ -59,6 +59,8 @@ Ready-made builds are in [Releases](../../releases/latest).
 | macOS 14+ (Apple Silicon) | `BizLink-<version>-macos-arm64.zip` | Unzip and move `BizLink.app` to Applications. The build is not notarized: the first time, open it with right-click → Open. |
 | Windows 10/11 x64 | `BizLink-<version>-windows-x64.zip` | Unzip the `BizLink` folder anywhere and run `BizLink.exe`. Nothing to install. |
 | Ubuntu 24.04 x64 | `bizlink_<version>_amd64.deb` | `sudo apt install ./bizlink_<version>_amd64.deb`. Qt, GStreamer and the TLS module come from the Ubuntu repositories. |
+| Ubuntu 26.04 x64 | `bizlink_<version>_amd64-ubuntu26.04.deb` | The same, with this file. |
+| Debian 13 x64 | `bizlink_<version>_amd64-debian13.deb` | The same, with this file. |
 
 Windows may show a SmartScreen warning because the build is not signed:
 click "More info" → "Run anyway". See the
@@ -76,7 +78,7 @@ Checked in December 2026.
 
 | | BizLink | Microsoft Skype for Business client | Pidgin + SIPE plugin |
 |---|---|---|---|
-| Linux | Ubuntu 24.04 x64 | No | Yes |
+| Linux | Ubuntu 24.04 and 26.04, Debian 13, x64 | No | Yes |
 | macOS | 14+, Apple Silicon | [Yes](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/mac-requirements), needs an Edge Server and a reverse proxy | Not in Pidgin; SIPE has a plugin for Adium |
 | Windows | 10/11 x64, no installation | [Yes](https://learn.microsoft.com/en-us/skypeforbusiness/plan-your-deployment/clients-and-devices/windows-requirements) | Yes |
 | One-to-one and group chat | Yes | Yes | Yes |
@@ -94,8 +96,8 @@ Choose Pidgin if you want several chat networks in one window.
 
 ### Is there a Skype for Business client for Linux?
 
-Microsoft does not make one. BizLink runs on Ubuntu 24.04 x64 and has a `.deb`
-package with chat, audio and video calls, screen sharing and Exchange meetings.
+Microsoft does not make one. BizLink has `.deb` packages for Ubuntu 24.04,
+Ubuntu 26.04 and Debian 13 (x64), with chat, audio and video calls, screen sharing and Exchange meetings.
 On other distributions you would have to build it from source, which we have not
 tested.
 
@@ -151,7 +153,7 @@ Contacts, replies, calls and meetings are simulated on your computer.
 - RDP may not connect through Edge (libnice does not relay ICE-TCP).
 - Looking at a screen in a meeting makes the server show it to everybody over
   RDP instead of video, as with any viewer without video sharing.
-- The macOS archive is for Apple Silicon (on Intel, [build from source](docs/building.md)), the Ubuntu package for x86_64.
+- The macOS archive is for Apple Silicon (on Intel, [build from source](docs/building.md)), the Linux packages for x86_64.
 - The macOS and Windows builds are not notarized or signed with a developer
   certificate unless the signing secrets are set (see
   [Building](docs/building.md)).

@@ -74,6 +74,6 @@ TLS 使用系统信任存储进行验证。如果服务器证书来自内部 CA�
 
 “安装…”按钮会询问“安装版本 X 并重新启动？”。同意后，客户端会下载适用于当前系统的文件，
 与 GitHub 公布的 SHA-256 校验和进行比对，替换应用程序并重新启动。在 macOS 上替换
-`BizLink.app`，在 Windows 上替换 `BizLink` 文件夹，在 Ubuntu 上通过 `pkexec apt-get`
+`BizLink.app`，在 Windows 上替换 `BizLink` 文件夹，在 Ubuntu 和 Debian 上通过 `pkexec apt-get`
 安装软件包（系统会要求输入密码）。如果没有应用程序所在文件夹的写入权限，则改为提供下载。
 0.6.5 及更早的版本无法自动更新。

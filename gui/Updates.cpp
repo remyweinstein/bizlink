@@ -129,9 +129,23 @@ QString Updates::platformSuffix()
 #elif defined(Q_OS_WIN)
     return QStringLiteral("-windows-x64.zip");
 #else
-    return QSysInfo::currentCpuArchitecture() == "x86_64" ? QStringLiteral("_amd64.deb")
-                                                          : QStringLiteral("_%1.deb").arg(QSysInfo::currentCpuArchitecture());
+    QFile file("/etc/os-release");
+    const auto system = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();
+    return debSuffix(QSysInfo::currentCpuArchitecture(), system);
 #endif
+}
+
+// The end of the package name scripts/make-deb.sh gives on this system. The code
+// name also tells the base of a derivative, such as Linux Mint.
+QString Updates::debSuffix(const QString &architecture, const QString &osRelease)
+{
+    static const QRegularExpression codename("^(?:VERSION|UBUNTU|DEBIAN)_CODENAME=\"?(trixie|resolute)\"?\\s*$",
+                                             QRegularExpression::MultilineOption);
+    const auto base = codename.match(osRelease).captured(1);
+    const auto system = base == "trixie" ? QStringLiteral("-debian13")
+                      : base == "resolute" ? QStringLiteral("-ubuntu26.04") : QString();
+    const auto arch = architecture == "x86_64" ? QStringLiteral("amd64") : architecture;
+    return "_" + arch + system + ".deb";
 }
 
 // What an update replaces: the .app bundle, the portable folder or the packaged binary.

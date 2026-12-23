@@ -1474,6 +1474,11 @@ private Q_SLOTS:
         QCOMPARE(Updates::compare("v0.6.10","0.6.9"),1);
         QCOMPARE(Updates::compare("0.7","0.6.9"),1);
         QCOMPARE(Updates::compare("1.0.0-beta","1.0.1"),-1);
+        QCOMPARE(Updates::debSuffix("x86_64","ID=ubuntu\nVERSION_CODENAME=noble\nUBUNTU_CODENAME=noble\n"),QString("_amd64.deb"));
+        QCOMPARE(Updates::debSuffix("x86_64","ID=ubuntu\nVERSION_CODENAME=resolute\nUBUNTU_CODENAME=resolute\n"),QString("_amd64-ubuntu26.04.deb"));
+        QCOMPARE(Updates::debSuffix("x86_64","VERSION_CODENAME=trixie\nID=debian\n"),QString("_amd64-debian13.deb"));
+        QCOMPARE(Updates::debSuffix("x86_64","ID=linuxmint\nVERSION_CODENAME=gigi\nDEBIAN_CODENAME=trixie\n"),QString("_amd64-debian13.deb"));
+        QCOMPARE(Updates::debSuffix("x86_64",QString()),QString("_amd64.deb"));
 
         QTemporaryDir preferences;
         QVERIFY(preferences.isValid());
@@ -1484,7 +1489,7 @@ private Q_SLOTS:
         QVERIFY(updates.automatic());
         auto release=[](QString tag) {
             QJsonArray assets;
-            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64.deb"}) {
+            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64-debian13.deb","bizlink_%1_amd64-ubuntu26.04.deb","bizlink_%1_amd64.deb"}) {
                 auto file=QString(name).arg(tag.mid(1));
                 assets.append(QJsonObject{{"name",file},{"browser_download_url","https://example.org/"+file}});
             }
