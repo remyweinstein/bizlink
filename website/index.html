@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>BizLink — Skype for Business for Linux, macOS and Windows</title>
+<meta name="description" content="Open-source desktop client for on-premises Skype for Business Server. Download BizLink for Ubuntu, macOS and Windows.">
+<meta property="og:title" content="BizLink — Skype for Business on Linux, macOS and Windows">
+<meta property="og:image" content="https://remyweinstein.github.io/bizlink/chats-en.png">
+<link rel="icon" href="icon.png">
+<style>
+*{box-sizing:border-box}html{scroll-behavior:smooth;scroll-padding-top:32px;--paper:white;--ink:#10182e;--muted:#526079;--blue:#125fee;--line:#dce4ef;--mist:#edf5ff;color-scheme:light}
+html.dark{--paper:#0c1323;--ink:#f4f7ff;--muted:#b1bfdb;--blue:#75afff;--line:#303c55;--mist:#142547;color-scheme:dark}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.55 -apple-system,BlinkMacSystemFont,"Segoe UI",Arial,sans-serif}
+a,button,select{color:inherit;text-decoration:none;font:inherit;cursor:pointer}button,select{border:0;background:none;padding:0}svg{width:20px;height:20px;flex:none}nav,.row,.brand,.tools,.btn,.actions,footer{display:flex;align-items:center}nav,footer{max-width:1200px;margin:auto;padding:21px 32px;justify-content:space-between;font-size:15px;font-weight:550}
+.brand{font-size:24px;letter-spacing:-1px;font-weight:730;gap:9px}.brand img{width:40px;border-radius:23%}.row{gap:34px}.tools{gap:18px}.tools>*{display:flex;align-items:center;gap:6px}.tools label{position:relative}.tools select{position:absolute;inset:0;opacity:0;width:100%}label:focus-within{outline:2px solid var(--blue)}.tools a{border-left:1px solid var(--line);padding-left:18px}a:hover,button:hover{color:var(--blue)}
+.hero{text-align:center;position:relative;overflow:hidden;padding:clamp(54px,6vw,92px) 20px 76px;background:linear-gradient(var(--paper) 5%,var(--mist) 61%,var(--paper))}
+.waves{position:absolute;left:0;top:230px;width:100%;height:650px;pointer-events:none}.dark .waves{opacity:.52}
+.intro,figure{position:relative}.badge{display:inline-flex;align-items:center;gap:9px;font-size:13px;font-weight:600;letter-spacing:.1px;border-radius:30px;background:var(--paper);border:1px solid var(--line);padding:5px 13px;color:var(--muted)}.badge:before{content:"";width:7px;height:7px;border-radius:50%;background:#12b97d;box-shadow:0 0 0 4px #14bd7716}
+h1,h2,h3,p,figure{margin:0}h1{font-size:clamp(43px,6.45vw,94px);line-height:1.04;letter-spacing:-.062em;margin:24px auto 20px;font-weight:730}h1 span{display:block;color:var(--blue);background:linear-gradient(108deg,#00a6ff 20%,#105af4 52%,#6544ff 80%);background-clip:text;-webkit-text-fill-color:transparent}.dark h1 span{filter:brightness(1.45)}
+p{color:var(--muted)}.intro p{max-width:650px;margin:auto;font-size:clamp(17px,1.5vw,21px);line-height:1.5;text-wrap:balance}.actions{justify-content:center;gap:12px;margin:30px 0 16px}.btn{justify-content:center;gap:10px;padding:14px 23px;font-weight:600;border-radius:13px;border:1px solid var(--line);background:var(--paper);transition:.2s}.primary,.primary:hover{color:white;background:#1262ed;border-color:#105ce4;box-shadow:0 5px 14px #095ef333}.btn:hover{transform:translateY(-2px);box-shadow:0 6px 20px #235ddb28}.platforms{color:var(--muted);font-size:14px}
+figure{max-width:1020px;margin:52px auto 0;border:1px solid #ffffff99;padding:9px;border-radius:24px;background:#ffffff69;box-shadow:0 22px 65px #15397828,0 4px 12px #16348212}figure button,figure img{display:block;width:100%;border-radius:15px;cursor:zoom-in}dialog{border:none;background:none;max-width:98vw;padding:0;cursor:zoom-out}dialog::backdrop{background:#070e20dc}dialog img{max-width:96vw;max-height:91vh;display:block}
+section{max-width:1100px;margin:auto;padding:68px 32px}h2{font-size:clamp(32px,4vw,52px);line-height:1.12;letter-spacing:-.045em;margin-bottom:38px}h3{font-size:21px;letter-spacing:-.03em;margin:12px 0 6px}.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:38px 30px}article svg{color:var(--blue);width:29px;height:29px}.band{background:var(--mist)}.band article{background:var(--paper);padding:26px;border-radius:20px;display:flex;flex-direction:column}.band .btn{margin-top:auto}.band p{padding-bottom:22px}.band small{display:block;margin-top:22px;color:var(--muted)}details{border-top:1px solid var(--line);padding:20px 0}summary{cursor:pointer;font-size:19px;font-weight:600}details p{max-width:800px;margin-top:12px}footer{border-top:1px solid var(--line);flex-wrap:wrap;gap:20px;color:var(--muted)}footer small{width:100%;font-weight:400}
+@media(max-width:850px){nav>.row{display:none}.grid{grid-template-columns:1fr 1fr}.band .grid{grid-template-columns:1fr}.waves{top:180px;height:500px}}
+@media(max-width:600px){nav,footer{padding:16px}.tools{gap:12px}.tools a{padding-left:12px}.tools a span{display:none}.hero{padding:40px 12px}.actions{flex-direction:column}.actions a{width: min(100%,310px)}h1{font-size:9.9vw}.intro p{padding:0 8px}figure{padding:4px;border-radius:12px;margin-top:36px}figure img{border-radius:9px}.grid{grid-template-columns:1fr;gap:24px}section{padding:44px 20px}.row{flex-wrap:wrap;gap:15px}.waves{top:230px;height:380px}}
+@media(prefers-reduced-motion:reduce){html{scroll-behavior:auto}.btn{transition:none}}
+</style></head>
+<body>
+<nav><a class="brand" href="#"><img src="icon.png" alt="">BizLink</a><div class="row"><a href="#features" data-t="0"></a><a href="#download" data-t="1"></a><a href="#faq">FAQ</a><a class="docs" data-t="2"></a></div>
+<div class="tools"><label><i data-i="globe"></i><span id="lang"></span>⌄<select aria-label="Language"><option value="en">English</option><option value="ru">Русский</option><option value="zh-CN">简体中文</option></select></label><button id="theme" aria-label="Dark mode"><i data-i="moon"></i></button><a href="https://github.com/remyweinstein/bizlink"><i data-i="git"></i><span>GitHub</span></a></div></nav>
+<main><div class="hero">
+<svg class="waves" viewBox="0 0 1440 650" preserveAspectRatio="none" aria-hidden="true"><defs><linearGradient id="wave" x2="1" y2=".2"><stop stop-color="#48bcff"/><stop offset=".46" stop-color="#acdfff"/><stop offset="1" stop-color="#9384ff"/></linearGradient></defs><g id="lines" fill="none" stroke="url(#wave)"></g></svg>
+<div class="intro"><a class="badge" href="https://github.com/remyweinstein/bizlink/releases/latest"><span data-t="3"></span><b id="version" hidden></b></a>
+<h1>Skype for Business<span data-t="4"></span></h1><p data-t="5"></p>
+<div class="actions"><a class="btn primary" id="cta" href="#download"><i data-i="down"></i><span></span></a><a class="btn docs"><i data-i="book"></i><span data-t="2"></span></a></div>
+<a class="platforms" href="#download">macOS　·　Windows　·　Ubuntu</a></div>
+<figure><button id="zoom"><img id="shot" src="chats-en.png" alt="BizLink"></button></figure>
+</div>
+<section id="features"><h2 data-t="0"></h2><div class="grid" id="cards"></div></section>
+<div class="band"><section id="download"><h2><span data-t="1"></span> BizLink</h2><div class="grid" id="systems"></div><small data-t="6"></small></section></div>
+<section id="faq"><h2>FAQ</h2><div id="questions"></div></section></main>
+<footer><a href="#" class="brand"><img src="icon.png" alt="">BizLink</a><div class="row"><a class="docs" data-t="2"></a><a href="https://github.com/remyweinstein/bizlink/issues">Issues</a><a href="https://github.com/remyweinstein/bizlink/releases">Releases</a><a href="https://github.com/remyweinstein/bizlink/blob/main/LICENSE">GPLv2+</a></div><small data-t="7"></small></footer>
+<dialog><img alt="BizLink"></dialog>
+<script>
+const $=s=>document.querySelector(s),repo='https://github.com/remyweinstein/bizlink',latest=repo+'/releases/latest';
+for(let j=0;j<2;j++)for(let n=0;n<65;n++){
+const y=j?295-n*3:15+n*3;
+$('#lines').insertAdjacentHTML('beforeend','<path opacity=".36" stroke-width="1.25" d="M-20 '+y+' C320 '+(y+90)+' 330 '+(545-n*3)+' 760 340 S1160 '+(j?420-n*4:100+n*3)+' 1460 '+(j?210-n*3:15+n*4)+'"/>')}
+const paths={moon:'M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z',globe:'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M2 12h20M12 2q-9 10 0 20 9-10 0-20',down:'M12 3v12m-5-5 5 5 5-5M4 15v5h16v-5',book:'M12 6Q8 3 2 5v15q6-2 10 1 4-3 10-1V5q-6-2-10 1v15',chat:'M21 12a9 9 0 0 1-13 8l-6 2 2-6a9 9 0 1 1 17-4M8 10h8M8 14h5',video:'M2 5h13v14H2zM15 10l7-4v12l-7-4',screen:'M2 3h20v14H2zM12 17v4M7 21h10M9 10l3-3 3 3m-3-3v7',calendar:'M3 5h18v16H3zM3 10h18M8 3v4M16 3v4M8 15h3',user:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21q0-7 8-7t8 7',settings:'M3 7h5m5 0h8M3 17h9m5 0h4M8 7a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0M12 17a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0'};
+function icon(k){return '<svg aria-hidden="true" viewBox="0 0 24 24">'+(k==='git'?'<path fill="currentColor" d="M12 1a11 11 0 0 0-3.5 21.43c.55.1.75-.24.75-.53v-2c-3.06.66-3.7-1.3-3.7-1.3-.5-1.27-1.22-1.6-1.22-1.6-1-.68.08-.67.08-.67 1.1.08 1.68 1.13 1.68 1.13.98 1.68 2.57 1.2 3.2.92.1-.71.39-1.2.7-1.48-2.44-.28-5-1.22-5-5.44 0-1.2.43-2.19 1.13-2.96-.11-.28-.49-1.4.11-2.92 0 0 .92-.3 3.03 1.13a10.5 10.5 0 0 1 5.5 0c2.1-1.43 3.02-1.13 3.02-1.13.6 1.52.23 2.64.11 2.92.71.77 1.13 1.76 1.13 2.96 0 4.23-2.57 5.15-5.02 5.42.4.35.75 1.01.75 2.04v2.98c0 .3.2.64.76.53A11 11 0 0 0 12 1Z"/>':'<path stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none" d="'+paths[k]+'"/>')+'</svg>'}
+document.querySelectorAll('[data-i]').forEach(e=>e.outerHTML=icon(e.dataset.i))
+const copy={
+en:['Features','Download','Documentation','Open source · GPLv2+','on every desktop.','Chat, call and share your screen on Linux, macOS and Windows. Connect directly to your company’s Skype for Business Server.','The macOS build is not notarized. The Windows build is unsigned. See the documentation for installation help.','BizLink is an independent project with no affiliation to Microsoft.','Download for ','View releases','Chats and files','Start a group conversation, react to a message or paste an image straight into a chat.','Voice and video','Call a colleague directly or join a meeting from a link.','Screen sharing','Walk your team through a presentation with video-based screen sharing (VbSS).','Exchange calendar','See the next seven days of meetings and get reminders before they start.','Company directory','Find people in the address book and check who’s available before calling.','Appearance','Switch between light and dark themes, pick an accent colour and set a wallpaper.','Which server do I need?','BizLink connects over SIP/TLS to an on-premises Skype for Business Server. Teams, consumer Skype and Skype for Business Online are unsupported.','Can I try it without a server?','Press Ctrl+D (⌘D on Mac) on the sign-in screen or launch with --demo. Conversations and calls are simulated locally.','Can I use single sign-on?','Kerberos and SSO are unavailable. Use your SIP address, password and, if required, domain login.','Where are messages stored?','The last 200 messages per chat and 500 calls are stored locally in unencrypted JSON files. Saved passwords use the system credential store.','BizLink chat window','Download BizLink'],
+ru:['Возможности','Скачать','Документация','Открытый код · GPLv2+','на любом компьютере.','Общайтесь в чатах, звоните и показывайте экран на Linux, macOS и Windows. BizLink подключается напрямую к серверу Skype для бизнеса вашей компании.','Сборка для macOS не прошла нотариализацию Apple, а сборка для Windows не подписана. Инструкции по установке есть в документации.','BizLink — независимый проект, не связанный с Microsoft.','Скачать для ','К релизам','Чаты и файлы','Создавайте групповые чаты, ставьте реакции и вставляйте изображения из буфера обмена.','Аудио и видео','Звоните коллегам или присоединяйтесь к конференции по ссылке.','Демонстрация экрана','Покажите команде презентацию или документ в видеопотоке VbSS.','Календарь Exchange','Смотрите расписание на ближайшие семь дней и получайте напоминания о встречах.','Контакты','Ищите коллег в адресной книге и проверяйте перед звонком, кто свободен.','Оформление','Выбирайте светлую или тёмную тему, меняйте цвета и фон окна.','Какой сервер нужен?','BizLink подключается по SIP/TLS к локальному Skype for Business Server вашей организации. Teams, обычный Skype и Skype for Business Online не поддерживаются.','Можно попробовать без сервера?','Нажмите Ctrl+D (⌘D на Mac) на экране входа или запустите приложение с параметром --demo. Чаты и звонки имитируются локально.','Есть ли единый вход?','Kerberos и SSO пока не поддерживаются. Для входа нужны SIP-адрес, пароль и, при необходимости, доменный логин.','Где хранится переписка?','Последние 200 сообщений каждого чата и 500 звонков хранятся на компьютере в незашифрованных JSON-файлах. Пароль сохраняется в системном хранилище учётных данных.','Окно чата BizLink','Скачать BizLink'],
+'zh-CN':['功能','下载','使用文档','开源 · GPLv2+','跨平台桌面客户端','在 Linux、macOS 和 Windows 上聊天、通话和共享屏幕。直接连接到公司的本地 Skype for Business Server。','macOS 版本未经 Apple 公证，Windows 版本未签名。安装说明请参阅文档。','BizLink 是独立项目，与 Microsoft 无关联。','下载 ','查看发布页','聊天与文件','创建群聊，使用表情回应消息，直接粘贴图片。','音视频通话','直接呼叫同事，或通过链接加入会议。','屏幕共享','通过视频流（VbSS）向团队演示文档和幻灯片。','Exchange 日历','查看未来七天的会议并接收会前提醒。','企业通讯录','查找同事，通话前查看对方是否有空。','外观','切换浅色和深色主题，自定义颜色和壁纸。','需要什么服务器？','通过 SIP/TLS 连接企业本地部署的 Skype for Business Server。不支持 Teams、个人版 Skype 和 Skype for Business Online。','没有服务器可以试用吗？','在登录界面按 Ctrl+D（Mac 上为 ⌘D），或使用 --demo 参数启动。聊天和通话均在本地模拟。','支持单点登录吗？','暂不支持 Kerberos 和 SSO。请使用 SIP 地址、密码和必要的域账号登录。','消息存储在哪里？','每个聊天最近的 200 条消息和最近 500 条通话记录以未加密的 JSON 文件保存在本机。密码保存在系统凭据库中。','BizLink 聊天窗口','下载 BizLink']};
+const systems=[['macOS','14+ · Apple Silicon · ZIP',/-macos-arm64\.zip$/i],['Windows','10 / 11 · x64 · ZIP',/-windows-x64\.zip$/i],['Ubuntu','24.04 · x64 · DEB',/^bizlink_.*_amd64\.deb$/i]];
+const ua=navigator.userAgent,os=/Android|iPhone|iPad/.test(ua)||navigator.maxTouchPoints>1&&/Macintosh/.test(ua)?-1:/Macintosh/.test(ua)?0:/Windows/.test(ua)?1:/Ubuntu/.test(ua)?2:-1;
+let assets=[];
+function render(l){
+const t=copy[l];document.documentElement.lang=l;$('select').value=l;$('#lang').textContent=l==='zh-CN'?'中':l.toUpperCase()
+document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t[e.dataset.t])
+document.querySelectorAll('.docs').forEach(e=>e.href=repo+'/blob/main/docs/usage'+(l==='en'?'':'.'+l)+'.md')
+$('#shot').src=images[l];$('#shot').alt=t[30];$('dialog img').src=images[l];$('dialog img').alt=t[30]
+$('#cards').innerHTML=['chat','video','screen','calendar','user','settings'].map((k,i)=>'<article>'+icon(k)+'<h3>'+t[10+i*2]+'</h3><p>'+t[11+i*2]+'</p></article>').join('')
+$('#questions').innerHTML=[22,24,26,28].map(i=>'<details><summary>'+t[i]+'</summary><p>'+t[i+1]+'</p></details>').join('')
+$('#systems').innerHTML=systems.map(([name,req])=>'<article><h3>'+name+'</h3><p>'+req+'</p><a class="btn">'+icon('down')+'<span></span></a></article>').join('')
+updateLinks()
+}
+function updateLinks(){
+const t=copy[$('select').value]
+document.querySelectorAll('#systems a').forEach((a,i)=>{
+const item=assets.find(x=>systems[i][2].test(x.name)&&x.browser_download_url?.startsWith(repo+'/releases/download/'))
+a.href=item?item.browser_download_url:latest;a.querySelector('span').textContent=item?t[1]:t[9]
+if(i===os)$('#cta').href=item?a.href:'#download'
+})
+$('#cta span').textContent=os<0?t[31]:t[8]+systems[os][0]
+}
+const images={en:'chats-en.png',ru:'chats-ru.png','zh-CN':'chats-zh-CN.png'}
+render(/^ru/i.test(navigator.language)?'ru':/^zh/i.test(navigator.language)?'zh-CN':'en')
+$('select').onchange=e=>render(e.target.value)
+$('#theme').onclick=()=>$('#theme').setAttribute('aria-pressed',document.documentElement.classList.toggle('dark'))
+$('#zoom').onclick=()=>$('dialog').showModal()
+$('dialog').onclick=()=>$('dialog').close()
+fetch('https://api.github.com/repos/remyweinstein/bizlink/releases/latest').then(r=>r.ok?r.json():null).then(r=>{if(!Array.isArray(r?.assets))return;assets=r.assets;$('#version').textContent=r.tag_name;$('#version').hidden=false;updateLinks()}).catch(()=>{})
+</script></body></html>
