@@ -15,7 +15,7 @@ add_library(qt_sipe STATIC ${qt_sipe} ${backend}
 target_compile_definitions(qt_sipe PUBLIC SFB_QT_MAC $<$<BOOL:${BIZLINK_RDP}>:SFB_RDP> PRIVATE HAVE_CONFIG_H)
 target_include_directories(qt_sipe PUBLIC ../Sources/CSipe/include
     PRIVATE ../Sources/CSipe/config ../vendor/sipe/src/api ../vendor/sipe/src/core)
-target_link_libraries(qt_sipe PUBLIC PkgConfig::DEPS PkgConfig::AV $<$<BOOL:${BIZLINK_RDP}>:PkgConfig::RDP>
+target_link_libraries(qt_sipe PUBLIC PkgConfig::DEPS $<TARGET_NAME_IF_EXISTS:bizlink_kerberos> PkgConfig::AV $<$<BOOL:${BIZLINK_RDP}>:PkgConfig::RDP>
     "-framework Network" "-framework CoreFoundation" "-framework AudioToolbox" "-framework CoreAudio")
 target_compile_options(qt_sipe PRIVATE -fblocks -Wno-deprecated-declarations)
 set(gui_core qt_sipe)

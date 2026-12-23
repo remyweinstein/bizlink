@@ -1,4 +1,4 @@
-// Windows Exchange transport with explicit NTLM negotiation. GPLv2+
+// Windows Exchange transport: explicit NTLM, or Negotiate with the Windows account. GPLv2+
 #include "Exchange.h"
 
 #include <QCoreApplication>
@@ -22,6 +22,7 @@ Exchange::Reply networkError(DWORD error)
 Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
                                QByteArray password, const QByteArray &body)
 {
+    const bool ownAccount = password.isEmpty();
     auto secret = QString::fromUtf8(password).toStdWString();
     OPENSSL_cleanse(password.data(), password.size());
     const auto wipeSecret = [&secret](wchar_t *) {
@@ -53,7 +54,8 @@ Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
         return networkError(GetLastError());
 
     DWORD disabled = WINHTTP_DISABLE_REDIRECTS;
-    DWORD autoLogon = WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
+    // LOW lets the Windows account be used; the address is checked against the account's domain.
+    DWORD autoLogon = ownAccount ? WINHTTP_AUTOLOGON_SECURITY_LEVEL_LOW : WINHTTP_AUTOLOGON_SECURITY_LEVEL_HIGH;
     if (!WinHttpSetOption(request.get(), WINHTTP_OPTION_DISABLE_FEATURE, &disabled, sizeof(disabled)) ||
         !WinHttpSetOption(request.get(), WINHTTP_OPTION_AUTOLOGON_POLICY, &autoLogon, sizeof(autoLogon)))
         return networkError(GetLastError());
@@ -78,6 +80,15 @@ Exchange::Reply Exchange::post(const QUrl &endpoint, const QString &user,
             DWORD supported = 0, preferred = 0, target = 0;
             if (!WinHttpQueryAuthSchemes(request.get(), &supported, &preferred, &target))
                 return networkError(GetLastError());
+            if (ownAccount) {
+                if (!(supported & WINHTTP_AUTH_SCHEME_NEGOTIATE))
+                    return {{}, QCoreApplication::translate("Exchange","Exchange · the server does not offer Kerberos")};
+                if (!WinHttpSetCredentials(request.get(), WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_NEGOTIATE,
+                                           nullptr, nullptr, nullptr))
+                    return networkError(GetLastError());
+                credentialsSet = true;
+                continue;
+            }
             if (!(supported & WINHTTP_AUTH_SCHEME_NTLM))
                 return {{}, QCoreApplication::translate("Exchange","Exchange · the server does not offer NTLM")};
             if (!WinHttpSetCredentials(request.get(), WINHTTP_AUTH_TARGET_SERVER, WINHTTP_AUTH_SCHEME_NTLM,

@@ -10,6 +10,10 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   enter your SIP address and password. Under "Advanced" you can set the domain
   login, the server, the TLS port and the authentication method. An empty
   server field turns on auto-discovery.
+- "Kerberos" as the authentication method signs in with the domain account of the
+  computer: no user name or password is asked for, and the Exchange calendar uses
+  the same ticket. On macOS and Linux check the ticket with `klist` and get one
+  with `kinit user@DOMAIN`. "Sign in automatically" then keeps no password.
 - When "remember password" is on, Qt keeps its own entry in Keychain,
   Windows Credential Manager or Secret Service. Signing out explicitly turns
   off automatic sign-in.

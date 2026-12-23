@@ -89,6 +89,8 @@ unique SIP addresses, `with_status` how many of them got a status, and
 shows contacts, statuses and the content of incoming messages.
 
 If the login differs from the SIP address, set `SFB_LOGIN` to `DOMAIN\user`.
+With `--kerberos`, `sfb-smoke` and `sfb-cli` use the Kerberos ticket of the system
+instead of a password.
 Exit codes: 0 registered, 1 initialization error, 2 wrong arguments,
 3 connection or registration error, 4 more than 20 seconds.
 

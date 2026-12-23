@@ -91,6 +91,9 @@ export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
 cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang -DBIZLINK_GSTREAMER=ON
 ```
 
+`-DBIZLINK_KERBEROS=OFF` собирает без входа через Kerberos. Для его тестов нужны `krb5-kdc`,
+`krb5-admin-server` и `krb5-user` (на macOS `brew install krb5`), без них тесты пропускаются.
+
 `-DBIZLINK_RDP=OFF` собирает без FreeRDP и без показа экрана по RDP.
 
 На Windows и Ubuntu без `BIZLINK_GSTREAMER` собирается клиент без звонков,
@@ -120,7 +123,7 @@ CMake собирает библиотеку `bizlink_core`, интерактив
 
 ### Зависимости
 
-- Ubuntu 24.04 — `sudo apt install build-essential cmake ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking python3`.
+- Ubuntu 24.04 — `sudo apt install build-essential cmake ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev libkrb5-dev glib-networking python3`.
 - macOS — нужны CMake, Ninja, Python 3 и pkgconf. После `scripts/build-deps.sh`
   выполните `source scripts/env.sh` перед сборкой CMake. Для TLS один раз
   выполните `scripts/build-portable-tls.sh`, затем в каждом новом терминале

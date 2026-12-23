@@ -92,11 +92,11 @@ Checked in December 2026.
 | Audio and video calls | Yes | Yes | Yes, if the plugin is built with them |
 | Screen sharing | Yes | Yes | Yes, if the plugin is built with it |
 | Exchange calendar | Meetings for the next week, reminders | Yes | For your presence status |
-| Kerberos / single sign-on | No | Yes | Yes, depends on the system |
+| Kerberos / single sign-on | Kerberos, with the ticket of the system | Yes | Yes, depends on the system |
 | Licence | GPLv2+, open source | Proprietary | GPLv2+, open source |
 | Support | New versions in [Releases](../../releases) | 2016 and 2019 clients [ended on 14 October 2025](https://techcommunity.microsoft.com/blog/skype_for_business_blog/support-for-skype-for-business-server-2015-and-skype-for-business-server-2019-en/4460729); the [Mac client](https://www.microsoft.com/en-us/download/details.aspx?id=54108) was updated in August 2026 | Latest version, [1.25.0](https://sipe.sourceforge.io/), is from October 2019 |
 
-Choose the official client if you need single sign-on or vendor support.
+Choose the official client if you need sign-in through a browser (ADFS, MFA) or vendor support.
 Choose Pidgin if you want several chat networks in one window.
 
 ## FAQ
@@ -119,7 +119,7 @@ protocols.
 BizLink uses the same SIPE 1.25.0 core for signalling, with its own changes, and
 adds its own interface, calls, video-based screen sharing, a list of Exchange
 meetings and ready-made builds for three systems. Pidgin supports other chat
-networks and Kerberos; BizLink does not.
+networks; BizLink does not.
 
 ### Does BizLink run on Intel Macs?
 
@@ -129,8 +129,13 @@ newer is needed. Such a build tells about new versions, but does not install the
 
 ### Can I sign in with Kerberos or single sign-on?
 
-Not yet. BizLink signs in with a SIP address, a password and, if needed, a domain
-login (`DOMAIN\user`), using NTLM or TLS-DSK.
+With Kerberos, yes: choose it under "Advanced" → "Authentication", and BizLink signs
+in with the domain account of the computer, without a password. The computer needs a
+Kerberos ticket and access to a domain controller, so outside the office a VPN is
+usually needed. This was checked with a test Kerberos server, not yet with a real
+Skype for Business Server. Sign-in through a browser (ADFS, Entra ID, MFA) is not
+supported. Otherwise BizLink uses a SIP address, a password and, if needed, a domain
+login (`DOMAIN\user`), with NTLM or TLS-DSK.
 
 ### Where are my password and messages stored?
 
@@ -146,7 +151,7 @@ Contacts, replies, calls and meetings are simulated on your computer.
 
 ## Known limitations
 
-- No Kerberos/SSO.
+- No sign-in through a browser (ADFS, Entra ID, MFA).
 - A screen that comes as video cannot be controlled. BizLink itself shares the whole screen, not a single window:
   as video (VbSS), and nobody can control it then, or over RDP, if you choose
   so or the other person's program declines the video.

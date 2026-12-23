@@ -27,7 +27,7 @@ add_library(qt_sipe STATIC ${src}
 target_compile_definitions(qt_sipe PUBLIC SFB_PORTABLE SFB_QT_MEDIA PRIVATE HAVE_CONFIG_H)
 target_include_directories(qt_sipe PUBLIC ../Sources/CSipe/include
     PRIVATE gstreamer ../Sources/CSipe/config ../Sources/CSipe/backend ../vendor/sipe/src/api ../vendor/sipe/src/core)
-target_link_libraries(qt_sipe PUBLIC PkgConfig::DEPS PkgConfig::AV ${blocks})
+target_link_libraries(qt_sipe PUBLIC PkgConfig::DEPS $<TARGET_NAME_IF_EXISTS:bizlink_kerberos> PkgConfig::AV ${blocks})
 target_compile_options(qt_sipe PRIVATE -fblocks)
 if(BIZLINK_RDP)
     target_sources(qt_sipe PRIVATE ../Sources/CSipe/backend/sfb-rdp.c ../Sources/CSipe/backend/sfb-share.c gstreamer/pipe.c)

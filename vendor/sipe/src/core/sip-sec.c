@@ -49,6 +49,11 @@
 #define SIP_SEC_WINDOWS_SSPI 0
 #endif
 
+/* SfbMac: SSPI for Kerberos and Negotiate only, NTLM stays internal */
+#ifdef SFB_SSPI_KERBEROS
+#include "sip-sec-sspi.h"
+#endif
+
 #ifdef HAVE_GSSAPI_GSSAPI_H
 #include "sip-sec-gssapi.h"
 #endif
@@ -73,7 +78,7 @@
 #endif
 
 /* SIPE_AUTHENTICATION_TYPE_KERBEROS */
-#if SIP_SEC_WINDOWS_SSPI
+#if SIP_SEC_WINDOWS_SSPI || defined(SFB_SSPI_KERBEROS)
 #define sip_sec_create_context__Kerberos   sip_sec_create_context__sspi
 #define sip_sec_password__Kerberos         sip_sec_password__sspi
 #elif defined(HAVE_GSSAPI_GSSAPI_H)
@@ -85,7 +90,7 @@
 #endif
 
 /* SIPE_AUTHENTICATION_TYPE_NEGOTIATE */
-#if SIP_SEC_WINDOWS_SSPI
+#if SIP_SEC_WINDOWS_SSPI || defined(SFB_SSPI_KERBEROS)
 #define sip_sec_create_context__Negotiate  sip_sec_create_context__sspi
 #elif defined(HAVE_GSSAPI_ONLY)
 #define sip_sec_create_context__Negotiate  sip_sec_create_context__gssapi

@@ -81,6 +81,9 @@ export OPENSSL_MODULES="$(cygpath -m /clang64/lib/ossl-modules)"
 cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang -DBIZLINK_GSTREAMER=ON
 ```
 
+`-DBIZLINK_KERBEROS=OFF` 构建时不包含 Kerberos 登录。其测试需要 `krb5-kdc`、`krb5-admin-server`
+和 `krb5-user`（macOS 上为 `brew install krb5`），缺少时会跳过。
+
 `-DBIZLINK_RDP=OFF` 构建时不使用 FreeRDP，也就没有通过 RDP 的屏幕共享。
 
 在 Windows 和 Ubuntu 上，不启用 `BIZLINK_GSTREAMER` 时构建的客户端不包含通话、
@@ -108,7 +111,7 @@ CMake 会构建 `bizlink_core` 库、交互式客户端 `sfb-cli` 和诊断工�
 
 ### 依赖
 
-- Ubuntu 24.04 — `sudo apt install build-essential cmake ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking python3`。
+- Ubuntu 24.04 — `sudo apt install build-essential cmake ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev libkrb5-dev glib-networking python3`。
 - macOS — 需要 CMake、Ninja、Python 3 和 pkgconf。运行 `scripts/build-deps.sh` 后，
   在用 CMake 构建前执行 `source scripts/env.sh`。如需 TLS，先运行一次
   `scripts/build-portable-tls.sh`，之后在每个新终端中于项目根目录执行

@@ -24,7 +24,7 @@ typedef struct sfb_client sfb_client;
 /* Transport: matches SIPE_TRANSPORT_* */
 enum { SFB_TRANSPORT_AUTO = 0, SFB_TRANSPORT_TLS = 1, SFB_TRANSPORT_TCP = 2 };
 /* Authentication: matches SIPE_AUTHENTICATION_TYPE_* */
-enum { SFB_AUTH_NTLM = 2, SFB_AUTH_TLS_DSK = 5, SFB_AUTH_AUTOMATIC = 6 };
+enum { SFB_AUTH_NTLM = 2, SFB_AUTH_KERBEROS = 3, SFB_AUTH_TLS_DSK = 5, SFB_AUTH_AUTOMATIC = 6 };
 
 /* What the system has to be told to put a problem right (SFB_EV_NOTIFY_ERROR). */
 typedef enum { SFB_HELP_NONE = 0, SFB_HELP_MICROPHONE = 1 } sfb_help;
@@ -139,7 +139,7 @@ typedef struct {
 	const char *server;     /* optional: host; NULL = DNS autodiscovery */
 	const char *port;       /* optional */
 	int transport;          /* SFB_TRANSPORT_* */
-	int auth;               /* SFB_AUTH_* */
+	int auth;               /* SFB_AUTH_*; KERBEROS takes the ticket of the system: no login, no password */
 	const char *user_agent; /* optional */
 	bool debug;             /* emit SFB_EV_LOG for core debug output */
 } sfb_config;
@@ -147,7 +147,13 @@ typedef struct {
 /* One-time process init (safe to call repeatedly). */
 void sfb_global_init(void);
 
-/* Returns NULL and sets *errmsg (static string) on invalid sign-in name. */
+/* Whether this build can sign in with Kerberos. */
+bool sfb_kerberos_supported(void);
+/* The value of an Authorization header for a web server ("Negotiate ..."), made with the
+ * ticket of the system. NULL without a ticket. To be freed with free(). */
+char *sfb_kerberos_http_header(const char *host);
+
+/* Returns NULL and sets *errmsg (static string) on invalid sign-in name, or without a Kerberos ticket. */
 sfb_client *sfb_client_new(const sfb_config *config, sfb_event_cb cb, void *ctx,
 			   const char **errmsg);
 void sfb_client_connect(sfb_client *c);

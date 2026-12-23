@@ -193,7 +193,7 @@ static void sipe_http_request_drop_context(struct sipe_http_connection_public *c
 static void sipe_http_request_finalize_negotiate(struct sipe_http_request *req,
 						 struct sipmsg *msg)
 {
-#if defined(HAVE_GSSAPI_GSSAPI_H) || defined(HAVE_SSPI)
+#if defined(HAVE_GSSAPI_GSSAPI_H) || defined(HAVE_SSPI) || defined(SFB_SSPI_KERBEROS)
 	/*
 	 * Negotiate can send a final package in the successful response.
 	 * We need to forward this to the context or otherwise it will
@@ -315,10 +315,11 @@ static gboolean sipe_http_request_response_unauthorized(struct sipe_core_private
 		}
 
 	} else {
-#if defined(HAVE_GSSAPI_GSSAPI_H) || defined(HAVE_SSPI)
+#if defined(HAVE_GSSAPI_GSSAPI_H) || defined(HAVE_SSPI) || defined(SFB_SSPI_KERBEROS)
 #define DEBUG_STRING ", NTLM and Negotiate"
-		/* Use "Negotiate" unless the user requested "NTLM" */
-		if (sipe_private->authentication_type != SIPE_AUTHENTICATION_TYPE_NTLM)
+		/* SfbMac: "Negotiate" is for the ticket of the system; a password goes with NTLM */
+		(void) sipe_private; /* keep compiler happy */
+		if (!(req->flags & SIPE_HTTP_REQUEST_FLAG_AUTHDATA))
 			header = sipmsg_find_auth_header(msg, "Negotiate");
 		if (header) {
 			type   = SIPE_AUTHENTICATION_TYPE_NEGOTIATE;

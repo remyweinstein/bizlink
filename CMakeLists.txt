@@ -19,17 +19,40 @@ set(SIPE_SOURCES
     sip-sec-ntlm.c sipe-cert-crypto-openssl.c sipe-crypt-openssl.c sipe-digest-openssl.c
     sipe-xml.c
 )
+option(BIZLINK_KERBEROS "Sign in with the Kerberos ticket of the system" ON)
+if(BIZLINK_KERBEROS)
+    add_library(bizlink_kerberos INTERFACE)
+    target_compile_definitions(bizlink_kerberos INTERFACE SFB_KERBEROS)
+    if(WIN32)
+        list(APPEND SIPE_SOURCES sip-sec-sspi.c)
+        target_link_libraries(bizlink_kerberos INTERFACE secur32)
+    else()
+        list(APPEND SIPE_SOURCES sip-sec-gssapi.c sip-sec-negotiate.c)
+        if(APPLE)
+            # Of the system, not of Homebrew: only it sees the tickets of the system.
+            target_link_libraries(bizlink_kerberos INTERFACE "-framework Kerberos")
+        else()
+            pkg_check_modules(KRB5 IMPORTED_TARGET krb5-gssapi)
+            if(NOT KRB5_FOUND)
+                message(FATAL_ERROR "MIT Kerberos (libkrb5-dev) is needed to sign in with Kerberos; "
+                    "-DBIZLINK_KERBEROS=OFF builds without it")
+            endif()
+            target_link_libraries(bizlink_kerberos INTERFACE PkgConfig::KRB5)
+        endif()
+    endif()
+endif()
 list(TRANSFORM SIPE_SOURCES PREPEND "vendor/sipe/src/core/")
 add_library(bizlink_core STATIC ${SIPE_SOURCES}
     Sources/CSipe/backend/sfb-client.c
     Sources/CSipe/backend/sfb-buddy.c
     Sources/CSipe/backend/sfb-ft-stubs.c
+    Sources/CSipe/backend/sfb-kerberos.c
     portable/network.c portable/services.c portable/no-files.c)
 target_compile_features(bizlink_core PUBLIC c_std_11)
 target_compile_definitions(bizlink_core PRIVATE HAVE_CONFIG_H PUBLIC SFB_PORTABLE)
 target_include_directories(bizlink_core PUBLIC Sources/CSipe/include
     PRIVATE Sources/CSipe/config Sources/CSipe/backend vendor/sipe/src/api vendor/sipe/src/core)
-target_link_libraries(bizlink_core PUBLIC PkgConfig::DEPS)
+target_link_libraries(bizlink_core PUBLIC PkgConfig::DEPS $<TARGET_NAME_IF_EXISTS:bizlink_kerberos>)
 if(WIN32)
     target_link_libraries(bizlink_core PRIVATE ws2_32)
 endif()
@@ -68,6 +91,18 @@ if(BUILD_TESTING)
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_message_fate.py $<TARGET_FILE:sfb-smoke> ${scenario})
         set_tests_properties(fate-${scenario} PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
     endforeach()
+    # with a KDC of its own; skipped where there is none (krb5-kdc and krb5-admin-server)
+    if(BIZLINK_KERBEROS AND NOT WIN32)
+        add_executable(KerberosAcceptor portable/kerberos-acceptor.c)
+        target_link_libraries(KerberosAcceptor PRIVATE bizlink_core)
+        foreach(scenario IN ITEMS accept refuse ntlm missing http)
+            add_test(NAME kerberos-${scenario} COMMAND ${Python3_EXECUTABLE}
+                ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_kerberos.py $<TARGET_FILE:sfb-smoke>
+                $<TARGET_FILE:KerberosAcceptor> ${scenario})
+            set_tests_properties(kerberos-${scenario} PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77
+                ENVIRONMENT "G_DEBUG=fatal-criticals")
+        endforeach()
+    endif()
 endif()
 
 option(BIZLINK_GUI "Build the Qt Quick desktop client" OFF)

@@ -216,6 +216,7 @@ private:
     QTimer pump, deadline, refresh;
     QString ownNote, ownName, profile, loginName, hostName, servicePort, historyFile;
     QByteArray credential;
+    bool kerberos = false;   // signed in with the ticket of the system: no login, no password
     QVariantList meetings, recentCalls, directory;
     QVariantList screens;
     QString screensState, screensError;

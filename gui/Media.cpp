@@ -52,6 +52,7 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("Allow notifications for BizLink in the macOS settings."),
         QT_TR_NOOP("Badges are off for BizLink: turn on \"Badge application icon\" in System Settings → Notifications → BizLink to see the unread count on the Dock icon."),
         QT_TR_NOOP("Exchange did not accept the login or password"),
+        QT_TR_NOOP("Exchange did not accept the Kerberos sign-in"),
         QT_TR_NOOP("Could not read the Exchange answer"),
         QT_TR_NOOP("Exchange answered with error %1"),
         // network
@@ -62,6 +63,9 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("The server does not answer"),
         QT_TR_NOOP("No network connection"),
         QT_TR_NOOP("Wrong login or password"),
+        QT_TR_NOOP("No valid Kerberos ticket. Sign in to the domain or get a ticket with kinit."),
+        QT_TR_NOOP("The server did not accept the Kerberos sign-in"),
+        QT_TR_NOOP("This build has no Kerberos support"),
         // files
         QT_TR_NOOP("Could not open the file"),
         QT_TR_NOOP("Could not write the file to disk"),
@@ -348,6 +352,7 @@ void Client::requestCalendar(QString id)
 {
 #ifdef SFB_QT_MAC
     if (!id.isEmpty()) { apple_details(id.toUtf8()); return; }
+    // without a password: the Kerberos ticket of the system
     apple_calendar(ews.toUtf8(),(loginName.isEmpty()?profile:loginName).toUtf8(),credential);
 #elif defined(Q_OS_WIN)
     if (id.isEmpty()) ++calendarGeneration;
@@ -387,7 +392,12 @@ void Client::requestCalendar(QString id)
     req.setTransferTimeout(30000);
     req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
     req.setHeader(QNetworkRequest::ContentTypeHeader,"text/xml; charset=utf-8");
-    if (id.isEmpty()) connect(exchange,&QNetworkAccessManager::authenticationRequired,exchange,
+    if (kerberos) {
+        if (char *header=sfb_kerberos_http_header(endpoint.host().toUtf8())) {
+            req.setRawHeader("Authorization",header);
+            free(header);
+        }
+    } else if (id.isEmpty()) connect(exchange,&QNetworkAccessManager::authenticationRequired,exchange,
         [this,endpoint](QNetworkReply *reply,QAuthenticator *auth){
             if (reply->url()!=endpoint || reply->property("offered").toBool()) return;
             reply->setProperty("offered",true);

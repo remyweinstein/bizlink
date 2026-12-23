@@ -160,3 +160,9 @@ Qt desktop:
   picture can move between the video and the RDP line (port 0 or a=inactive on the line that is out of use).
   [MS-SDPEXT] does not describe the move. Seen from SfB 16.0.10417: the video line gets port 0, the RDP line
   stays as it was connected at the start; if no viewer speaks over it, SfB ends the call after 20 seconds.
+- Kerberos (SfbMac, SFB_KERBEROS): sip-sec-gssapi.c with sip-sec-negotiate.c, on Windows sip-sec-sspi.c, are
+  built, for Single Sign-On only. sip-sec.c, sip-sec-tls-dsk.c, sipe-http-request.c: SFB_SSPI_KERBEROS takes
+  SSPI for Kerberos and Negotiate and leaves NTLM to the internal code, unlike HAVE_SSPI. sipe-http-request.c:
+  Negotiate only without a password. sip-transport.c: the automatic order is Kerberos, TLS-DSK with SSO and
+  TLS-DSK, NTLM with a password; with SSO a refusal is told as such, in sipe-lync-autodiscover.c too.
+  Checked by scripts/test_kerberos.py with a KDC of its own, not with a real Skype for Business Server.

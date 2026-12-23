@@ -113,6 +113,7 @@ void Client::reset(bool keepLog)
     historyFile.clear();
     OPENSSL_cleanse(credential.data(), credential.size());
     credential.clear();
+    kerberos = false;
     meetings.clear(); recentCalls.clear(); directory.clear();
     calendarTitles.clear(); conferenceTopics.clear();
     if (!keepLog) {
@@ -165,8 +166,11 @@ void Client::login(QString id, QString loginName, QString password, QString host
     id = address(id);
     host = host.trimmed();
     port = port.trimmed();
-    if (!id.contains(QRegularExpression("^[^@\\s]+@[^@\\s]+$")) || password.isEmpty()) {
-        warn(tr("Enter the SIP address and the password."));
+    const int auth = settings().value("auth", SFB_AUTH_NTLM).toInt();
+    const bool ticket = auth == SFB_AUTH_KERBEROS;
+    if (ticket) password.clear();
+    if (!id.contains(QRegularExpression("^[^@\\s]+@[^@\\s]+$")) || (password.isEmpty() && !ticket)) {
+        warn(ticket ? tr("Enter the SIP address.") : tr("Enter the SIP address and the password."));
         return;
     }
     if ((!host.isEmpty() && !host.contains(QRegularExpression("^[a-zA-Z0-9.-]+$"))) || !port.toUShort()) {
@@ -186,10 +190,11 @@ void Client::login(QString id, QString loginName, QString password, QString host
     }
     profile = id; this->loginName = loginName; hostName = host; servicePort = port;
     credential = password.toUtf8();
+    kerberos = ticket;
     auto sip = id.toUtf8(), name = loginName.trimmed().toUtf8(), secret = password.toUtf8();
     auto server = host.toUtf8(), service = port.toUtf8();
     sfb_config cfg{sip.constData(), name.constData(), secret.constData(), server.constData(),
-                   service.constData(), SFB_TRANSPORT_TLS, settings().value("auth", 2).toInt(), nullptr, settings().value("protocolLog").toBool()};
+                   service.constData(), SFB_TRANSPORT_TLS, auth, nullptr, settings().value("protocolLog").toBool()};
     const char *reason = nullptr;
     client = sfb_client_new(&cfg, event, this, &reason);
     OPENSSL_cleanse(secret.data(), secret.size());

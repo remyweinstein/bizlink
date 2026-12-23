@@ -78,6 +78,8 @@ unset SFB_PASSWORD
 终端会显示联系人、状态和收到消息的内容。
 
 如果登录名与 SIP 地址不同，请将环境变量 `SFB_LOGIN` 设置为 `DOMAIN\user` 格式。
+使用 `--kerberos` 时，`sfb-smoke` 和 `sfb-cli` 使用系统的 Kerberos 票据，无需密码。
+
 退出码：0 注册成功，1 初始化错误，2 参数错误，3 连接或注册错误，4 超过 20 秒。
 
 在可移植版本中，请在 GLib 主线程上只使用一个客户端。在事件处理函数之外调用 API，

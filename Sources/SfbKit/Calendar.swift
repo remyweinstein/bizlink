@@ -1,4 +1,4 @@
-// Meetings from the Exchange calendar over EWS (FindItem + CalendarView), NTLM auth. GPLv2+.
+// Meetings from the Exchange calendar over EWS (FindItem + CalendarView), NTLM or Kerberos auth. GPLv2+.
 import CSipe
 import Foundation
 
@@ -30,11 +30,12 @@ public struct MeetingDetails: Sendable {
 }
 
 public enum EWSError: LocalizedError {
-    case auth, http(Int), soap(String), parse
+    case auth, ticket, http(Int), soap(String), parse
 
     public var errorDescription: String? {
         switch self {
         case .auth: "Exchange did not accept the login or password"
+        case .ticket: "Exchange did not accept the Kerberos sign-in"
         case .http(let code): "Exchange answered with error \(code)"
         case .soap(let text): "Exchange: \(text)"
         case .parse: "Could not read the Exchange answer"
@@ -47,6 +48,10 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
     private let user: String
     private let password: String
     private lazy var session = URLSession(configuration: .ephemeral, delegate: self, delegateQueue: nil)
+
+    /// Without a password: the Kerberos ticket of the system.
+    private var kerberos: Bool { password.isEmpty }
+    private var refused: EWSError { kerberos ? .ticket : .auth }
 
     init(url: URL, user: String, password: String) {
         self.url = url
@@ -91,15 +96,16 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        authorize(&req)
         req.httpBody = Data(body.utf8)
         let (data, resp): (Data, URLResponse)
         do {
             (data, resp) = try await session.data(for: req)
         } catch let e as URLError where e.code == .cancelled || e.code == .userAuthenticationRequired {
-            throw EWSError.auth   // we gave up on the credentials (see the auth challenge below)
+            throw refused   // we gave up on the credentials (see the auth challenge below)
         }
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        if code == 401 { throw EWSError.auth }
+        if code == 401 { throw refused }
         let parser = FindItemParser()
         let xml = XMLParser(data: data)
         xml.delegate = parser
@@ -145,6 +151,7 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        authorize(&req)
         req.httpBody = Data(body.utf8)
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
@@ -179,6 +186,7 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         var req = URLRequest(url: url, timeoutInterval: 30)
         req.httpMethod = "POST"
         req.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        authorize(&req)
         req.httpBody = Data(body.utf8)
         let (data, _) = try await session.data(for: req)
         let parser = BodyParser()
@@ -200,10 +208,21 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
 
     // MARK: auth (NTLM / Negotiate / Basic over TLS)
 
+    /// Kerberos: the ticket goes with the request at once, as URLSession does not send it by itself.
+    private func authorize(_ req: inout URLRequest) {
+        guard kerberos, let host = url.host, let header = sfb_kerberos_http_header(host) else { return }
+        defer { free(header) }
+        req.setValue(String(cString: header), forHTTPHeaderField: "Authorization")
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, didReceive challenge: URLAuthenticationChallenge,
                     completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
         sfb_log("ews: auth challenge \(challenge.protectionSpace.authenticationMethod), failures \(challenge.previousFailureCount)")
         switch challenge.protectionSpace.authenticationMethod {
+        case NSURLAuthenticationMethodNegotiate where kerberos, NSURLAuthenticationMethodNTLM where kerberos,
+             NSURLAuthenticationMethodHTTPBasic where kerberos:
+            // the ticket went with the request (authorize) and was refused, or there was none
+            completionHandler(.cancelAuthenticationChallenge, nil)
         case NSURLAuthenticationMethodNegotiate:
             // Exchange offers Negotiate first; on a Mac outside the domain that means a
             // Kerberos attempt that fails. Skip it so URLSession moves on to NTLM (as SIPE does).

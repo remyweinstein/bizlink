@@ -865,6 +865,14 @@ private Q_SLOTS:
         fails(1);
         QCOMPARE(client.state(),QString("login"));
         QVERIFY(!client.reconnect.isActive());
+        // With a Kerberos ticket there is no password, and the network fails the same way.
+        begin();
+        client.credential.clear(); client.kerberos=true;
+        fails(0);
+        QCOMPARE(client.state(),QString("connecting"));
+        client.reconnect.stop();
+        client.reset();
+        QVERIFY(!client.kerberos);
     }
 
 #ifdef SFB_QT_MAC
@@ -1708,6 +1716,19 @@ private Q_SLOTS:
         click(item("login"));
         QVERIFY(!client.error().isEmpty());
         client.dismiss();
+        if (sfb_kerberos_supported()) {
+            // The ticket of the system: neither a password nor a user name is asked for.
+            QVERIFY(item("password")->isVisible() && item("loginName")->isVisible());
+            client.setting("auth",SFB_AUTH_KERBEROS);
+            QTRY_VERIFY(!item("password")->isVisible() && !item("loginName")->isVisible());
+            QCOMPARE(item("authentication")->property("displayText").toString(),QString("Kerberos"));
+            capture("login-kerberos");
+            click(item("login"));
+            QCOMPARE(client.error(),QString("Укажите SIP-адрес."));
+            client.dismiss();
+            client.setting("auth",SFB_AUTH_NTLM);
+            QTRY_VERIFY(item("password")->isVisible());
+        }
         window->resize(760,560);
         click(item("advanced"));
         QVERIFY(!item("advanced")->property("checked").toBool());

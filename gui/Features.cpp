@@ -95,6 +95,7 @@ QVariantMap Client::settings() const
 #if defined(SFB_QT_MAC) || defined(Q_OS_WIN) || defined(HAVE_SECRET)
     map["keychain"]=true;
 #endif
+    map["kerberos"]=sfb_kerberos_supported();
     // The protocol log is on until switched off where it goes to a file for bug
     // reports; elsewhere the older "debug" setting is the default.
 #if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
@@ -124,6 +125,7 @@ void Client::restoreLogin()
     auto s=settings();
     if (mode!="login" || !s["auto"].toBool() || !s["remember"].toBool()) return;
     auto id=s["signin"].toString(), name=s["login"].toString(), host=s["host"].toString(), port=s["port"].toString();
+    if (s["auth"].toInt()==SFB_AUTH_KERBEROS) { login(id,name,{},host,port); return; }
     auto key=hashOf(id+"\n"+name+"\n"+host+"\n"+port);
     if (key!=s["slot"].toString()) return;
     auto pw=passwordFor(key);
@@ -146,7 +148,8 @@ void Client::connected()
         prefs.setValue("login",loginName);
         prefs.setValue("host",hostName);
         prefs.setValue("port",servicePort);
-        if (prefs.value("remember").toBool()) {
+        if (prefs.value("remember").toBool() && kerberos) prefs.setValue("auto",true);
+        else if (prefs.value("remember").toBool()) {
             auto slot=hashOf(profile+"\n"+loginName+"\n"+hostName+"\n"+servicePort);
             passwordFor(slot,&credential);
             prefs.setValue("slot",slot);
@@ -167,7 +170,7 @@ void Client::connected()
 // user is told. The sign-in page goes on waiting.
 bool Client::signInAgain(const QString &reason)
 {
-    if (wasOnline || mode!="connecting" || attempts>=2 || credential.isEmpty()) return false;
+    if (wasOnline || mode!="connecting" || attempts>=2 || (credential.isEmpty() && !kerberos)) return false;
     disconnectCore();
     recordLog(nativeText(reason));
     reconnect.start(1000<<attempts++);

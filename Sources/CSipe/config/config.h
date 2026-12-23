@@ -8,8 +8,15 @@
 #define PACKAGE_BUGREPORT "https://sourceforge.net/p/sipe/bugs/"
 #define SIPE_TRANSLATIONS_URL "https://www.transifex.com/stefanb/pidgin-sipe/"
 
-/* NTLM + TLS-DSK only for now (no Kerberos/GSSAPI yet) */
-/* #undef HAVE_GSSAPI_GSSAPI_H */
+/* Kerberos with the ticket of the system: GSSAPI, on Windows SSPI. Not HAVE_SSPI:
+ * it would replace our NTLM too, which signs in with a password. */
+#ifdef SFB_KERBEROS
+#ifdef _WIN32
+#define SFB_SSPI_KERBEROS 1
+#else
+#define HAVE_GSSAPI_GSSAPI_H 1
+#endif
+#endif
 /* Voice & video (phase 2): own media backend on libnice + libsrtp2 */
 #if !defined(SFB_PORTABLE) || defined(SFB_QT_MEDIA)
 #define HAVE_VV 1

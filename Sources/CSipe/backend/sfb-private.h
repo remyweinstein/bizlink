@@ -18,6 +18,9 @@
 
 #include "csipe.h"
 
+/* sfb-kerberos.c: is there a ticket to sign in with; if not, *err says so (static string) */
+gboolean sfb_kerberos_ready(const gchar **err);
+
 struct sfb_buddy {
 	gchar *uri;
 	gchar *group;

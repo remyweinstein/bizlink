@@ -1283,18 +1283,25 @@ static gboolean process_register_response(struct sipe_core_private *sipe_private
 						 */
 						if (transport->auth_retry)
 							switch (try) {
+							/*
+							 * SfbMac: with Single Sign-On there is no password for NTLM:
+							 * Kerberos, then TLS-DSK (its certificate is asked for with
+							 * Kerberos over HTTP). With a password there is no ticket.
+							 */
 							case SIPE_AUTHENTICATION_TYPE_UNSET:
+								try = SIPE_CORE_PRIVATE_FLAG_IS(SSO) ?
+									SIPE_AUTHENTICATION_TYPE_KERBEROS :
+									SIPE_AUTHENTICATION_TYPE_TLS_DSK;
+								break;
+
+							case SIPE_AUTHENTICATION_TYPE_KERBEROS:
 								try = SIPE_AUTHENTICATION_TYPE_TLS_DSK;
 								break;
 
 							case SIPE_AUTHENTICATION_TYPE_TLS_DSK:
-#if defined(HAVE_GSSAPI_GSSAPI_H) || defined(HAVE_SSPI)
-								try = SIPE_AUTHENTICATION_TYPE_KERBEROS;
-								break;
-
-							case SIPE_AUTHENTICATION_TYPE_KERBEROS:
-#endif
-								try = SIPE_AUTHENTICATION_TYPE_NTLM;
+								try = SIPE_CORE_PRIVATE_FLAG_IS(SSO) ?
+									SIPE_AUTHENTICATION_TYPE_UNSET :
+									SIPE_AUTHENTICATION_TYPE_NTLM;
 								break;
 
 							default:
@@ -1324,6 +1331,8 @@ static gboolean process_register_response(struct sipe_core_private *sipe_private
 				if (!auth_hdr) {
 					sipe_backend_connection_error(SIPE_CORE_PUBLIC,
 								      SIPE_CONNECTION_ERROR_AUTHENTICATION_IMPOSSIBLE,
+								      SIPE_CORE_PRIVATE_FLAG_IS(SSO) ? /* SfbMac */
+								      "The server did not accept the Kerberos sign-in" :
 								      _("Incompatible authentication scheme chosen"));
 					return TRUE;
 				}

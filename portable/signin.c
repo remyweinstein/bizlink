@@ -14,7 +14,7 @@ const char *activity(int64_t value)
 	return value >= 0 && value < (int64_t)G_N_ELEMENTS(names) ? names[value] : "unknown";
 }
 
-int sign_in_client(char **argv, int argc, gboolean from_stdin,
+int sign_in_client(char **argv, int argc, gboolean from_stdin, gboolean kerberos,
                    sfb_event_cb event, gpointer ctx, sfb_client **out)
 {
 	guint64 port;
@@ -37,15 +37,15 @@ int sign_in_client(char **argv, int argc, gboolean from_stdin,
 		input[strcspn(input, "\r\n")] = 0;
 		password = input;
 	}
-	if (!password || !*password) {
-		g_printerr("Set SFB_PASSWORD or use --password-stdin for TLS sign-in\n");
+	if (!kerberos && (!password || !*password)) {
+		g_printerr("Set SFB_PASSWORD, or use --password-stdin or --kerberos for TLS sign-in\n");
 		return 2;
 	}
 	sfb_config config = {
 		.signin = argv[1], .server = argv[2], .port = argv[3],
 		.login = local ? NULL : g_getenv("SFB_LOGIN"), .password = password,
 		.transport = local ? SFB_TRANSPORT_TCP : SFB_TRANSPORT_TLS,
-		.auth = SFB_AUTH_NTLM
+		.auth = kerberos ? SFB_AUTH_KERBEROS : SFB_AUTH_NTLM
 	};
 	const char *error = NULL;
 	sfb_client *client = sfb_client_new(&config, event, ctx, &error);

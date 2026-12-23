@@ -152,10 +152,12 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 {
 	struct sipe_core_public *pub;
 	const gchar *login = (config->login && *config->login) ? config->login : NULL;
+	const gboolean kerberos = config->auth == SFB_AUTH_KERBEROS;
 
 	global_debug = config->debug;
+	if (kerberos && !sfb_kerberos_ready(err)) return NULL;
 	pub = sipe_core_allocate(config->signin,
-				 FALSE, /* SSO: not yet (needs GSSAPI) */
+				 kerberos,
 				 login,
 				 config->password,
 				 NULL, NULL, /* EWS email / URL: autodiscover */
@@ -170,7 +172,8 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	c->cb_ctx = ctx;
 	c->debug = config->debug;
 	c->transport = config->transport;
-	c->auth = config->auth;
+	/* with SSO the core itself goes from Kerberos to TLS-DSK (sip-transport.c) */
+	c->auth = kerberos ? SFB_AUTH_AUTOMATIC : config->auth;
 	c->server = (config->server && *config->server) ? g_strdup(config->server) : NULL;
 	c->port = (config->port && *config->port) ? g_strdup(config->port) : NULL;
 	c->user_agent = (config->user_agent && *config->user_agent) ? g_strdup(config->user_agent) : NULL;
@@ -179,7 +182,7 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	c->next_search_token = 1;
 	log_cb = cb; log_ctx = ctx;
 	g_free(log_secret);
-	log_secret = g_strdup(config->password);
+	log_secret = kerberos ? NULL : g_strdup(config->password);
 	if (config->debug) log_file_open();
 	return c;
 }

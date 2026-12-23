@@ -17,7 +17,7 @@ jobs:
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking
+          sudo apt-get install -y ninja-build pkg-config libglib2.0-dev libssl-dev libxml2-dev glib-networking libkrb5-dev krb5-kdc krb5-admin-server krb5-user
           sudo apt-get install -y clang libblocksruntime-dev libnice-dev libsrtp2-dev libgstreamer-plugins-base1.0-dev libportal-dev libxcb-xtest0-dev libxcb-screensaver0-dev gstreamer1.0-pipewire freerdp3-dev xvfb
           sudo apt-get install -y gstreamer1.0-plugins-{base,good,bad,ugly} gstreamer1.0-libav
           echo "CC=clang" >> "$GITHUB_ENV"
@@ -28,7 +28,7 @@ jobs:
             qml6-module-qtqml-workerscript
       - if: runner.os == 'macOS'
         run: |
-          brew install ninja pkgconf glib openssl@3 libxml2 libnice srtp qt
+          brew install ninja pkgconf glib openssl@3 libxml2 libnice srtp qt krb5
           echo "PKG_CONFIG_PATH=$(brew --prefix openssl@3)/lib/pkgconfig:$(brew --prefix libxml2)/lib/pkgconfig" >> "$GITHUB_ENV"
           # with RDP it is built and tested by build.yml, on a FreeRDP of our own
           echo "MEDIA_FLAGS=-DBIZLINK_RDP=OFF" >> "$GITHUB_ENV"

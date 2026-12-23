@@ -385,12 +385,13 @@ int main(int argc, char **argv)
 	app.interactive = isatty(STDIN_FILENO);
 #endif
 	setvbuf(stdout, NULL, _IONBF, 0);
-	gboolean from_stdin = FALSE;
+	gboolean from_stdin = FALSE, kerberos = FALSE;
 	g_autofree char *recipient = NULL;
 	GOptionEntry options[] = {
 		{"send-once", 0, 0, G_OPTION_ARG_STRING, &recipient, "Одна команда /send указанному контакту", "SIP"},
 		{"demo", 0, 0, G_OPTION_ARG_NONE, &app.demo, "Локальная демонстрация без сети", NULL},
 		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Пароль в первой строке канала ввода", NULL},
+		{"kerberos", 0, 0, G_OPTION_ARG_NONE, &kerberos, "Вход по билету Kerberos из системы, без пароля", NULL},
 		{NULL}
 	};
 	g_autoptr(GOptionContext) args = g_option_context_new("--demo | signin server port [tls|tcp]");
@@ -411,7 +412,7 @@ int main(int argc, char **argv)
 	app.peers = peers;
 	sfb_client *client = NULL;
 	if (!app.demo) {
-		int result = sign_in_client(argv, argc, from_stdin, event, &app, &client);
+		int result = sign_in_client(argv, argc, from_stdin, kerberos, event, &app, &client);
 		if (result) return result;
 	}
 #ifndef G_OS_WIN32

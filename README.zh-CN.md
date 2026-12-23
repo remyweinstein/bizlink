@@ -79,11 +79,11 @@ BizLink 会检查新版本，并在您同意后安装，见[更新](docs/usage.z
 | 语音和视频通话 | 支持 | 支持 | 支持，取决于插件的构建选项 |
 | 屏幕共享 | 支持 | 支持 | 支持，取决于插件的构建选项 |
 | Exchange 日历 | 未来一周的会议和提醒 | 支持 | 用于在线状态 |
-| Kerberos / 单点登录 | 不支持 | 支持 | 支持，取决于系统 |
+| Kerberos / 单点登录 | Kerberos，使用系统票据 | 支持 | 支持，取决于系统 |
 | 许可证 | GPLv2+，开源 | 专有 | GPLv2+，开源 |
 | 维护情况 | 新版本见 [Releases](../../releases) | 2016 和 2019 客户端[已于 2025 年 10 月 14 日终止支持](https://techcommunity.microsoft.com/blog/skype_for_business_blog/support-for-skype-for-business-server-2015-and-skype-for-business-server-2019-en/4460729)；[Mac 客户端](https://www.microsoft.com/en-us/download/details.aspx?id=54108)于 2026 年 8 月更新 | 最新版本 [1.25.0](https://sipe.sourceforge.io/) 发布于 2019 年 10 月 |
 
-需要单点登录或厂商支持时，请选择官方客户端；需要在一个窗口中使用多个聊天网络时，
+需要通过浏览器登录（ADFS、MFA）或厂商支持时，请选择官方客户端；需要在一个窗口中使用多个聊天网络时，
 请选择 Pidgin。
 
 ## 常见问题
@@ -103,7 +103,7 @@ BizLink 会检查新版本，并在您同意后安装，见[更新](docs/usage.z
 
 BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改；此外还有自己的界面、通话、
 以视频流方式共享屏幕、Exchange 会议列表，以及三个系统的现成安装包。Pidgin 支持其他
-聊天网络和 Kerberos，BizLink 不支持。
+聊天网络，BizLink 不支持。
 
 ### BizLink 能在 Intel Mac 上运行吗？
 
@@ -112,7 +112,10 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 
 ### 可以使用 Kerberos 或单点登录吗？
 
-暂不支持。BizLink 使用 SIP 地址、密码以及必要时的域登录名（`DOMAIN\user`）登录，
+支持 Kerberos：在“高级”→“身份验证”中选择它，BizLink 就会使用计算机的域帐户登录，无需密码。
+计算机需要有 Kerberos 票据并能访问域控制器，因此在公司外通常需要 VPN。此功能已在测试用的
+Kerberos 服务器上验证，尚未在真实的 Skype for Business Server 上验证。不支持通过浏览器登录
+（ADFS、Entra ID、MFA）。其他情况下使用 SIP 地址、密码以及必要时的域登录名（`DOMAIN\user`），
 认证方式为 NTLM 或 TLS-DSK。
 
 ### 密码和消息保存在哪里？
@@ -128,7 +131,7 @@ BizLink 的信令使用同一个 SIPE 1.25.0 核心，并作了自己的修改�
 
 ## 已知限制
 
-- 不支持 Kerberos/SSO。
+- 不支持通过浏览器登录（ADFS、Entra ID、MFA）。
 - 以视频方式传来的屏幕无法控制。BizLink 自身共享整个屏幕，而非单个窗口：以视频流（VbSS）共享时他人无法控制；如果您选择 RDP 或对方的程序拒绝视频，则使用 RDP。
 - 要允许他人控制您的屏幕：在 macOS 上需在“隐私与安全性 → 辅助功能”中允许 BizLink；在 Windows 上，以管理员身份运行的程序窗口不受对方控制；在使用 Wayland 的 Linux 上，请在共享前勾选控制选项，系统随后会询问是否允许使用鼠标和键盘。
 - 控制对方屏幕时，输入的字母取决于对方电脑所选的键盘布局；⌘ 在那里相当于 Ctrl。

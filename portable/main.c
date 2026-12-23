@@ -137,7 +137,7 @@ static void iterate(Session *s, guint ms, int expected)
 int main(int argc, char **argv)
 {
 	gint watch = 0;
-	gboolean summary = FALSE, from_stdin = FALSE;
+	gboolean summary = FALSE, from_stdin = FALSE, kerberos = FALSE;
 	gchar *probe = NULL, *poll = NULL, *react = NULL, *obeyed = NULL;
 	GOptionEntry options[] = {
 		{"watch", 0, 0, G_OPTION_ARG_INT, &watch, "Monitor events after sign-in", "SECONDS"},
@@ -147,6 +147,7 @@ int main(int argc, char **argv)
 		{"obey", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &obeyed, "For the tests: send what this person asks for (with --watch)", "URI"},
 		{"summary", 0, 0, G_OPTION_ARG_NONE, &summary, "Only show connection and counts", NULL},
 		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Read password from a pipe", NULL},
+		{"kerberos", 0, 0, G_OPTION_ARG_NONE, &kerberos, "Sign in with the Kerberos ticket of the system", NULL},
 		{NULL}
 	};
 	GOptionContext *args = g_option_context_new("signin server port [tls|tcp]");
@@ -160,7 +161,7 @@ int main(int argc, char **argv)
 	Session s = {.status = 4, .summary = summary, .obey = obeyed, .said = g_ptr_array_new_with_free_func(g_free)};
 	if (obeyed) sfb_im_answer_seconds = 1;
 	sfb_client *client = NULL;
-	int result = sign_in_client(argv, argc, from_stdin, event, &s, &client);
+	int result = sign_in_client(argv, argc, from_stdin, kerberos, event, &s, &client);
 	if (result) return result;
 	s.contacts = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
 	s.presence = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, NULL);
