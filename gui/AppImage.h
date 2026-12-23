@@ -1,4 +1,5 @@
 #pragma once
+#include <QCoreApplication>
 #include <QFile>
 #include <QFileInfo>
 #include <QStandardPaths>
@@ -17,6 +18,14 @@ inline QString bundledModules()
     const auto exe = QFileInfo(QStringLiteral("/proc/self/exe")).symLinkTarget();
     const auto dir = QDir::cleanPath(QFileInfo(exe).path() + "/../lib/bizlink");
     return QFileInfo(dir + "/gio/modules").isDir() ? dir : QString();
+}
+
+// What to start for one more process of BizLink. In an AppImage it is AppRun: on an older
+// system the executable of this process is the bundled loader, not BizLink.
+inline QString bizlinkProgram()
+{
+    const auto dir = bundledModules();
+    return dir.isEmpty() ? QCoreApplication::applicationFilePath() : QDir::cleanPath(dir + "/../../../AppRun");
 }
 
 // Points GIO, OpenSSL, GStreamer and Qt at the bundled modules. To be called before

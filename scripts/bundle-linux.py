@@ -105,6 +105,19 @@ while todo:
     run('patchelf', '--set-rpath', f'$ORIGIN/{up}'.removesuffix('/.'), target)
 print('checked', checked, 'files; left to the system:', ' '.join(sorted(host)))
 
+# The C library with its loader and the C++ one, for systems where they are older: see
+# gui/linux/AppRun. As they are in the package, without a run path.
+glibc = lib / 'glibc'
+for name in ('libc.so.6 libm.so.6 libmvec.so.1 libdl.so.2 libpthread.so.0 librt.so.1 libresolv.so.2 libutil.so.1 '
+             'libstdc++.so.6 libgcc_s.so.1').split():
+    if name != 'libmvec.so.1' or (system / name).exists():  # not on every architecture
+        cp(system / name, glibc / name)
+loader, = system.glob('ld-linux*.so.*')
+cp(loader, app / 'usr/bin' / loader.name)
+(app / 'usr/bin' / loader.name).chmod(0o755)
+run('cc', '-O2', '-Wall', '-shared', '-fPIC', '-s', '-o', glibc / 'pipewire-compat.so', 'gui/linux/pipewire-compat.c')
+(glibc / 'version').write_text(run('getconf', 'GNU_LIBC_VERSION').split()[1] + '\n')
+
 (app / 'usr/bin/qt.conf').write_text('[Paths]\nPrefix=../lib/bizlink/qt\nPlugins=plugins\nQmlImports=qml\n')
 
 # The licences of what is bundled and the versions, to find their sources.
@@ -139,7 +152,7 @@ for size in (16, 32, 64, 128, 256, 512):
 (app / 'usr/share/applications').mkdir()
 shutil.copy2('gui/linux/bizlink.desktop', app / 'usr/share/applications')
 # What an AppImage has at its root.
-(app / 'AppRun').symlink_to('usr/bin/bizlink')
+shutil.copy2('gui/linux/AppRun', app / 'AppRun')
 (app / 'bizlink.desktop').symlink_to('usr/share/applications/bizlink.desktop')
 (app / 'bizlink.png').symlink_to('usr/share/icons/hicolor/256x256/apps/bizlink.png')
 (app / '.DirIcon').symlink_to('bizlink.png')

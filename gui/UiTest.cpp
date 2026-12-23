@@ -1530,7 +1530,7 @@ private Q_SLOTS:
         QVERIFY(updates.automatic());
         auto release=[](QString tag) {
             QJsonArray assets;
-            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64-debian13.deb","bizlink_%1_amd64-ubuntu26.04.deb","bizlink_%1_amd64.deb","bizlink_%1_arm64.deb","BizLink-%1-linux-x86_64.AppImage"}) {
+            for (auto name:{"BizLink-%1-macos-arm64.zip","BizLink-%1-macos-x86_64.zip","BizLink-%1-windows-x64.zip","bizlink_%1_amd64-debian13.deb","bizlink_%1_amd64-ubuntu26.04.deb","bizlink_%1_amd64.deb","bizlink_%1_arm64.deb","BizLink-%1-x86_64.AppImage"}) {
                 auto file=QString(name).arg(tag.mid(1));
                 assets.append(QJsonObject{{"name",file},{"browser_download_url","https://example.org/"+file}});
             }
@@ -1581,7 +1581,7 @@ private Q_SLOTS:
         qputenv("APPDIR",QFileInfo(QCoreApplication::applicationDirPath()).path().toUtf8());
         QCOMPARE(Updates::appImage(),app);
 #ifdef Q_PROCESSOR_X86_64
-        QCOMPARE(Updates::platformSuffix(),QString("-linux-x86_64.AppImage"));
+        QCOMPARE(Updates::platformSuffix(),QString("-x86_64.AppImage"));
 #else
         QVERIFY(Updates::platformSuffix().endsWith(".AppImage"));
 #endif

@@ -1,0 +1,18 @@
+#!/bin/sh
+# The start of the AppImage. BizLink runs with the C library of the system, or with the
+# bundled one where that of the system is older than the one BizLink was built with.
+# Never on a newer system: its graphics drivers need its own library.
+root=$(dirname "$(readlink -f "$0")")
+glibc=$root/usr/lib/bizlink/glibc
+built=$(cat "$glibc/version")
+system=$(getconf GNU_LIBC_VERSION 2>/dev/null)
+system=${system#glibc }
+if [ -n "$system" ] && [ "$(printf '%s\n' "$built" "$system" | sort -V | head -n 1)" != "$built" ]; then
+    # An option of the loader, unlike LD_LIBRARY_PATH, does not reach the programs that
+    # BizLink starts. The loader is beside the program, as /proc/self/exe is the loader
+    # then, and Qt and gui/AppImage.h look for their files from there.
+    for loader in "$root"/usr/bin/ld-linux*; do
+        exec "$loader" --library-path "$glibc" --preload "$glibc/pipewire-compat.so" "$root/usr/bin/bizlink" "$@"
+    done
+fi
+exec "$root/usr/bin/bizlink" "$@"

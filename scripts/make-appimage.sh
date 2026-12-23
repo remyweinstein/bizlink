@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build an AppImage of the Qt client: one file with Qt, GStreamer and the other
 # libraries, which runs without installation. Run it on Ubuntu 24.04: the file works
-# there and on systems with a newer glibc.
+# there, on newer systems and, with the bundled glibc, on Ubuntu 22.04.
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -28,8 +28,8 @@ echo "$SHA256  $STAGE/runtime" | sha256sum -c -
 python3 scripts/bundle-linux.py "$BUILD_DIR/gui/BizLink" "$STAGE/AppDir"
 mksquashfs "$STAGE/AppDir" "$STAGE/files" -root-owned -noappend -no-progress -quiet -comp zstd -Xcompression-level 19
 mkdir -p dist
-# Updates::platformSuffix() looks for this name.
-OUT="dist/BizLink-$VERSION-linux-$ARCH.AppImage"
+# Updates::platformSuffix() looks for the end of this name.
+OUT="dist/BizLink-$VERSION-$ARCH.AppImage"
 cat "$STAGE/runtime" "$STAGE/files" > "$OUT"
 chmod 755 "$OUT"
 echo "$OUT"

@@ -51,9 +51,9 @@ BizLink 是非官方客户端，与微软没有关联。
 | Ubuntu 24.04 x64 | `bizlink_<版本>_amd64.deb` | `sudo apt install ./bizlink_<版本>_amd64.deb`。Qt、GStreamer 和 TLS 模块会从 Ubuntu 软件源安装。 |
 | Ubuntu 26.04 x64 | `bizlink_<版本>_amd64-ubuntu26.04.deb` | 使用此文件，方法相同。 |
 | Debian 13 x64 | `bizlink_<版本>_amd64-debian13.deb` | 使用此文件，方法相同。 |
-| Linux x64，免安装 | `BizLink-<版本>-linux-x86_64.AppImage` | 单个文件，内含 Qt 和编解码器，不向系统安装任何内容。见下文。 |
+| Linux x64，免安装 | `BizLink-<版本>-x86_64.AppImage` | 单个文件，内含 Qt 和编解码器，不向系统安装任何内容。见下文。 |
 
-AppImage 需要 glibc 2.39 或更高版本：Ubuntu 24.04、Debian 13、Fedora 40 及更新的系统。
+AppImage 需要 glibc 2.35 或更高版本：Ubuntu 22.04、Debian 12、Fedora 36 及更新的系统。
 请将文件放在固定位置（例如 `~/Applications`），允许其运行（属性 → 作为程序执行，或
 `chmod +x BizLink-*.AppImage`），然后打开。运行和更新都不需要密码。如果提示缺少 FUSE，
 请使用 `--appimage-extract-and-run` 参数启动。删除该文件即可卸载 BizLink。
@@ -91,7 +91,7 @@ BizLink 会检查新版本，并在您同意后安装，见[更新](docs/usage.z
 ### Linux 上有 Skype for Business 客户端吗？
 
 微软没有提供。BizLink 为 Ubuntu 24.04、Ubuntu 26.04 和 Debian 13（x64）提供 `.deb` 软件包，支持聊天、
-语音和视频通话、屏幕共享以及 Exchange 会议。对于 glibc 2.39 或更高版本的其他发行版，
+语音和视频通话、屏幕共享以及 Exchange 会议。对于 glibc 2.35 或更高版本的其他发行版，
 可使用 AppImage：单个文件，无需安装；我们在 Fedora 43 上启动过它。
 
 ### BizLink 支持 Microsoft Teams 或 Skype for Business Online 吗？

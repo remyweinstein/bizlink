@@ -133,7 +133,7 @@ QString Updates::platformSuffix()
     // scripts/make-appimage.sh gives this name; one file for every system.
     if (!appImage().isEmpty()) {
         const auto arch = QSysInfo::currentCpuArchitecture();
-        return "-linux-" + (arch == "arm64" ? QStringLiteral("aarch64") : arch) + ".AppImage"; // as uname -m
+        return "-" + (arch == "arm64" ? QStringLiteral("aarch64") : arch) + ".AppImage"; // as uname -m
     }
     QFile file("/etc/os-release");
     const auto system = file.open(QIODevice::ReadOnly) ? QString::fromUtf8(file.readAll()) : QString();

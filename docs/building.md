@@ -34,7 +34,7 @@ systems: a macOS archive with Qt and the libraries (`scripts/make-release.sh`),
 a portable Windows folder with every DLL and the Qt and GStreamer plugins
 (`scripts/bundle-windows.py`), `.deb` packages for Ubuntu
 24.04, Ubuntu 26.04 and Debian 13 (`scripts/make-deb.sh`, run on each system) and an
-AppImage for any Linux with the same or a newer glibc (`scripts/make-appimage.sh`, run
+AppImage for any Linux with glibc 2.35 or newer (`scripts/make-appimage.sh`, run
 on Ubuntu 24.04 after the package is installed). The AppImage carries Qt, GStreamer
 and OpenSSL, so security fixes in them reach its users only with a new release; the
 graphics libraries and PipeWire are taken from the system

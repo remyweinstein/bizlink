@@ -25,6 +25,7 @@
 #define WDA_EXCLUDEFROMCAPTURE 0x00000011
 #endif
 #elif defined(Q_OS_LINUX)
+#include "AppImage.h"
 #include <unistd.h>
 #include <xcb/xcb.h>
 #include <cstdlib>
@@ -484,7 +485,12 @@ struct Helper final : ShareOverlay::Handle {
                     QTimer::singleShot(0,&process,[decide,yes=line=="allow"]{ decide(yes); });
             }
         });
-        process.start(QCoreApplication::applicationFilePath(),{QString::fromLatin1(helperFlag),
+#ifdef Q_OS_LINUX
+        const auto program=bizlinkProgram();
+#else
+        const auto program=QCoreApplication::applicationFilePath();
+#endif
+        process.start(program,{QString::fromLatin1(helperFlag),
             QString::number(area),QString::number(corner.x()),QString::number(corner.y())});
     }
     void control(int state,const QString &who) override

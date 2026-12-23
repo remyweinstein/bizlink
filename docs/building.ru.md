@@ -33,7 +33,7 @@ scripts/make-release.sh # dist/BizLink-<версия>-macos-<arm64 или x86_64
 переносимую папку Windows со всеми DLL, плагинами Qt и GStreamer
 (`scripts/bundle-windows.py`), пакеты `.deb` для Ubuntu 24.04,
 Ubuntu 26.04 и Debian 13 (`scripts/make-deb.sh`, запускается в каждой системе) и AppImage
-для любого Linux с такой же или более новой glibc (`scripts/make-appimage.sh`,
+для любого Linux с glibc 2.35 или новее (`scripts/make-appimage.sh`,
 запускается в Ubuntu 24.04 после установки пакета). Qt, GStreamer и OpenSSL лежат внутри
 AppImage, поэтому исправления безопасности в них доходят до пользователей только с новым
 выпуском; графические библиотеки и PipeWire берутся из системы (`scripts/bundle-linux.py`).

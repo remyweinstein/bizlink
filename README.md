@@ -61,9 +61,9 @@ Ready-made builds are in [Releases](../../releases/latest).
 | Ubuntu 24.04 x64 | `bizlink_<version>_amd64.deb` | `sudo apt install ./bizlink_<version>_amd64.deb`. Qt, GStreamer and the TLS module come from the Ubuntu repositories. |
 | Ubuntu 26.04 x64 | `bizlink_<version>_amd64-ubuntu26.04.deb` | The same, with this file. |
 | Debian 13 x64 | `bizlink_<version>_amd64-debian13.deb` | The same, with this file. |
-| Linux x64, without installation | `BizLink-<version>-linux-x86_64.AppImage` | One file with Qt and the codecs in it; nothing is added to the system. See below. |
+| Linux x64, without installation | `BizLink-<version>-x86_64.AppImage` | One file with Qt and the codecs in it; nothing is added to the system. See below. |
 
-The AppImage needs glibc 2.39 or newer: Ubuntu 24.04, Debian 13, Fedora 40 and later.
+The AppImage needs glibc 2.35 or newer: Ubuntu 22.04, Debian 12, Fedora 36 and later.
 Put the file where it will stay, for example in `~/Applications`, allow it to run
 (Properties → Executable as Program, or `chmod +x BizLink-*.AppImage`) and open it. No
 password is needed, for updates either. If it says that FUSE is missing, start it with
@@ -105,7 +105,7 @@ Choose Pidgin if you want several chat networks in one window.
 
 Microsoft does not make one. BizLink has `.deb` packages for Ubuntu 24.04,
 Ubuntu 26.04 and Debian 13 (x64), with chat, audio and video calls, screen sharing and Exchange meetings.
-For other distributions with glibc 2.39 or newer there is an AppImage, one file that
+For other distributions with glibc 2.35 or newer there is an AppImage, one file that
 runs without installation; we have started it on Fedora 43.
 
 ### Does BizLink work with Microsoft Teams or Skype for Business Online?
