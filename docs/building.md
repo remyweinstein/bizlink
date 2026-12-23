@@ -39,7 +39,16 @@ a portable Windows folder with every DLL and the Qt and GStreamer plugins
 artifacts without publishing. The macOS archive is signed ad hoc by default
 and is not notarized. The application ID is `ru.sfbmac.BizLink`.
 
-`BizLink.exe` is signed when the repository has the `BIZLINK_WIN_SIGN_PFX`
+`BizLink.exe` is signed by [SignPath](code-signing.md) when the repository has
+the `SIGNPATH_ORGANIZATION_ID` variable and the `SIGNPATH_API_TOKEN` secret (the
+token of a SignPath user who may submit). `SIGNPATH_PROJECT` is the project slug,
+`bizlink` by default. A run by hand uses the `test-signing` policy; a tag uses
+the policy in `SIGNPATH_RELEASE_POLICY` and waits up to 3 hours for the approval
+in SignPath, or stays unsigned while that variable is not set. The artifact
+configuration in SignPath is a copy of
+[`.signpath/artifact-configuration.xml`](../.signpath/artifact-configuration.xml).
+
+Without SignPath, `BizLink.exe` is signed when the repository has the `BIZLINK_WIN_SIGN_PFX`
 (an Authenticode certificate in `.pfx` form, base64) and
 `BIZLINK_WIN_SIGN_PASSWORD` secrets; without them it is unsigned. For a local
 build, `scripts/sign-windows.sh` signs with the same variables (path to the

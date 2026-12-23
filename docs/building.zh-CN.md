@@ -35,7 +35,14 @@ Intel Mac 上 BizLink 会提示新版本，但不会安装：请更新源代码�
 只会生成构建产物，不会发布。macOS 压缩包默认使用 ad hoc 签名，未经公证。
 应用程序标识符为 `ru.sfbmac.BizLink`。
 
-如果仓库设置了 `BIZLINK_WIN_SIGN_PFX`（`.pfx` 格式的 Authenticode 证书，base64）和
+如果仓库设置了 `SIGNPATH_ORGANIZATION_ID` 变量和 `SIGNPATH_API_TOKEN` 机密（有提交权限的
+SignPath 用户的令牌），`BizLink.exe` 由 [SignPath](code-signing.md) 签名。`SIGNPATH_PROJECT`
+是项目 slug，默认为 `bizlink`。手动运行使用 `test-signing` 策略；标签使用
+`SIGNPATH_RELEASE_POLICY` 中的策略，并最多等待 3 小时以便在 SignPath 中批准，未设置该变量时
+不签名。SignPath 中的构件配置是
+[`.signpath/artifact-configuration.xml`](../.signpath/artifact-configuration.xml) 的副本。
+
+不使用 SignPath 时，如果仓库设置了 `BIZLINK_WIN_SIGN_PFX`（`.pfx` 格式的 Authenticode 证书，base64）和
 `BIZLINK_WIN_SIGN_PASSWORD` 机密，`BizLink.exe` 会被签名；否则不签名。本地构建时，
 `scripts/sign-windows.sh` 使用相同的变量签名（`BIZLINK_WIN_SIGN_PFX` 为 `.pfx` 的路径），
 需要 `osslsigncode`。公司自有 CA 颁发、并通过组策略在电脑上受信任的证书可以在公司内消除

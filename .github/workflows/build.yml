@@ -98,10 +98,17 @@ jobs:
   windows:
     if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
+    permissions:
+      actions: read
+      contents: read
     env:
-      # Optional: an Authenticode certificate (.pfx, base64) and its password.
-      # Without them BizLink.exe is unsigned: "unknown publisher", SmartScreen
-      # warns and Defender may block a fresh build.
+      # Signing by SignPath (docs/building.md): a tag uses the release policy and
+      # stays unsigned until SIGNPATH_RELEASE_POLICY is set, a run by hand uses
+      # the test certificate. Empty: SignPath is not used.
+      SIGNPATH_POLICY: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' && (startsWith(github.ref, 'refs/tags/v') && vars.SIGNPATH_RELEASE_POLICY || !startsWith(github.ref, 'refs/tags/v') && 'test-signing') || '' }}
+      # Otherwise, optional: an Authenticode certificate (.pfx, base64) and its
+      # password. Without either BizLink.exe is unsigned: "unknown publisher",
+      # SmartScreen warns and Defender may block a fresh build.
       HAS_SIGNING: ${{ secrets.BIZLINK_WIN_SIGN_PFX != '' }}
     steps:
       - uses: actions/checkout@v5
@@ -133,7 +140,9 @@ jobs:
             mingw-w64-clang-x86_64-qt6-svg
             mingw-w64-clang-x86_64-qt6-declarative
             mingw-w64-clang-x86_64-osslsigncode
-      - shell: msys2 {0}
+      - name: Build
+        id: build
+        shell: msys2 {0}
         env:
           SIGN_PFX: ${{ secrets.BIZLINK_WIN_SIGN_PFX }}
           BIZLINK_WIN_SIGN_PASSWORD: ${{ secrets.BIZLINK_WIN_SIGN_PASSWORD }}
@@ -141,14 +150,56 @@ jobs:
           cmake -G Ninja -S . -B .build/release -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DBIZLINK_GUI=ON -DBIZLINK_GSTREAMER=ON -DCMAKE_C_COMPILER=clang
           cmake --build .build/release --target BizLink
-          if [ "$HAS_SIGNING" = true ]; then
+          if [ -z "$SIGNPATH_POLICY" ] && [ "$HAS_SIGNING" = true ]; then
             export BIZLINK_WIN_SIGN_PFX="$(cygpath -u "$RUNNER_TEMP")/signing.pfx"
             printf '%s' "$SIGN_PFX" | base64 --decode > "$BIZLINK_WIN_SIGN_PFX"
             scripts/sign-windows.sh .build/release/gui/BizLink.exe
             rm -f "$BIZLINK_WIN_SIGN_PFX"
           fi
           version=$(python -c 'import plistlib; print(plistlib.load(open("gui/apple/Info.plist","rb"))["CFBundleShortVersionString"])')
-          python scripts/bundle-windows.py .build/release "$(cygpath -m /clang64)" "$version"
+          echo "version=$version" >> "$(cygpath -u "$GITHUB_OUTPUT")"
+
+      # Only our own BizLink.exe goes to SignPath, before it is packaged.
+      - name: Upload for signing
+        id: unsigned
+        if: env.SIGNPATH_POLICY != ''
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: .build/release/gui/BizLink.exe
+          if-no-files-found: error
+          retention-days: 5
+      # A release waits here until it is approved in SignPath, up to 3 hours.
+      - name: Sign with SignPath
+        if: env.SIGNPATH_POLICY != ''
+        uses: signpath/github-action-submit-signing-request@f6fab66967157cd0cb21458b70a4dcf0d0c273eb # v3.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT || 'bizlink' }}
+          signing-policy-slug: ${{ env.SIGNPATH_POLICY }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          parameters: |
+            version: "${{ steps.build.outputs.version }}"
+          wait-for-completion-timeout-in-seconds: 10800
+          output-artifact-directory: .build/signed
+      - name: Check the signature
+        if: env.SIGNPATH_POLICY != ''
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature .build/signed/BizLink.exe
+          $s | Format-List Status, StatusMessage, SignerCertificate, TimeStamperCertificate
+          if (-not $s.SignerCertificate) { throw 'BizLink.exe is not signed' }
+          # the test certificate is self-signed, Windows does not trust it
+          if ($env:GITHUB_REF -like 'refs/tags/v*' -and $s.Status -ne 'Valid') { throw "signature: $($s.Status)" }
+          Copy-Item -Force .build/signed/BizLink.exe .build/release/gui/BizLink.exe
+
+      - name: Package
+        shell: msys2 {0}
+        env:
+          VERSION: ${{ steps.build.outputs.version }}
+        run: |
+          python scripts/bundle-windows.py .build/release "$(cygpath -m /clang64)" "$VERSION"
           # the packaged app starts on its own, outside MSYS2
           export PATH=/usr/bin:/c/Windows/system32:/c/Windows
           QT_QPA_PLATFORM=offscreen timeout 15 dist/BizLink/BizLink.exe --demo || [ $? = 124 ]
@@ -189,10 +240,12 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: dist
+          pattern: BizLink-* # not unsigned-exe
           merge-multiple: true
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
-            --title "BizLink ${GITHUB_REF_NAME#v}" --generate-notes
+            --title "BizLink ${GITHUB_REF_NAME#v}" --generate-notes \
+            --notes "[Code signing policy](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/code-signing.md)"

@@ -1,8 +1,9 @@
 # Code signing policy
 
-Windows builds of BizLink are **not signed yet**. The project is preparing an
-application to SignPath Foundation, which signs open-source software. Once it is
-accepted, the following applies to `BizLink.exe` in [Releases](../../../releases):
+Windows builds of BizLink are **not signed yet**. SignPath Foundation, which
+signs open-source software, has accepted the project, and signing is being set
+up. Once the certificate is issued, the following applies to `BizLink.exe` in
+[Releases](../../../releases):
 
 > Free code signing provided by [SignPath.io](https://about.signpath.io),
 > certificate by [SignPath Foundation](https://signpath.org).

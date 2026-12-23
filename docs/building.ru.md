@@ -37,7 +37,16 @@ scripts/make-release.sh # dist/BizLink-<версия>-macos-<arm64 или x86_64
 собирает их как артефакты без публикации. Архив macOS по умолчанию подписан
 ad hoc и не нотаризован. Идентификатор приложения — `ru.sfbmac.BizLink`.
 
-`BizLink.exe` подписывается, если в репозитории заданы секреты
+`BizLink.exe` подписывает [SignPath](code-signing.md), если в репозитории заданы
+переменная `SIGNPATH_ORGANIZATION_ID` и секрет `SIGNPATH_API_TOKEN` (токен
+пользователя SignPath с правом отправки). `SIGNPATH_PROJECT` — имя (slug) проекта,
+по умолчанию `bizlink`. Запуск вручную использует политику `test-signing`; тег —
+политику из `SIGNPATH_RELEASE_POLICY` и до 3 часов ждёт одобрения в SignPath, а
+пока эта переменная не задана, файл остаётся неподписанным. Конфигурация
+артефакта в SignPath — копия
+[`.signpath/artifact-configuration.xml`](../.signpath/artifact-configuration.xml).
+
+Без SignPath `BizLink.exe` подписывается, если в репозитории заданы секреты
 `BIZLINK_WIN_SIGN_PFX` (сертификат Authenticode в формате `.pfx`, base64) и
 `BIZLINK_WIN_SIGN_PASSWORD`; без них он не подписан. Для локальной сборки
 `scripts/sign-windows.sh` подписывает с теми же переменными (путь к `.pfx` в
