@@ -227,7 +227,12 @@ void hands_close(struct hands *h)
     if (!h) return;
     hands_let_go(h);
 #if !defined(_WIN32) && defined(HAVE_XTEST)
-    if (h->x11) xcb_disconnect(h->x11);
+    if (h->x11) {
+        // An answer means that all is done: of a connection closed too early the server may
+        // drop what it has not read yet, and a key would stay pressed.
+        free(xcb_get_input_focus_reply(h->x11,xcb_get_input_focus(h->x11),NULL));
+        xcb_disconnect(h->x11);
+    }
 #endif
 #ifdef HAVE_PORTAL
     if (h->session) g_object_unref(h->session);
