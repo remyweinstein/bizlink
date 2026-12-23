@@ -83,6 +83,7 @@ def registrar(listener, env):
     return seen
 
 
+# qualify_shortname: else "localhost" gets the DNS search domain of this computer
 with tempfile.TemporaryDirectory() as folder:
     home = pathlib.Path(folder)
     kdc_port = free_port()
@@ -91,6 +92,7 @@ with tempfile.TemporaryDirectory() as folder:
  dns_lookup_kdc = false
  dns_lookup_realm = false
  dns_canonicalize_hostname = false
+ qualify_shortname = ""
  rdns = false
 [realms]
  {REALM} = {{
