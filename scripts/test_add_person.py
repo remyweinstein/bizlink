@@ -168,6 +168,10 @@ elif scenario in ("cross", "cross-hold", "theirs"):
     ok = ok and "KEPT" in lines and not errors_shown and not any(s.startswith("bye") for s in seen)
     ok = ok and [(code, media) for code, media, _ in answers] == [("200", ["audio"] if scenario == "cross-hold" else ["audio", "video"])]
     ok = ok and answers[0][2] > 0 and seen.count("video") == {"cross": 1, "cross-hold": 2, "theirs": 0}[scenario]
+elif scenario == "record":
+    # The end of the call ends the recording, and the file is whole before the call is gone.
+    told = [line for line in lines if line.startswith("RECORDING") or line.endswith(" 5")]
+    ok = ok and told == ["RECORDING 0 failed", "RECORDING 1 well", "RECORDING 0 well", "CALL sip:anna@example.org 5"]
 elif scenario.startswith("camera"):
     # Offered to the conference as Skype for Business does it; while we only look, the others see no camera of ours.
     taken = scenario != "camera-refused"

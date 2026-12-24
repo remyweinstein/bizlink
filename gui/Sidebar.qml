@@ -421,7 +421,11 @@ Item {
             IconButton { glyph:"link"; tip:qsTr("Join by link"); onClicked:page.prompt("join",qsTr("Join by link"),"") }
             IconButton { glyph:"reload"; tip:qsTr("Refresh"); onClicked:biz.refreshCalendar() }
         }
-        ActionButton { visible:page.tab===2 && !sidebar.folded; Layout.margins:10; text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"") }
+        RowLayout {
+            visible:page.tab===2 && !sidebar.folded; Layout.margins:10; spacing:8
+            ActionButton { text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"") }
+            ActionButton { objectName:"openRecordings"; text:qsTr("Recordings"); onClicked:win.openRecordings() }
+        }
         // No room for the words here: they are a click away.
         IconButton {
             objectName:"foldedNotice"

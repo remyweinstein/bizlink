@@ -32,6 +32,34 @@ Item {
     readonly property bool compact:width<560
     readonly property bool narrow:width<440
     readonly property string title:peer.title || call.uri || ""
+    // Before the first recording: the others are not told of it by the program.
+    function toggleRecording() {
+        if (!call.recording && !biz.settings.recordingExplained) consent.open()
+        else biz.media("record",call.key)
+    }
+    Popup {
+        id:consent
+        objectName:"recordConsent"
+        parent:Overlay.overlay; anchors.centerIn:parent
+        modal:true; width:380; padding:20; closePolicy:Popup.CloseOnEscape
+        background:Rectangle { radius:14; color:win.panel; border.color:win.line }
+        contentItem:Column {
+            spacing:12
+            Caption { width:parent.width; wrapMode:Text.Wrap; font.weight:Font.DemiBold; font.pixelSize:14; text:qsTr("Record the call?") }
+            Caption {
+                width:parent.width; wrapMode:Text.Wrap; color:win.sub
+                text:qsTr("BizLink does not tell the others that you are recording. Tell them yourself: in many countries and companies a call may be recorded only with consent.")
+            }
+            Row {
+                anchors.right:parent.right; spacing:8
+                ActionButton { objectName:"recordCancel"; text:qsTr("Cancel"); onClicked:consent.close() }
+                ActionButton {
+                    objectName:"recordAgree"; text:qsTr("Record"); primary:true
+                    onClicked:{ consent.close(); biz.setting("recordingExplained",true); if (bar.active && !bar.call.recording) biz.media("record",bar.call.key) }
+                }
+            }
+        }
+    }
     implicitHeight:40
 
     function duration(now) {
@@ -52,6 +80,11 @@ Item {
             RowLayout {
                 Layout.fillWidth:true; spacing:6
                 Glyph { name:bar.call.screen?"screen":"handset"; tint:bar.active?"#34b759":win.blue; Layout.preferredWidth:10; Layout.preferredHeight:10 }
+                Rectangle {
+                    objectName:"recordingMark"
+                    visible:!!bar.call.recording
+                    Layout.preferredWidth:8; Layout.preferredHeight:8; radius:4; color:"#df1c12"
+                }
                 Caption {
                     id:status
                     objectName:"callStatus"
@@ -59,7 +92,7 @@ Item {
                     property double now:Date.now()
                     Timer { interval:1000; repeat:true; running:bar.active && bar.visible; triggeredOnStart:true; onTriggered:status.now=Date.now() }
                     text:(bar.call.screen?qsTr("Screen sharing")+" · ":"")+
-                         (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.muted?" · "+qsTr("microphone off"):"")
+                         (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.recording?" · "+qsTr("being recorded"):"")+(bar.call.muted?" · "+qsTr("microphone off"):"")
                              +(bar.attendees.length?" · "+qsTr("%n participant(s)","",bar.attendees.length):"")
                              +(bar.call.adding?.length?" · "+qsTr("adding a participant…"):"")
                              +(bar.control===3?" · "+qsTr("you control the screen"):bar.control===2?" · "+qsTr("waiting for permission to control…")
@@ -109,6 +142,13 @@ Item {
             glyph:bar.call.muted?"muted":"mic"; highlighted:!!bar.call.muted
             tip:bar.call.muted?qsTr("Unmute the microphone"):qsTr("Mute the microphone")
             onClicked:biz.media("mute",bar.call.key)
+        }
+        ControlButton {
+            objectName:"recordCall"
+            visible:!bar.incoming && !bar.call.screen; enabled:bar.active
+            glyph:"record"; accent:bar.call.recording?"#df1c12":"transparent"
+            tip:bar.call.recording?qsTr("Stop recording"):qsTr("Record the call")
+            onClicked:bar.toggleRecording()
         }
         ControlButton {
             objectName:"toggleCallChat"

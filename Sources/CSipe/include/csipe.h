@@ -87,6 +87,8 @@ typedef enum {
 	                          * after SFB_EV_CALL_VIDEO, only when it changes; at first it is taken to send */
 	SFB_EV_CALL_SPEAKER,     /* ptr = call of a conference, n1 = 0: n2 = audio source of who speaks, 0 = nobody;
 	                          * n1 = 1: n2 = video source of whose camera the server shows */
+	SFB_EV_CALL_RECORDING,   /* ptr = call, a = the file, n1 = 1 it is being recorded / 0 no more,
+	                          * then b = why it could not go on, NULL if it was ended */
 #endif
 } sfb_event_kind;
 
@@ -265,6 +267,10 @@ void sfb_call_conference_video(sfb_client *c, void *call, bool camera);
 void sfb_call_add_person(sfb_client *c, void *call, const char *uri);
 void sfb_call_hangup(sfb_client *c, void *call);
 void sfb_call_mute(sfb_client *c, void *call, bool muted);
+/* Records an active call into a new WAV file: 16 kHz, we on the left, the others on the
+ * right. NULL ends it; the end of the call does too. SFB_EV_CALL_RECORDING tells.
+ * The other side is not told: that is up to the user. */
+void sfb_call_record(sfb_client *c, void *call, const char *path);
 
 /* Video (phase 3): H.264 access units in AVCC form (4-byte big-endian length
  * before each NAL unit), SPS/PPS in-band before key frames. */

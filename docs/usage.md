@@ -47,6 +47,16 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   a window of their own; the button in the call opens the chat beside it. In a
   conference everybody has a tile of the same size, with the photo or the camera,
   and whoever speaks has an orange frame. Your own camera is shown in a corner.
+- The round button beside the microphone records the call, a second click ends the
+  recording. If another person is added, the conference is recorded too, into a file of its
+  own. The recordings are listed under "Recordings" in the call log and in the "View" menu:
+  listen, open the folder, delete. A WAV file has you on the left channel and the others on
+  the right, about 230 MB an hour. The others are not told of the recording: tell them.
+- "Transcribe" beside a recording turns it into text on this computer, with the speech model
+  and the language of the voice input. The text shows the time and who spoke: you and the
+  other person, and in a conference the people by name, as far as the server told who was
+  speaking. It can be copied, and it is deleted together with the recording. The program
+  makes mistakes: check what matters by the sound.
 - The button above the chat list folds it to a narrow panel with photos. During a
   call, a conference or screen sharing it folds by itself and unfolds afterwards,
   unless you had folded it yourself.

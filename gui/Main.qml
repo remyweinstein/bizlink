@@ -67,6 +67,8 @@ ApplicationWindow {
     readonly property color glassEdge: dark ? Qt.rgba(1, 1, 1, 0.10) : wallpaperOn ? Qt.rgba(1, 1, 1, 0.55) : Qt.rgba(0, 0, 0, 0.08)
     readonly property int messageFont: Math.max(11, Math.min(20, Number(biz.settings.messageFont) || 13))
     function openSettings() { settingsDialog.open() }
+    function openRecordings() { recordingsDialog.open() }
+    RecordingsDialog { id: recordingsDialog }
     SettingsDialog { id: settingsDialog }
     // Install the newer release after asking; without auto-install, open the file.
     function installUpdate() {
@@ -204,6 +206,11 @@ ApplicationWindow {
                 Choice { text: qsTr("Dark"); key: "look"; value: "dark"; fallback: "system" }
             }
             MenuSeparator {}
+            Action {
+                objectName: "recordingsAction"; text: qsTr("Call recordings…")
+                enabled: win.signedIn
+                onTriggered: win.openRecordings()
+            }
             Action {
                 objectName: "settingsAction"; text: qsTr("Settings…")
                 shortcut: StandardKey.Preferences

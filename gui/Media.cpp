@@ -95,6 +95,7 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("Could not turn on video in the call"),
         QT_TR_NOOP("GStreamer: could not open the sound device"),
         QT_TR_NOOP("Meeting audio is unavailable"),
+        QT_TR_NOOP("The recording could not be written to the disk"),
         QT_TR_NOOP("The server does not allow computer audio in meetings you organize: AllowIPAudio is off in your Conferencing Policy. Ask the Skype administrators to turn it on. You can join the meeting by phone."),
         QT_TR_NOOP("The server does not allow computer audio in this meeting: AllowIPAudio is off in its organizer's Conferencing Policy. You can join the meeting by phone."),
         QT_TR_NOOP("(error 3110)"),
@@ -629,6 +630,7 @@ void Client::media(QString action,QString key)
             }
         }
         else if (action=="mute") calls["demo"]["muted"]=!calls["demo"]["muted"].toBool();
+        else if (action=="record") calls["demo"]["recording"]=!calls["demo"]["recording"].toBool();
         else if (action=="camera") calls["demo"]["camera"]=!calls["demo"]["camera"].toBool();
         else calls["demo"]={{"key","demo"},{"uri",key},{"state",4},{"screen",action=="share"},{"camera",action=="video"}};
         Q_EMIT peopleChanged();
@@ -768,6 +770,7 @@ void Client::mediaAction(QString action,QString key)
             sfb_call_hangup(client,ptr);
         }
         if (action=="mute") { c["muted"]=!c["muted"].toBool(); sfb_call_mute(client,ptr,c["muted"].toBool()); }
+        if (action=="record") record(key,!c.contains("recordFile"));
         if (action=="camera") {
             c["camera"]=!c["camera"].toBool();
             const bool conference=c["uri"].toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
@@ -794,6 +797,56 @@ void Client::mediaAction(QString action,QString key)
 #else
     warn(tr("Media are not available in this build."));
 #endif
+}
+
+void Client::record(const QString &key,bool on)
+{
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+    auto &c=calls[key];
+    const auto ptr=reinterpret_cast<void*>(key.toULongLong(nullptr,16));
+    if (!on) {
+        c.remove("recordOn");
+        sfb_call_record(client,ptr,nullptr);
+        return;
+    }
+    if (c.value("state").toInt()!=SFB_CALL_ACTIVE || c.value("screen").toBool()) return;
+    const auto who=c.value("person",c.value("chat",c.value("uri"))).toString();
+    const auto file=recorded.prepare(who,personFor(who).value("title").toString(),
+        c.value("uri").toString().contains(";opaque=app:conf:",Qt::CaseInsensitive));
+    if (file.isEmpty()) { warn(tr("Could not create the folder for recordings.")); return; }
+    c["recordOn"]=true;
+    c["recordFile"]=file;   // SFB_EV_CALL_RECORDING says when it has begun
+    sfb_call_record(client,ptr,file.toUtf8());
+#else
+    Q_UNUSED(key) Q_UNUSED(on)
+#endif
+}
+
+QString Client::voiceOf(const QVariantMap &call,quint32 source) const
+{
+    const auto room=peers.constFind(call.value("chat",call.value("uri")).toString());
+    if (!source || room==peers.cend()) return {};
+    for (const auto &row:attendees(*room)) {
+        const auto who=row.toMap();
+        if (who["audioId"].toUInt()==source) return who["me"].toBool()?QString():who["title"].toString();
+    }
+    return {};
+}
+
+void Client::noteVoice(QVariantMap &call)
+{
+    if (!call.value("recording").toBool()) return;
+    const auto source=call.value("speaker").toUInt();
+    auto voices=call.value("voices").toList();
+    voices.append(QVariantMap{{"at",QDateTime::currentMSecsSinceEpoch()-call.value("recordBegan").toLongLong()},
+        {"id",source},{"who",voiceOf(call,source)}});
+    call["voices"]=voices;
+}
+
+void Client::deleteRecording(QString file)
+{
+    for (const auto &call:calls) if (call.value("recordFile")==file) return;
+    if (!recorded.remove(file)) warn(tr("Could not delete the recording."));
 }
 
 void Client::handleMedia(const sfb_event &e)
@@ -874,6 +927,39 @@ void Client::handleMedia(const sfb_event &e)
         video(e.ptr,!e.n1?0:c["camera"].toBool()?2:1);
         return;
     }
+    if (e.kind==SFB_EV_CALL_RECORDING) {
+        const auto file=QString::fromUtf8(e.a), why=nativeText(QString::fromUtf8(e.b));
+        recorded.forget(file);   // if there is no such file
+        if (calls.contains(key)) {
+            auto &c=calls[key];
+            const bool was=c.value("recording").toBool();
+            c["recording"]=bool(e.n1);
+            if (e.n1) {
+                c["recordBegan"]=QDateTime::currentMSecsSinceEpoch();
+                if (c.value("speaker").toUInt()) noteVoice(c);
+            } else {
+                // The list of the people may have come after somebody began to speak.
+                auto voices=c.take("voices").toList();
+                for (auto &row:voices) {
+                    auto voice=row.toMap();
+                    const auto id=voice.take("id").toUInt();
+                    if (voice["who"].toString().isEmpty()) voice["who"]=voiceOf(c,id);
+                    row=voice;
+                }
+                recorded.setVoices(file,voices);
+                c.remove("recordFile");
+                const auto thread=c.value("chat",c.value("uri")).toString();
+                if (was && !thread.isEmpty()) append(thread,"The call was recorded",false,{},"notice",{{"recording",true}});
+            }
+        }
+        if (!why.isEmpty()) {
+            if (calls.contains(key)) calls[key].remove("recordOn");
+            warn(tr("The call is not being recorded: %1").arg(why));
+        }
+        recorded.refresh();
+        Q_EMIT peopleChanged();
+        return;
+    }
     if (e.kind==SFB_EV_CALL_CAMERA) {
         if (!calls.contains(key)) return;
         calls[key]["cameraOff"]=!e.n1;
@@ -882,7 +968,10 @@ void Client::handleMedia(const sfb_event &e)
         return;
     }
     if (e.kind==SFB_EV_CALL_SPEAKER) {
-        if (calls.contains(key)) calls[key][e.n1?"videoSource":"speaker"]=quint32(e.n2);
+        if (calls.contains(key)) {
+            calls[key][e.n1?"videoSource":"speaker"]=quint32(e.n2);
+            if (!e.n1) noteVoice(calls[key]);
+        }
         return;
     }
     if (e.kind==SFB_EV_CALL_CONTROL) {
@@ -972,6 +1061,8 @@ void Client::handleMedia(const sfb_event &e)
         if (c["screen"].toBool()) video(e.ptr,c["incoming"].toBool()?1:3);
         if (c["camera"].toBool()) video(e.ptr,2);
         watchCameras();
+        // it replaces a call that was being recorded
+        if (c.value("recordOn").toBool() && !c.contains("recordFile")) record(key,true);
     }
     if (e.n1==6) warn(QString::fromUtf8(e.b));
     if (e.n1==5) {
@@ -979,7 +1070,10 @@ void Client::handleMedia(const sfb_event &e)
         const auto room=c.value("chat").toString();
         const bool conferenceAudio=c["uri"].toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
         if (!conferenceAudio)   // the call that replaces this one keeps its muted microphone
-            for (auto &call:calls) if (call.value("joining").toBool()) call["muted"]=c.value("muted");
+            for (auto &call:calls) if (call.value("joining").toBool()) {
+                call["muted"]=c.value("muted");
+                if (c.value("recordOn").toBool()) call["recordOn"]=true;   // and is recorded, if this one was
+            }
         if ((!room.isEmpty() || c.value("awaitingRoom").toBool() || c.value("joining").toBool()) && !c.value("inMeeting").toBool()
             && conferenceAudio && !c.value("started").toLongLong()) {
             // Refused conversation audio: the person is being called directly instead.

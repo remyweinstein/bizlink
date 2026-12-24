@@ -122,6 +122,7 @@ void Client::reset(bool keepLog)
     asleep = wasOnline = idleAway = false;
     attempts = 0;
     historyFile.clear();
+    recorded.setFolder({});
     OPENSSL_cleanse(credential.data(), credential.size());
     credential.clear();
     kerberos = false;

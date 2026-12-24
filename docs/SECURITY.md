@@ -56,6 +56,8 @@ Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
   pictures, sound and video; for anything else it shows the folder.
 - Another person can control your screen only while you share it over RDP and after you
   press "Allow". You can take the control back at any time. The clipboard and disks are not shared.
+- A call is recorded only after you press the record button. The recording is not sent
+  anywhere, and it is turned into text on the computer, when you ask for it. **BizLink does not tell the other people about it**: that is up to you.
 - Voice input is recognized on the computer. The recording stays in memory until it is
   recognized, is not written to disk and is not sent anywhere.
 - Links open in your browser, and only when you click them.
@@ -67,6 +69,7 @@ Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
 | Last 200 messages of each chat, 500 calls | `History` in the data folder | Not encrypted; the file is readable by its owner only (macOS, Linux) |
 | Pictures you pasted into chats | `Sent` in the data folder | Not encrypted, not deleted automatically |
 | Received files | The folder you chose, or Downloads | Ordinary files |
+| Calls you recorded, and their text | `Recordings` in the data folder | Not encrypted, not deleted automatically; readable by their owner only (macOS, Linux) |
 | Speech model, if you downloaded it | `Speech` in the data folder | An ordinary file without your data |
 | Photos of contacts | The cache folder of the system | Not encrypted |
 | Protocol log, on by default on macOS and Windows | `~/Library/Logs/BizLink`, `%LOCALAPPDATA%\BizLink\Logs` | Not encrypted; the password and the NTLM session key are not written |

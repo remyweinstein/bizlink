@@ -19,6 +19,7 @@
 #include "sfb-private.h"
 #include "sfb-audio.h"
 #include "sfb-g722.h"
+#include "sfb-record.h"
 #include "sipe-appshare.h"
 
 #include <agent.h>
@@ -120,6 +121,7 @@ struct rtp {
 	gchar *cname;
 	struct sfb_audio *audio;
 	unsigned audio_rate;       /* device rate: 16000 for G.722, else 8000 */
+	struct sfb_record *record; /* of the call, while it is being recorded */
 	sfb_g722_state g722_enc, g722_dec;
 	int16_t up_last;           /* last 8 kHz sample, for 8 -> 16 kHz interpolation */
 	guint64 rx_packets, rx_dropped;
@@ -235,6 +237,9 @@ struct sipe_backend_media {
 	gboolean ending;
 	gboolean ended_emitted;
 	gboolean muted;
+	struct sfb_record *record;
+	struct record_watch *record_watch;
+	gchar *record_path;
 	gboolean waits;            /* a direct call is still heard instead of this one */
 	gchar *cname;
 	GList *streams;            /* struct sipe_backend_media_stream* */
@@ -368,8 +373,39 @@ static struct sipe_backend_media_stream *stream_by_uid(guint uid)
 /* UI events                                                           */
 /* ------------------------------------------------------------------ */
 
+/* what a recording needs to tell of its failure */
+struct record_watch { sfb_client *client; struct sipe_media_call *call; gchar *path; };
+
+static void record_watch_free(struct record_watch *w)
+{
+	g_free(w->path);
+	g_free(w);
+}
+
+/* why: it could not go on, NULL = ended by the user or with the call */
+static void record_end(struct sipe_backend_media *m, const gchar *why)
+{
+	if (!m->record) return;
+	for (GList *l = m->streams; l; l = l->next) {
+		struct sipe_backend_media_stream *s = l->data;
+		if (!s->rtp) continue;
+		g_mutex_lock(&s->rtp->lock);
+		s->rtp->record = NULL;
+		g_mutex_unlock(&s->rtp->lock);
+	}
+	if (!sfb_record_close(m->record) && !why) why = "The recording could not be written to the disk";
+	m->record = NULL;
+	struct record_watch *w = m->record_watch;
+	m->record_watch = NULL;
+	dispatch_async(sfb_queue(), ^{ record_watch_free(w); });   /* record_failed() may be waiting before it */
+	SIPE_LOG_INFO("media: recording ended%s%s", why ? ": " : "", why ? why : "");
+	sfb_emit(m->client, SFB_EV_CALL_RECORDING, m->record_path, why, NULL, NULL, 0, 0, m->call);
+	g_clear_pointer(&m->record_path, g_free);
+}
+
 static void call_event(struct sipe_backend_media *m, sfb_call_state state, const gchar *msg)
 {
+	if (state == SFB_CALL_ENDED) record_end(m, NULL);   /* the file is whole before the call is gone */
 	if (m->no_ui && !m->share) return;
 	if (state == SFB_CALL_ENDED) {
 		if (m->ended_emitted) return;
@@ -1031,6 +1067,8 @@ static void rtp_capture_cb(void *ctx, const int16_t *pcm, size_t samples)
 		return;
 	}
 
+	sfb_record_feed(r->record, SFB_RECORD_US, pcm, samples, (unsigned) samples * 50);
+
 	buf[0] = 0x80;
 	buf[1] = (guint8) (r->pt & 0x7f) | (r->packets == 0 ? 0x80 : 0); /* marker on first */
 	buf[2] = r->seq >> 8; buf[3] = r->seq & 0xff;
@@ -1197,6 +1235,7 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 		for (int i = 0; i < samples; i++)
 			pcm[i] = pt == 0 ? sfb_g711_ulaw_decode(buf[off + i])
 					 : sfb_g711_alaw_decode(buf[off + i]);
+		if (!r->held) sfb_record_feed(r->record, SFB_RECORD_THEM, pcm, (size_t) samples, 8000);
 		if (!r->held && r->audio) {
 			if (r->audio_rate == 16000) {
 				upsample(&r->up_last, pcm, (size_t) samples, conv);
@@ -1207,6 +1246,7 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 		}
 	} else if (pt == 9) {
 		size_t n = sfb_g722_decode(&r->g722_dec, pcm, buf + off, (size_t) samples);
+		if (!r->held) sfb_record_feed(r->record, SFB_RECORD_THEM, pcm, n, 16000);
 		if (!r->held && r->audio) {
 			if (r->audio_rate == 16000) {
 				sfb_audio_play(r->audio, pcm, n);
@@ -1436,6 +1476,7 @@ static void maybe_start_audio(struct sipe_backend_media_stream *s)
 	g_mutex_lock(&s->rtp->lock);
 	s->rtp->audio = a;
 	s->rtp->audio_rate = rate;
+	s->rtp->record = m->record;   /* the audio line can be made anew in a call */
 	g_mutex_unlock(&s->rtp->lock);
 	SIPE_LOG_INFO("media: audio started, pt %d, %u Hz", s->rtp->pt, rate);
 	call_event(m, SFB_CALL_ACTIVE, NULL);
@@ -1973,6 +2014,7 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 		g_mutex_lock(&s->rtp->lock);
 		struct sfb_audio *a = s->rtp->audio;
 		s->rtp->audio = NULL;
+		s->rtp->record = NULL;
 		g_mutex_unlock(&s->rtp->lock);
 		if (sfb_audio_underruns(a)) media_log("audio: %u playback underruns (late or lost packets)", sfb_audio_underruns(a));
 		sfb_audio_stop(a);   /* drains the send queue */
@@ -2970,5 +3012,52 @@ void sfb_call_mute(sfb_client *c, void *call, bool muted)
 				g_mutex_unlock(&s->rtp->lock);
 			}
 		}
+	});
+}
+
+/* the thread of the recording: the disk is full, for example */
+static void record_failed(void *ctx)
+{
+	struct record_watch *w = ctx;
+	dispatch_async(sfb_queue(), ^{
+		if (media_alive(w->client, w->call) && w->call->backend_private &&
+		    sipe_strequal(w->call->backend_private->record_path, w->path))
+			record_end(w->call->backend_private, "The recording could not be written to the disk");
+	});
+}
+
+void sfb_call_record(sfb_client *c, void *call, const char *path)
+{
+	if (!c) return;
+	gchar *file = g_strdup(path);
+	dispatch_async(sfb_queue(), ^{
+		struct sipe_media_call *mc = call;
+		struct sipe_backend_media *m = c->valid && media_alive(c, mc) ? mc->backend_private : NULL;
+		if (!m || m->ending || m->ended_emitted) { g_free(file); return; }
+		if (!file) { record_end(m, NULL); return; }
+		if (m->record) { g_free(file); return; }
+		gchar *err = NULL;
+		struct record_watch *w = g_new0(struct record_watch, 1);
+		w->client = c; w->call = mc; w->path = g_strdup(file);
+		m->record = sfb_record_open(file, NULL, record_failed, w, &err);
+		if (!m->record) {
+			SIPE_LOG_WARNING("media: no recording: %s", err);
+			sfb_emit(c, SFB_EV_CALL_RECORDING, file, err, NULL, NULL, 0, 0, mc);
+			record_watch_free(w);
+			g_free(err);
+			g_free(file);
+			return;
+		}
+		m->record_path = file;
+		m->record_watch = w;
+		for (GList *l = m->streams; l; l = l->next) {
+			struct sipe_backend_media_stream *s = l->data;
+			if (s->type != SIPE_MEDIA_AUDIO || !s->rtp) continue;
+			g_mutex_lock(&s->rtp->lock);
+			s->rtp->record = m->record;
+			g_mutex_unlock(&s->rtp->lock);
+		}
+		SIPE_LOG_INFO_NOFORMAT("media: recording started");
+		sfb_emit(c, SFB_EV_CALL_RECORDING, file, NULL, NULL, NULL, 1, 0, mc);
 	});
 }

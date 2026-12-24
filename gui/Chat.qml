@@ -278,7 +278,12 @@ ColumnLayout {
             Row {
                 visible:!!row.m.notice; anchors.horizontalCenter:parent.horizontalCenter; y:bubble.y; spacing:7
                 Glyph { name:"info"; width:11; height:13; tint:win.sub }
-                Caption { text:biz.shown(row.m.text); font.pixelSize:10; color:row.m.receipt==="error"?"#ec4646":win.sub; width:Math.min(implicitWidth,row.width-100) }
+                Caption {
+                    objectName:"notice"+row.rowIndex
+                    text:biz.shown(row.m.text); font.pixelSize:10; color:row.m.receipt==="error"?"#ec4646":row.m.recording?win.blue:win.sub; width:Math.min(implicitWidth,row.width-100)
+                    HoverHandler { enabled:!!row.m.recording; cursorShape:Qt.PointingHandCursor }
+                    TapHandler { enabled:!!row.m.recording; onTapped:win.openRecordings() }
+                }
                 Caption { text:row.m.time; font.pixelSize:10; color:win.muted }
             }
             HoverHandler { id:over }

@@ -46,6 +46,26 @@ double loudnessOf(const float *sound, size_t count)
 }
 }
 
+#ifdef BIZLINK_DICTATION
+whisper_context *loadSpeechModel(const QString &file)
+{
+    // Read here, not by whisper: it opens files by a name in the ANSI code page on Windows.
+    QFile model(file);
+    if (!model.open(QIODevice::ReadOnly)) return nullptr;
+    // whisper.cpp looks at it only after it has set up the graphics card, which takes seconds.
+    if (model.peek(4) != "lmgg") return nullptr;
+    whisper_model_loader loader{};
+    loader.context = &model;
+    loader.read = [](void *from, void *to, size_t size) {
+        const auto got = static_cast<QFile *>(from)->read(static_cast<char *>(to), qint64(size));
+        return got > 0 ? size_t(got) : size_t(0);
+    };
+    loader.eof = [](void *from) { return static_cast<QFile *>(from)->atEnd(); };
+    loader.close = [](void *) {};
+    return whisper_init_with_params(&loader, whisper_context_default_params());
+}
+#endif
+
 // Filled on the thread of the sound device.
 struct Dictation::Capture {
     QMutex lock;
@@ -76,20 +96,7 @@ struct Dictation::Engine {
     {
         if (context && loaded == file) return true;
         unload();
-        // Read here, not by whisper: it opens files by a name in the ANSI code page on Windows.
-        QFile model(file);
-        if (!model.open(QIODevice::ReadOnly)) return false;
-        // whisper.cpp looks at it only after it has set up the graphics card, which takes seconds.
-        if (model.peek(4) != "lmgg") return false;
-        whisper_model_loader loader{};
-        loader.context = &model;
-        loader.read = [](void *from, void *to, size_t size) {
-            const auto got = static_cast<QFile *>(from)->read(static_cast<char *>(to), qint64(size));
-            return got > 0 ? size_t(got) : size_t(0);
-        };
-        loader.eof = [](void *from) { return static_cast<QFile *>(from)->atEnd(); };
-        loader.close = [](void *) {};
-        context = whisper_init_with_params(&loader, whisper_context_default_params());
+        context = loadSpeechModel(file);
         if (context) loaded = file;
         return context != nullptr;
     }
@@ -217,6 +224,11 @@ void Dictation::setAnyLanguage(bool on)
     Q_EMIT changed();
 }
 
+QString Dictation::tongue(const QString &interfaceLanguage) const
+{
+    return anyLanguage() ? QStringLiteral("auto") : interfaceLanguage.section('_', 0, 0);
+}
+
 int Dictation::seconds() const { return int(heardSamples / rate); }
 
 void Dictation::set(const QString &state, const QString &error)
@@ -235,7 +247,7 @@ void Dictation::start(const QString &to, const QString &interfaceLanguage)
 {
     if (status != "idle" || !available() || !installed()) return;
     target = to;
-    language = anyLanguage() ? QStringLiteral("auto") : interfaceLanguage.section('_', 0, 0);
+    language = tongue(interfaceLanguage);
     heardSamples = 0;
     silentTicks = 0;
     loudness = 0;

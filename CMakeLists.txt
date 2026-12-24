@@ -79,6 +79,13 @@ if(BUILD_TESTING)
     add_test(NAME credentials COMMAND CredentialsTest)
     set_tests_properties(credentials PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
 
+    # The recording of calls belongs to the media backends, which the core has none of.
+    add_executable(RecordTest portable/record-test.c Sources/CSipe/backend/sfb-record.c)
+    target_include_directories(RecordTest PRIVATE Sources/CSipe/backend)
+    target_link_libraries(RecordTest PRIVATE PkgConfig::DEPS)
+    add_test(NAME call-record COMMAND RecordTest)
+    set_tests_properties(call-record PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
+
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     foreach(scenario IN ITEMS demo readonly outbound)
         add_test(NAME cli-${scenario} COMMAND ${Python3_EXECUTABLE}

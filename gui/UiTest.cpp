@@ -1344,6 +1344,189 @@ private Q_SLOTS:
         QSettings().remove("notifySound");
     }
 
+    void recordingsAreKept()
+    {
+        QTemporaryDir place;
+        Recordings list;
+        QVERIFY(list.prepare("anna@example.org","Анна").isEmpty());   // nobody is signed in
+        list.setFolder(place.path()+"/calls");
+        const auto at=QDateTime(QDate(2026,12,24),QTime(15,30));
+        const auto write=[](const QString &file,int seconds) {
+            QFile wav(file);
+            return wav.open(QIODevice::WriteOnly) && wav.write(QByteArray(44+seconds*64000,'\0'))>0;
+        };
+        const auto first=list.prepare("anna@example.org","Анна: ../План?",false,at);
+        QCOMPARE(QFileInfo(first).absolutePath(),QDir(list.folder()).absolutePath());
+        QCOMPARE(QFileInfo(first).fileName(),QString("2026-12-24 15-30-00 Анна_ ___План_.wav"));
+        QVERIFY(write(first,65));
+        // The same moment and person: another file.
+        const auto second=list.prepare("anna@example.org","Анна: ../План?",false,at);
+        QVERIFY(second!=first);
+        list.forget(second);   // it did not begin
+        const auto third=list.prepare("oleg@example.org","Олег",false,at.addSecs(3600));
+        QVERIFY(write(third,1));
+        list.refresh();
+        QCOMPARE(list.items().size(),2);
+        QCOMPARE(list.items().at(0).toMap()["title"].toString(),QString("Олег"));
+        QCOMPARE(list.items().at(1).toMap()["title"].toString(),QString("Анна: ../План?"));
+        QCOMPARE(list.items().at(1).toMap()["seconds"].toInt(),65);
+        QCOMPARE(list.size(),qint64(88+66*64000));
+        // Nothing but the recordings can be deleted.
+        const auto other=place.path()+"/other.wav";
+        QVERIFY(write(other,1));
+        QVERIFY(!list.remove(other) && QFile::exists(other));
+        QVERIFY(list.remove(first));
+        QCOMPARE(QDir(list.folder()).entryList(QDir::Files).size(),2);   // the other sound and its note
+    }
+
+    // Where there is speech in a sound, and whose words these are.
+    void speechIsFound()
+    {
+        std::vector<float> loudness(1000,.001f);
+        const auto talk=[&](int from,int to) { std::fill(loudness.begin()+from,loudness.begin()+to,.1f); };
+        QVERIFY(Transcriber::speech(loudness,{}).empty());
+        QVERIFY(Transcriber::speech(std::vector<float>(100,0.f),{}).empty());
+        loudness[50]=.1f;            // a click
+        talk(100,120); talk(124,140);   // a breath between
+        talk(200,300);
+        auto found=Transcriber::speech(loudness,{});
+        QCOMPARE(int(found.size()),2);
+        QCOMPARE(found[0].from,97); QCOMPARE(found[0].to,143);
+        QCOMPARE(found[1].from,197); QCOMPARE(found[1].to,303);
+        // Another one begins to speak at once: cut at the quietest place near.
+        loudness[252]=.05f;
+        found=Transcriber::speech(loudness,{250});
+        QCOMPARE(int(found.size()),3);
+        QCOMPARE(found[1].to,252); QCOMPARE(found[2].from,252);
+        // A long talk goes in pieces, nothing is lost between them.
+        loudness.assign(2000,.1f);
+        for (int i=0;i<2000;i+=10) loudness[size_t(i)]=.001f;
+        found=Transcriber::speech(loudness,{});
+        QVERIFY(found.size()>=4);
+        for (size_t i=0;i<found.size();++i) {
+            QVERIFY(found[i].to-found[i].from<=600);
+            if (i) QCOMPARE(found[i].from,found[i-1].to);
+        }
+        QVERIFY(found.back().to>=1990);
+
+        const auto rows=Transcriber::joined({{0,2000,true,{},"Привет."},{9000,12000,true,{},"Начнём."},
+            {2500,4000,false,{},"Здравствуйте."},{4100,6000,false,{},"Я тут."},{6200,8000,false,{},"И я."}},
+            {{0,"Анна"},{6100,"Борис"},{8100,""}});
+        QCOMPARE(rows.size(),4);
+        QCOMPARE(rows[1].toMap()["text"].toString(),QString("Здравствуйте. Я тут."));
+        QCOMPARE(rows[1].toMap()["who"].toString(),QString("Анна"));
+        QCOMPARE(rows[2].toMap()["who"].toString(),QString("Борис"));
+        QVERIFY(rows[3].toMap()["mine"].toBool() && !rows[3].toMap().contains("who"));
+    }
+
+    // A recorded call with a real model, when they are given: a WAV file, 16 kHz stereo, and the folder of the models.
+    void transcription()
+    {
+        const auto wav=qEnvironmentVariable("BIZLINK_TEST_CALL"), models=qEnvironmentVariable("BIZLINK_TEST_MODELS");
+        if (!Dictation::available() || wav.isEmpty() || models.isEmpty()) QSKIP("BIZLINK_TEST_CALL and BIZLINK_TEST_MODELS are not set");
+        QTemporaryDir place;
+        Recordings list;
+        list.setFolder(place.path());
+        const auto file=list.prepare("room","Планёрка",true);
+        QVERIFY(QFile::copy(wav,file));
+        list.setVoices(file,QJsonDocument::fromJson(qgetenv("BIZLINK_TEST_VOICES")).array().toVariantList());
+        QSignalSpy done(&list,&Recordings::transcribed), steps(&list,&Recordings::progressed);
+        for (const auto *model:{"small","base"}) {
+            QElapsedTimer time; time.start();
+            list.transcribe(file,models+"/ggml-"+model+"-q5_1.bin","ru");
+            QTRY_VERIFY_WITH_TIMEOUT(list.working().isEmpty(),120000);
+            QCOMPARE(list.error(),QString());
+            QCOMPARE(done.count(),1);
+            done.clear();
+            qInfo("%s, %lld ms, %d steps\n%s",model,time.elapsed(),int(steps.count()),qPrintable(list.plainText(file)));
+            QVERIFY(list.text(file).size()>1);
+        }
+        // Cancelled: nothing comes, and the next one goes on.
+        list.transcribe(file,models+"/ggml-small-q5_1.bin","ru");
+        QTest::qWait(700);
+        list.cancel(file);
+        QVERIFY(list.working().isEmpty());
+        QTest::qWait(1500);
+        QCOMPARE(done.count(),0);
+        QVERIFY(list.remove(file));
+        QVERIFY(QDir(place.path()).entryList(QDir::Files).isEmpty());
+    }
+
+    void callIsRecorded()
+    {
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        const QByteArray peer="sip:anna@example.org";
+        const QByteArray audio="sip:me@example.org;gruu;opaque=app:conf:audio-video:id:rec";
+        auto *direct=reinterpret_cast<void *>(1);
+        auto *mcu=reinterpret_cast<void *>(2);
+        QTemporaryDir place;
+        Client client;
+        client.mode="online";
+        client.recorded.setFolder(place.path());
+        client.peers["anna@example.org"].name="Анна";
+        const auto call=[&](const QByteArray &who,int state,void *ptr) {
+            client.handleMedia({SFB_EV_CALL,who.constData(),nullptr,nullptr,nullptr,state,0,ptr});
+        };
+        const auto told=[&](const QString &file,int on,const char *why,void *ptr) {
+            const auto path=file.toUtf8();
+            client.handleMedia({SFB_EV_CALL_RECORDING,path.constData(),why,nullptr,nullptr,on,0,ptr});
+        };
+        call(peer,SFB_CALL_OUTGOING,direct);
+        client.record("1",true);   // not before somebody answers
+        QVERIFY(!client.calls["1"].contains("recordFile"));
+        call(peer,SFB_CALL_ACTIVE,direct);
+        client.record("1",true);
+        auto file=client.calls["1"]["recordFile"].toString();
+        QVERIFY(file.startsWith(place.path()) && file.endsWith("Анна.wav"));
+        // It could not begin: the user is told, nothing is left.
+        told(file,0,"No space left",direct);
+        QVERIFY(!client.calls["1"]["recording"].toBool() && !client.calls["1"].contains("recordOn"));
+        QVERIFY(client.error().contains("No space left"));
+        QVERIFY(QDir(place.path()).entryList(QDir::Files).isEmpty());
+        client.dismiss();
+        client.record("1",true);
+        file=client.calls["1"]["recordFile"].toString();
+        told(file,1,nullptr,direct);
+        QVERIFY(client.calls["1"]["recording"].toBool());
+        client.deleteRecording(file);   // not while it is being made
+        QVERIFY(client.error().isEmpty());
+        // A person is added: the conference goes on being recorded.
+        client.calls["1"]["adding"]=QStringList{"boris@example.org"};
+        call(audio,SFB_CALL_OUTGOING,mcu);
+        told(file,0,nullptr,direct);
+        QCOMPARE(client.messagesFor("anna@example.org").last().toMap()["text"].toString(),QString("The call was recorded"));
+        call(peer,SFB_CALL_ENDED,direct);
+        QVERIFY(!client.calls["2"].contains("recordFile"));
+        call(audio,SFB_CALL_ACTIVE,mcu);
+        QVERIFY(client.calls["2"].contains("recordFile"));
+        // Who speaks is kept with the recording, also when the list of the people comes later.
+        file=client.calls["2"]["recordFile"].toString();
+        QFile wav(file);
+        QVERIFY(wav.open(QIODevice::WriteOnly) && wav.write(QByteArray(64044,'\0'))==64044);
+        wav.close();
+        told(file,1,nullptr,mcu);
+        const auto speaks=[&](int source) { client.handleMedia({SFB_EV_CALL_SPEAKER,audio.constData(),nullptr,nullptr,nullptr,0,source,mcu}); };
+        speaks(7); speaks(0); speaks(9);
+        QCOMPARE(client.calls["2"]["voices"].toList().size(),3);
+        const auto room=client.calls["2"].value("chat",client.calls["2"]["uri"]).toString();
+        client.peers[room].attendees["anna@example.org"].audioId=7;
+        client.peers[room].attendees["boris@example.org"]={"Борис",true,false,9,0};
+        told(file,0,nullptr,mcu);
+        const auto voices=Recordings::note(file)["voices"].toArray();
+        QCOMPARE(voices.size(),3);
+        QCOMPARE(voices.at(0).toObject()["who"].toString(),QString("Анна"));
+        QCOMPARE(voices.at(1).toObject()["who"].toString(),QString());
+        QCOMPARE(voices.at(2).toObject()["who"].toString(),QString("Борис"));
+        QVERIFY(Recordings::note(file)["group"].toBool());
+        call(audio,SFB_CALL_ACTIVE,mcu);
+        // Stopped by the user: it does not begin again by itself.
+        client.record("2",false);
+        told(client.calls["2"]["recordFile"].toString(),0,nullptr,mcu);
+        call(audio,SFB_CALL_ACTIVE,mcu);
+        QVERIFY(!client.calls["2"].contains("recordFile"));
+#endif
+    }
+
     void notificationsAndFiles()
     {
         QTemporaryDir dir;
@@ -2869,6 +3052,89 @@ private Q_SLOTS:
         QTRY_VERIFY(callItem("muteCall")->isEnabled());
         clickCall("muteCall");
         QTRY_VERIFY(client.calls["demo"]["muted"].toBool());
+        {
+            // The first recording asks, the next ones do not.
+            const auto shown=[&](const char *name) { auto *popup=window->findChild<QObject*>(name); return popup && popup->property("visible").toBool(); };
+            const auto inPopup=[&](const QString &name) {
+                std::function<QQuickItem*(QQuickItem*)> find=[&](QQuickItem *node)->QQuickItem* {
+                    if (node->objectName()==name && node->isVisible()) return node;
+                    for (auto child:node->childItems()) if (auto match=find(child)) return match;
+                    return nullptr;
+                };
+                return find(window->contentItem()->parentItem()?window->contentItem()->parentItem():window->contentItem());
+            };
+            client.setting("recordingExplained",false);
+            click(callItem("recordCall"));
+            QTRY_VERIFY(shown("recordConsent"));
+            QVERIFY(!client.calls["demo"]["recording"].toBool());
+            capture("record-consent");
+            QTRY_VERIFY(inPopup("recordAgree"));
+            click(inPopup("recordAgree"));
+            QTRY_VERIFY(client.calls["demo"]["recording"].toBool());
+            QTRY_VERIFY(!shown("recordConsent") && callItem("recordingMark")->isVisible());
+            QVERIFY(callItem("callStatus")->property("text").toString().contains("идёт запись"));
+            QTest::qWait(300);
+            capture("record-call");
+            click(callItem("recordCall"));
+            QTRY_VERIFY(!client.calls["demo"]["recording"].toBool());
+            click(callItem("recordCall"));
+            QTRY_VERIFY(client.calls["demo"]["recording"].toBool());
+            click(callItem("recordCall"));
+
+            // The panel: the list, and a deletion that asks.
+            QTemporaryDir place;
+            client.recorded.setFolder(place.path());
+            QVERIFY(QMetaObject::invokeMethod(window,"openRecordings"));
+            QTRY_VERIFY(inPopup("recordingsEmpty"));
+            for (const auto &who:{QStringLiteral("Анна Волкова"),QStringLiteral("Совещание по проекту")}) {
+                QFile wav(client.recorded.prepare("anna@example.org",who));
+                QVERIFY(wav.open(QIODevice::WriteOnly) && wav.write(QByteArray(44+75*64000,'\0'))>0);
+            }
+            client.recorded.refresh();
+            QTRY_VERIFY(inPopup("recordingDelete1"));
+            QVERIFY(inPopup("recordingInfo0")->property("text").toString().contains("1:15"));
+            QTest::qWait(200);
+            click(inPopup("recordingDelete1"));
+            QTRY_VERIFY(inPopup("recordingConfirm1"));
+            QCOMPARE(client.recorded.items().size(),2);
+            capture("recordings");
+            click(inPopup("recordingConfirm1"));
+            QTRY_COMPARE(client.recorded.items().size(),1);
+            if (Dictation::available()) {
+                // Without a speech model it offers to download one.
+                QTRY_VERIFY(inPopup("recordingTranscribe0"));
+                click(inPopup("recordingTranscribe0"));
+                QTRY_VERIFY(inPopup("modelNeeded") && inPopup("modelDownload"));
+                QVERIFY(client.recorded.working().isEmpty());
+                capture("recording-model");
+            }
+            {
+                // The text: who, when, what.
+                const auto file=client.recorded.items().first().toMap()["file"].toString();
+                auto note=Recordings::note(file);
+                note["group"]=true;
+                note["lines"]=QJsonArray{
+                    QJsonObject{{"at",1000},{"mine",true},{"text","Добрый день, коллеги. Начнём с плана поставок на январь."}},
+                    QJsonObject{{"at",7400},{"mine",false},{"who","Анна Волкова"},{"text","Здравствуйте. Склад готов принять двенадцать тысяч коробок до десятого числа, если перевозчик подтвердит машины. Договор пришлю завтра утром."}},
+                    QJsonObject{{"at",3725000},{"mine",false},{"text","Тогда я проверю цены."}}};
+                QVERIFY(Recordings::write(file,note));
+                client.recorded.refresh();
+                QTRY_VERIFY(inPopup("recordingText0"));
+                click(inPopup("recordingText0"));
+                QTRY_VERIFY(inPopup("transcriptCopy") && inPopup("lineText2"));
+                QCOMPARE(inPopup("lineWho1")->property("text").toString(),QString("Анна Волкова"));
+                capture("recording-text");
+                click(inPopup("transcriptCopy"));
+                QCOMPARE(QGuiApplication::clipboard()->text(),client.recorded.plainText(file));
+                QVERIFY(client.recorded.plainText(file).contains("[1:02:05] Участник: Тогда я проверю цены."));
+                click(inPopup("transcriptBack"));
+                QTRY_VERIFY(inPopup("recordingText0"));
+            }
+            QTRY_VERIFY(inPopup("recordingsClose"));
+            click(inPopup("recordingsClose"));
+            QTRY_VERIFY(!shown("recordings"));
+            client.recorded.setFolder({});
+        }
         QTRY_VERIFY(callItem("callStatus")->property("text").toString().contains("микрофон выключен"));
         {
             // Our screen over RDP: the bar says that somebody asks and controls, and takes it back.

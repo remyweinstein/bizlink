@@ -12,6 +12,7 @@ struct sfb_client { struct sipe_core_public *public; /* and more */ };
 
 static sfb_client *client;
 static gboolean refuse, leave, camera, follow, cross, theirs;
+static gchar *recording;
 static struct sipe_media_call *meeting;
 static void *direct;
 
@@ -85,6 +86,13 @@ static void answered(struct sipe_media_call *call, gboolean conference)
 	}
 	sipe_backend_media_accept(call->backend_private, FALSE);
 	if (follow) return;   /* the other side adds */
+	if (recording) {
+		sfb_call_record(client, call, "/nonexistent/call.wav");
+		sfb_call_record(client, call, recording);
+		sfb_call_record(client, call, recording);   /* it is on already */
+		later(600, ^{ sfb_call_hangup(client, call); });
+		return;
+	}
 	if (cross || theirs) {
 		struct sipe_media_stream *stream = sipe_core_media_get_stream_by_id(call, "audio");
 		SIPE_MEDIA_STREAM_PRIVATE->established = TRUE;   /* as if ICE had connected */
@@ -130,6 +138,7 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 	case SFB_EV_CALL: {
 		gboolean conference = strstr(ev->a, "app:conf:audio-video") != NULL;
 		printf("CALL %s %d\n", conference ? "conference" : ev->a, (int) ev->n1);
+		if (recording && ev->n1 == SFB_CALL_ENDED) finish();
 		if (ev->n1 == SFB_CALL_OUTGOING) {
 			if (!conference) direct = call;
 			later(50, ^{ answered(call, conference); });
@@ -138,6 +147,18 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 	}
 	case SFB_EV_ASK:
 		sfb_ask_reply(client, ev->ptr, true);
+		break;
+	case SFB_EV_CALL_RECORDING:
+		printf("RECORDING %d %s\n", (int) ev->n1, ev->b ? "failed" : "well");
+		if (!ev->n1 && !ev->b) {   /* the file is whole by now */
+			gchar *wav = NULL;
+			gsize size = 0;
+			g_assert_true(g_file_get_contents(recording, &wav, &size, NULL));
+			g_assert_cmpuint(size, >=, 44);
+			g_assert_cmpint(memcmp(wav, "RIFF", 4), ==, 0);
+			g_free(wav);
+			remove(recording);
+		}
 		break;
 	case SFB_EV_CALL_CAMERA:
 		printf("CAMERA %d\n", (int) ev->n1);
@@ -185,6 +206,8 @@ int main(int argc, char **argv)
 	cross = g_str_has_prefix(argv[2], "cross");
 	theirs = g_str_equal(argv[2], "theirs");
 	camera = g_str_has_prefix(argv[2], "camera");
+	if (g_str_equal(argv[2], "record"))
+		recording = g_strdup_printf("%s/bizlink-call-%u.wav", g_get_tmp_dir(), g_random_int());
 	const sfb_config config = {
 		.signin = "test@example.org", .server = "127.0.0.1", .port = argv[1], .password = "smoke",
 		.transport = SFB_TRANSPORT_TCP, .auth = SFB_AUTH_NTLM,

@@ -23,7 +23,7 @@ add_library(qt_sipe STATIC ${src}
     ../vendor/sipe/src/core/sdpmsg.c ../vendor/sipe/src/core/sipe-msrtp.c
     ../Sources/CSipe/backend/sfb-media.c ../Sources/CSipe/backend/sfb-appshare.c
     ../Sources/CSipe/backend/sfb-ft.c ../Sources/CSipe/backend/sfb-g722.c
-    ../Sources/CSipe/backend/sfb-audio.c gstreamer/channel.c gstreamer/media-queue.c gstreamer/devices.c gstreamer/hands.c)
+    ../Sources/CSipe/backend/sfb-audio.c ../Sources/CSipe/backend/sfb-record.c gstreamer/channel.c gstreamer/media-queue.c gstreamer/devices.c gstreamer/hands.c)
 target_compile_definitions(qt_sipe PUBLIC SFB_PORTABLE SFB_QT_MEDIA PRIVATE HAVE_CONFIG_H)
 target_include_directories(qt_sipe PUBLIC ../Sources/CSipe/include
     PRIVATE gstreamer ../Sources/CSipe/config ../Sources/CSipe/backend ../vendor/sipe/src/api ../vendor/sipe/src/core)

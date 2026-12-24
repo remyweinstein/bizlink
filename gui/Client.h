@@ -1,6 +1,7 @@
 // GPLv2+
 #pragma once
 #include "csipe.h"
+#include "Recordings.h"
 #include "Organization.h"
 #include <QObject>
 #include <QMap>
@@ -36,6 +37,7 @@ class Client final : public QObject {
     Q_PROPERTY(QVariantMap staff READ organizationInfo NOTIFY organizationChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QStringList log READ log NOTIFY logChanged)
+    Q_PROPERTY(Recordings *recordings READ recordings CONSTANT)
 public:
     Client();
     ~Client() override;
@@ -76,6 +78,8 @@ public:
     QVariantMap data() const;
     QVariantMap settings() const;
     QStringList log() const { return journal; }
+    Recordings *recordings() { return &recorded; }
+    Q_INVOKABLE void deleteRecording(QString file);
     Q_INVOKABLE void setting(QString key, QVariant value);
     Q_INVOKABLE void status(int activity, QString note);
     Q_INVOKABLE void contact(QString action, QString id, QString group);
@@ -240,6 +244,11 @@ private:
     QString screensState, screensError;
     QMap<QString, QString> calendarTitles, conferenceTopics;
     QMap<QString, QVariantMap> calls, transfers;
+    Recordings recorded;
+    void record(const QString &key, bool on);
+    // Whose sound of the conference this is, for the text of the recording. Not mine.
+    QString voiceOf(const QVariantMap &call, quint32 source) const;
+    void noteVoice(QVariantMap &call);
     qint64 transferSerial = 0;
     QMap<QString,void *> requests;
     QStringList journal;

@@ -777,7 +777,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     }
     case SFB_EV_CALL: case SFB_EV_CALL_ADDING: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
-    case SFB_EV_CALL_CONTROL: case SFB_EV_CALL_SPEAKER: case SFB_EV_CALL_CAMERA: handleMedia(e); break;
+    case SFB_EV_CALL_CONTROL: case SFB_EV_CALL_SPEAKER: case SFB_EV_CALL_CAMERA: case SFB_EV_CALL_RECORDING: handleMedia(e); break;
     default: return;
     }
     if (!refresh.isActive()) refresh.start(50);
@@ -841,6 +841,7 @@ const StoredText storedTexts[]={
     {QT_TR_NOOP("Outgoing call"),"\u0418\u0441\u0445\u043e\u0434\u044f\u0449\u0438\u0439 \u0437\u0432\u043e\u043d\u043e\u043a"},
     {QT_TR_NOOP("Missed call"),"\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043d\u044b\u0439 \u0437\u0432\u043e\u043d\u043e\u043a"},
     {QT_TR_NOOP("The call did not take place"),"\u0417\u0432\u043e\u043d\u043e\u043a \u043d\u0435 \u0441\u043e\u0441\u0442\u043e\u044f\u043b\u0441\u044f"},
+    {QT_TR_NOOP("The call was recorded"),"The call was recorded"},
 };
 // Followed by a duration or a file name.
 const StoredText storedPrefixes[]={
@@ -902,6 +903,7 @@ void Client::loadHistory()
     const QString dir=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/History";
     QDir().mkpath(dir);
     historyFile=dir+"/"+hashOf(user)+".json";
+    recorded.setFolder(QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/Recordings/"+hashOf(user));
     QFile file(historyFile);
     if (!file.open(QIODevice::ReadOnly)) return;
     auto data=QJsonDocument::fromJson(file.readAll());
