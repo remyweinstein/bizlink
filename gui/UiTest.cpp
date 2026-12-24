@@ -1983,7 +1983,7 @@ private Q_SLOTS:
         for (size_t i=0;i<tone.size();++i) tone[i]=.2f*float(std::sin(double(i)*.2));
         dictation.recognize(tone);
         QCOMPARE(dictation.state(),QString("recognizing"));
-        QTRY_VERIFY(dictation.error().contains("прочитать модель"));
+        QTRY_VERIFY_WITH_TIMEOUT(dictation.error().contains("прочитать модель"),30000);
         dictation.dismiss();
 
         // No voice input during a call.

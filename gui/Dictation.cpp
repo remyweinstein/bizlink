@@ -79,6 +79,8 @@ struct Dictation::Engine {
         // Read here, not by whisper: it opens files by a name in the ANSI code page on Windows.
         QFile model(file);
         if (!model.open(QIODevice::ReadOnly)) return false;
+        // whisper.cpp looks at it only after it has set up the graphics card, which takes seconds.
+        if (model.peek(4) != "lmgg") return false;
         whisper_model_loader loader{};
         loader.context = &model;
         loader.read = [](void *from, void *to, size_t size) {
