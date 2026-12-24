@@ -8,6 +8,7 @@
 #include "Calendar.h"
 #include "FilePolicy.h"
 #include "Updates.h"
+#include "Dictation.h"
 #include "I18n.h"
 #include "ShareOverlay.h"
 #include <QLabel>
@@ -35,6 +36,9 @@
 #include <QStandardPaths>
 #include <QDir>
 #include <QFile>
+#include <QElapsedTimer>
+#include <QtEndian>
+#include <cmath>
 #include <QTcpServer>
 #include <QTcpSocket>
 
@@ -353,10 +357,12 @@ private Q_SLOTS:
             Client client;
             client.setting("look","light");
             Updates updates;
+            Dictation dictation;
             QQmlApplicationEngine engine;
             engine.addImageProvider("glyphs", new GlyphImageProvider);
             engine.rootContext()->setContextProperty("biz", &client);
             engine.rootContext()->setContextProperty("updates", &updates);
+            engine.rootContext()->setContextProperty("dictation", &dictation);
             engine.rootContext()->setContextProperty("languages", &languages);
             languages.setEngine(&engine);
             engine.load(QUrl("qrc:/Main.qml"));
@@ -1837,6 +1843,228 @@ private Q_SLOTS:
     }
 #endif
 
+    // The speech model: downloaded, checked, deleted. Then the button, the bar and where the text goes.
+    void dictation()
+    {
+        if (!Dictation::available()) QSKIP("Built without voice input");
+        QTemporaryDir preferences;
+        QSettings::setDefaultFormat(QSettings::IniFormat);
+        QSettings::setPath(QSettings::IniFormat,QSettings::UserScope,preferences.path());
+        QCoreApplication::setOrganizationName("BizLinkDictationTest");
+        const QByteArray file(300000,'m');
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            auto socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                const bool found=socket->readAll().startsWith("GET /model.bin ");
+                socket->write(found?"HTTP/1.1 200 OK\r\n":"HTTP/1.1 404 Not Found\r\n");
+                socket->write("Content-Length: "+QByteArray::number(found?file.size():0)+"\r\nConnection: close\r\n\r\n");
+                if (found) socket->write(file);
+                socket->disconnectFromHost();
+            });
+        });
+        qputenv("BIZLINK_SPEECH_URL",QString("http://127.0.0.1:%1").arg(server.serverPort()).toUtf8());
+        Languages languages;
+        Client client;
+        Updates updates;
+        Dictation dictation;
+        QDir(Dictation::folder()).removeRecursively();   // of the test mode, not the user's
+        dictation.catalogue={{"small","model.bin",QString(64,'0'),file.size()},{"base","missing.bin",{},5}};
+        const auto left=[]{ return QDir(Dictation::folder()).entryList(QDir::Files); };
+        QCOMPARE(dictation.model(),QString("small"));
+        QVERIFY(!dictation.installed());
+        dictation.start("anyone","ru");
+        QCOMPARE(dictation.state(),QString("idle"));
+
+        dictation.download();
+        QCOMPARE(dictation.state(),QString("downloading"));
+        QTRY_VERIFY(dictation.error().contains("контрольная сумма"));
+        QVERIFY(!dictation.installed() && left().isEmpty());
+        dictation.setModel("base");
+        dictation.download();
+        QTRY_COMPARE(dictation.state(),QString("idle"));
+        QVERIFY(!dictation.error().isEmpty() && left().isEmpty());
+        dictation.setModel("small");
+        dictation.catalogue[0].digest=QCryptographicHash::hash(file,QCryptographicHash::Sha256).toHex();
+        dictation.download();
+        dictation.cancel();
+        QCOMPARE(dictation.state(),QString("idle"));
+        QVERIFY(dictation.error().isEmpty() && left().isEmpty());
+
+        qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
+        qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyphs", new GlyphImageProvider);
+        engine.rootContext()->setContextProperty("biz", &client);
+        engine.rootContext()->setContextProperty("updates", &updates);
+        engine.rootContext()->setContextProperty("dictation", &dictation);
+        engine.rootContext()->setContextProperty("languages", &languages);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window=qobject_cast<QQuickWindow *>(engine.rootObjects().first());
+        std::function<QQuickItem*(QQuickItem*,QString)> findItem=[&](QQuickItem *node,QString name)->QQuickItem* {
+            if (node->objectName()==name) return node;
+            for (auto child:node->childItems())
+                if (auto match=findItem(child,name)) return match;
+            return nullptr;
+        };
+        const auto item=[&](QString name) { return findItem(window->contentItem(),name); };
+        const auto click=[&](QString name) {
+            auto button=item(name);
+            QVERIFY2(button && button->isVisible(),qPrintable(name));
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        const auto capture=[&](const char *name) {
+            QTest::qWait(150);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/"+name+".png"));
+        };
+        client.setting("look","light");
+        window->resize(1348,848);
+        client.startDemo();
+        QTRY_VERIFY(item("dictate") && item("dictate")->isVisible());
+        auto compose=item("compose");
+        QTRY_VERIFY(compose->property("text").toString()==client.draft(client.selected()));
+        QVERIFY(!item("voiceBar")->isVisible());
+
+        // Without the model the button offers to download it.
+        click("dictate");
+        QTRY_VERIFY(item("speechDownload") && item("speechDownload")->isVisible());
+        capture("voice-model");
+        click("speechDownload");
+        QTRY_VERIFY(dictation.installed());
+        QCOMPARE(left(),QStringList{"model.bin"});
+        QTRY_VERIFY(!item("voiceBar")->isVisible());
+
+        // The bar while recording: Enter ends it and does not send, Escape drops it.
+        const auto sent=client.messages().size();
+        const auto recording=[&]{ dictation.target=client.selected(); dictation.heardSamples=16000*7; dictation.loudness=.6; dictation.set("recording"); };
+        compose->setProperty("text","черновик");
+        recording();
+        QTRY_VERIFY(item("voiceDone")->isVisible());
+        QVERIFY(item("voiceStatus")->property("text").toString().contains("0:07"));
+        capture("voice-recording");
+        QMetaObject::invokeMethod(compose,"forceActiveFocus");
+        QTest::keyClick(window,Qt::Key_Escape);
+        QTRY_COMPARE(dictation.state(),QString("idle"));
+        QCOMPARE(client.messages().size(),sent);
+        QVERIFY(!item("voiceBar")->isVisible());
+
+        // The text goes to the cursor, with a capital letter where a sentence begins.
+        compose->setProperty("text","");
+        Q_EMIT dictation.recognized(client.selected(),"добрый день.");
+        QCOMPARE(compose->property("text").toString(),QString("Добрый день."));
+        Q_EMIT dictation.recognized(client.selected(),"до связи");
+        QCOMPARE(compose->property("text").toString(),QString("Добрый день. До связи"));
+        compose->setProperty("cursorPosition",6);
+        Q_EMIT dictation.recognized(client.selected(),"всем");
+        QCOMPARE(compose->property("text").toString(),QString("Добрый всем день. До связи"));
+        QCOMPARE(client.draft(client.selected()),QString("Добрый всем день. До связи"));
+        QCOMPARE(client.messages().size(),sent);
+        // To the chat it was spoken for, also when another one is open.
+        const auto keys=client.peers.keys();
+        const auto other=keys.first()==client.selected()?keys.last():keys.first();
+        client.setDraft(other,"Привет,");
+        Q_EMIT dictation.recognized(other,"как дела");
+        QCOMPARE(client.draft(other),QString("Привет, как дела"));
+        QCOMPARE(compose->property("text").toString(),QString("Добрый всем день. До связи"));
+
+        // Silence is not given to the model: it would make up a phrase.
+        dictation.recognize(std::vector<float>(32000,0.f));
+        QCOMPARE(dictation.state(),QString("idle"));
+        QCOMPARE(dictation.error(),QString("Речи не слышно."));
+        QTRY_VERIFY(item("voiceBar")->isVisible());
+        capture("voice-error");
+        click("voiceCancel");
+        QTRY_VERIFY(!item("voiceBar")->isVisible());
+        // The file is not a model.
+        std::vector<float> tone(32000);
+        for (size_t i=0;i<tone.size();++i) tone[i]=.2f*float(std::sin(double(i)*.2));
+        dictation.recognize(tone);
+        QCOMPARE(dictation.state(),QString("recognizing"));
+        QTRY_VERIFY(dictation.error().contains("прочитать модель"));
+        dictation.dismiss();
+
+        // No voice input during a call.
+        QVERIFY(item("dictate")->isEnabled());
+        client.media("audio",client.selected());
+        QTRY_VERIFY(!client.data()["calls"].toList().isEmpty());
+        QTRY_VERIFY(!item("dictate") || !item("dictate")->isEnabled() || !item("dictate")->isVisible());
+        client.media("hangup","demo");
+
+        QMetaObject::invokeMethod(window,"openSettings");
+        QTRY_VERIFY(item("speech_small") && item("speech_small")->property("checked").toBool());
+        QTest::qWait(300);
+        for (auto parent=item("speech_small")->parentItem();parent;parent=parent->parentItem())
+            if (parent->inherits("QQuickFlickable")) {
+                parent->setProperty("contentY",item("speech_small")->mapToItem(parent,QPointF()).y()-60);
+                break;
+            }
+        capture("voice-settings");
+        click("speechRemove_small");
+        QTRY_VERIFY(!dictation.installed());
+        QVERIFY(left().isEmpty());
+        client.logout(false);
+        qunsetenv("BIZLINK_SPEECH_URL");
+    }
+
+    // Real speech with a real model, when they are given: a WAV file, 16 kHz mono, and the folder of the models.
+    void speech()
+    {
+        const auto wav=qEnvironmentVariable("BIZLINK_TEST_SPEECH"), models=qEnvironmentVariable("BIZLINK_TEST_MODELS");
+        if (!Dictation::available() || wav.isEmpty() || models.isEmpty()) QSKIP("BIZLINK_TEST_SPEECH and BIZLINK_TEST_MODELS are not set");
+        QFile file(wav);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        const auto bytes=file.readAll().mid(44);
+        std::vector<float> sound(size_t(bytes.size()/2));
+        for (size_t i=0;i<sound.size();++i) sound[i]=qFromLittleEndian<qint16>(bytes.constData()+i*2)/32768.f;
+        for (const auto *id:{"small","base"}) {
+            Dictation dictation;
+            dictation.setModel(id);
+            const auto at=Dictation::path(dictation.chosen());
+            QFile::remove(at);
+            qputenv("BIZLINK_SPEECH_URL",QUrl::fromLocalFile(models).toEncoded());
+            dictation.download();
+            QTRY_COMPARE_WITH_TIMEOUT(dictation.state(),QString("idle"),30000);
+            qunsetenv("BIZLINK_SPEECH_URL");
+            QCOMPARE(dictation.error(),QString());
+            QVERIFY(dictation.installed());
+            QSignalSpy said(&dictation,&Dictation::recognized);
+            for (const auto *language:{"ru","auto"}) {
+                dictation.target="someone"; dictation.language=language;
+                QElapsedTimer time; time.start();
+                dictation.recognize(sound);
+                QTRY_COMPARE_WITH_TIMEOUT(dictation.state(),QString("idle"),60000);
+                QCOMPARE(dictation.error(),QString());
+                QCOMPARE(said.count(),1);
+                const auto text=said.takeFirst().at(1).toString();
+                qInfo("%s, %s, %lld ms: %s",id,language,time.elapsed(),qPrintable(text));
+                QVERIFY(text.contains("список открытых вопросов"));
+            }
+            // Through the microphone: the command plays the speech into it.
+            if (qEnvironmentVariableIsSet("BIZLINK_TEST_MICROPHONE") && dictation.model()=="small") {
+                dictation.start("someone","ru");
+                QTRY_COMPARE(dictation.state(),QString("recording"));
+                QCOMPARE(QProcess::execute("/bin/sh",{"-c",qEnvironmentVariable("BIZLINK_TEST_MICROPHONE")}),0);
+                QTest::qWait(500);
+                qInfo("microphone: %d s",dictation.seconds());
+                dictation.stop();
+                QTRY_COMPARE_WITH_TIMEOUT(dictation.state(),QString("idle"),60000);
+                QCOMPARE(dictation.error(),QString());
+                const auto text=said.takeFirst().at(1).toString();
+                qInfo("microphone: %s",qPrintable(text));
+                QVERIFY(text.contains("список открытых вопросов"));
+            }
+            // Cancelled: no text comes.
+            dictation.recognize(sound);
+            dictation.cancel();
+            QTest::qWait(1500);
+            QCOMPARE(said.count(),0);
+            QFile::remove(at);
+        }
+    }
+
     void interaction()
     {
         QTemporaryDir preferences;
@@ -1850,10 +2078,12 @@ private Q_SLOTS:
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
         qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
         Updates updates; // outlives the QML engine that uses it
+        Dictation dictation;
         QQmlApplicationEngine engine;
         engine.addImageProvider("glyphs", new GlyphImageProvider);
         engine.rootContext()->setContextProperty("biz", &client);
         engine.rootContext()->setContextProperty("updates", &updates);
+        engine.rootContext()->setContextProperty("dictation", &dictation);
         engine.rootContext()->setContextProperty("languages", &languages);
         languages.setEngine(&engine);
         engine.load(QUrl("qrc:/Main.qml"));

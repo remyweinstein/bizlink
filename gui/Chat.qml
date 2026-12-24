@@ -34,7 +34,7 @@ DropArea {
         loadThread()
         Qt.callLater(thread.end)
     }
-    onPeerIdChanged: if (compose) loadPeer()
+    onPeerIdChanged: if (compose) { if (voice.recording) dictation.stop(); loadPeer() }
     Component.onCompleted: loadPeer()
     Popup {
         id:viewer; objectName:"viewer"; modal:true; focus:true; closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside; anchors.centerIn:Overlay.overlay; parent:Overlay.overlay
@@ -92,7 +92,7 @@ Rectangle {
 }
 Rectangle {
     objectName:"composerCard"; visible:composer.visible
-    readonly property real first:(quoteBar.visible?quoteBar.y:composer.y)-6
+    readonly property real first:(quoteBar.visible?quoteBar.y:voiceBar.visible?voiceBar.y:composer.y)-6
     x:10; width:dropZone.width-20; y:first; height:composer.y+composer.height+6-first
     radius:18; color:win.glass; border.width:1; border.color:win.glassEdge
 }
@@ -138,6 +138,61 @@ ColumnLayout {
         target:biz
         function onMessagesChanged() { dropZone.loadThread() }
         function onDraftChanged(id) { if (id===dropZone.peerId) dropZone.syncDraft() }
+    }
+    // Voice input. Only the chat of the main window has it: during a call the microphone is taken.
+    QtObject {
+        id:voice
+        readonly property bool here:dictation.available && !dropZone.inCall
+        readonly property string state:here?dictation.state:"idle"
+        readonly property bool recording:state==="starting" || state==="recording"
+        readonly property bool inCall:(biz.data.calls||[]).length>0
+        onInCallChanged:if (inCall && recording) dictation.stop()
+        function toggle() {
+            if (recording) dictation.stop()
+            else if (!dictation.installed) speechModel.open()
+            else dictation.start(dropZone.peerId,languages.current)
+            compose.forceActiveFocus()
+        }
+        // Spaces around, and a capital letter where a sentence begins.
+        function joined(before,said,after) {
+            if (/(^|[.!?…]\s*|\n)$/.test(before)) said=said.charAt(0).toUpperCase()+said.slice(1)
+            return (before && !/\s$/.test(before)?" ":"")+said+(after && !/^[\s.,!?;:)]/.test(after)?" ":"")
+        }
+        function insert(target,said) {
+            if (target!==dropZone.peerId) {   // another chat was opened meanwhile
+                const draft=biz.draft(target)
+                biz.setDraft(target,draft+joined(draft,said,""))
+                return
+            }
+            if (compose.selectionStart!==compose.selectionEnd) compose.remove(compose.selectionStart,compose.selectionEnd)
+            const at=compose.cursorPosition
+            compose.insert(at,joined(compose.text.slice(0,at),said,compose.text.slice(at)))
+        }
+    }
+    Connections {
+        target:dictation
+        enabled:voice.here
+        function onRecognized(target,text) { voice.insert(target,text) }
+    }
+    Component.onDestruction:if (voice.recording || voice.state==="recognizing") dictation.cancel()
+    Popup {
+        id:speechModel; objectName:"speechModel"
+        parent:Overlay.overlay; anchors.centerIn:parent
+        modal:true; width:380; padding:20; closePolicy:Popup.CloseOnEscape
+        background:Rectangle { radius:14; color:win.panel; border.color:win.line }
+        contentItem:Column {
+            spacing:12
+            Caption { width:parent.width; wrapMode:Text.Wrap; font.weight:Font.DemiBold; font.pixelSize:14; text:qsTr("Download the speech model?") }
+            Caption {
+                width:parent.width; wrapMode:Text.Wrap; color:win.sub
+                text:qsTr("Voice input needs a speech model, %1 MB from GitHub. Speech is recognized on this computer and is not sent anywhere. Another model can be chosen in Settings.").arg(dictation.modelSize)
+            }
+            Row {
+                anchors.right:parent.right; spacing:8
+                ActionButton { objectName:"speechLater"; text:qsTr("Later"); onClicked:speechModel.close() }
+                ActionButton { objectName:"speechDownload"; text:qsTr("Download"); primary:true; onClicked:{ speechModel.close(); dictation.download() } }
+            }
+        }
     }
     RowLayout {
         id:header
@@ -437,10 +492,40 @@ ColumnLayout {
         IconButton { objectName:"cancelQuote"; glyph:"close"; iconSize:14; tip:qsTr("Remove the quote"); onClicked:chat.quote=null }
     }
     RowLayout {
+        id:voiceBar; objectName:"voiceBar"
+        readonly property bool failed:voice.state==="idle" && !!dictation.error
+        visible:composer.visible && voice.here && (voice.state!=="idle" || failed)
+        Layout.fillWidth:true; Layout.fillHeight:false; Layout.minimumHeight:30
+        Layout.leftMargin:24; Layout.rightMargin:20; Layout.topMargin:14; spacing:8
+        // The dot follows the voice: the user sees that the microphone hears.
+        Item {
+            visible:voice.recording; Layout.preferredWidth:18; Layout.preferredHeight:18
+            Rectangle {
+                anchors.centerIn:parent; radius:width/2; color:"#ff3b30"
+                width:8+10*(voice.state==="recording"?dictation.level:0); height:width
+                Behavior on width { NumberAnimation { duration:100 } }
+            }
+        }
+        BusyIndicator { visible:voice.state==="recognizing"; running:visible; Layout.preferredWidth:20; Layout.preferredHeight:20 }
+        Caption {
+            objectName:"voiceStatus"; Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:12
+            color:voiceBar.failed?"#ff9500":win.sub
+            text:voice.recording?qsTr("Speak…")+"  "+Math.floor(dictation.seconds/60)+":"+String(dictation.seconds%60).padStart(2,"0")
+                :voice.state==="recognizing"?qsTr("Recognizing the speech…")
+                :voice.state==="downloading"?qsTr("Downloading the speech model… %1%").arg(Math.floor(dictation.progress*100))
+                :dictation.error
+        }
+        IconButton { objectName:"voiceDone"; visible:voice.recording; glyph:"pause"; iconSize:15; tint:"white"; base:win.blue; hoverColor:Qt.darker(win.blue,1.15); tip:qsTr("Done"); onClicked:voice.toggle() }
+        IconButton {
+            objectName:"voiceCancel"; glyph:"close"; iconSize:14; tip:voiceBar.failed?qsTr("Close"):qsTr("Cancel")
+            onClicked:{ if (voiceBar.failed) dictation.dismiss(); else dictation.cancel(); compose.forceActiveFocus() }
+        }
+    }
+    RowLayout {
         id:composer
         visible:!chat.person.audioConference
         Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:20
-        Layout.topMargin:quoteBar.visible?3:14; Layout.bottomMargin:14; spacing:0
+        Layout.topMargin:quoteBar.visible || voiceBar.visible?3:14; Layout.bottomMargin:14; spacing:0
         IconButton { glyph:"paper"; iconSize:15; implicitWidth:26; tip:qsTr("Send a file"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.file("send",dropZone.peerId,"") }
         IconButton {
             glyph:"smile"; iconSize:15; implicitWidth:22; tip:qsTr("Emoji"); onClicked:emoji.open()
@@ -472,6 +557,9 @@ ColumnLayout {
                 }
                 Timer { id:typing; interval:4000; onTriggered:biz.typing(false,dropZone.peerId) }
                 Keys.onPressed:event=>{
+                    // Enter ends the recording: the text is read before it is sent.
+                    if(voice.recording && (event.key===Qt.Key_Return || event.key===Qt.Key_Enter)) { event.accepted=true; dictation.stop(); return }
+                    if(voice.recording && event.key===Qt.Key_Escape) { event.accepted=true; dictation.cancel(); return }
                     if(event.matches(StandardKey.Bold)) { event.accepted=true; toggleStyle("bold"); return }
                     if(event.matches(StandardKey.Italic)) { event.accepted=true; toggleStyle("italic"); return }
                     if(event.matches(StandardKey.Underline)) { event.accepted=true; toggleStyle("underline"); return }
@@ -587,6 +675,13 @@ ColumnLayout {
                     if(edge!==pos) remove(Math.min(pos,edge),Math.max(pos,edge))
                 }
             }
+        }
+        IconButton {
+            objectName:"dictate"; visible:voice.here; glyph:"mic"; iconSize:15
+            enabled:voice.recording || (voice.state==="idle" && !voice.inCall)
+            tip:voice.recording?qsTr("Finish the voice input"):qsTr("Voice input")
+            tint:voice.recording?"#ff3b30":"#85858a"; base:voice.recording?"#26ff3b30":"transparent"
+            onClicked:voice.toggle()
         }
         IconButton {
             objectName:"importance"; visible:!chat.person.multi; glyph:"important"; iconSize:15

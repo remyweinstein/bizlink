@@ -12,6 +12,7 @@
 #include "AppImage.h"
 #endif
 #include "Updates.h"
+#include "Dictation.h"
 #include "I18n.h"
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -108,10 +109,12 @@ int main(int argc, char **argv)
     qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
     qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
     Updates updates; // outlives the QML engine that uses it
+    Dictation dictation;
     QQmlApplicationEngine engine;
     engine.addImageProvider("glyphs", new GlyphImageProvider);
     engine.rootContext()->setContextProperty("biz", &client);
     engine.rootContext()->setContextProperty("updates", &updates);
+    engine.rootContext()->setContextProperty("dictation", &dictation);
     engine.rootContext()->setContextProperty("languages", &languages);
     languages.setEngine(&engine);
     // Texts made in C++ (previews, the call log) are shown again in the new language.

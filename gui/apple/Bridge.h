@@ -12,6 +12,8 @@ void apple_window(void *);
 void apple_strings(const char *);
 void apple_session(sfb_client *);
 void apple_mic(const char *);
+// May the microphone be used; the answer comes on the main thread.
+void apple_microphone(void (*)(bool));
 void apple_video(void *, int);
 void apple_control(void *, int, const char *);
 void apple_displays();

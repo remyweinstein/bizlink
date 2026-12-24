@@ -68,6 +68,12 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   open from where they are. Clicking a thumbnail enlarges the picture, clicking
   the name opens the document or, for other file types, its folder. The context
   menu offers the folder and copying the path.
+- The microphone button by the message field is voice input: click it, speak, and click
+  again or press Enter; Esc drops the recording. The text appears at the cursor and is not
+  sent by itself. A recording lasts up to five minutes. The first time, BizLink offers to
+  download a speech model from GitHub: the accurate one (190 MB) or, chosen in Settings →
+  Voice input, the fast one (60 MB). Speech is expected in the language of the interface;
+  "I speak different languages" tells it by the speech. During a call the button is off.
 - Files are always accepted automatically. Files from contacts from 1 byte to
   100 MiB inclusive are saved to `BizLink` in the Downloads folder; otherwise
   the client asks first. Received files are never opened automatically.

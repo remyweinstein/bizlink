@@ -84,6 +84,11 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 `-DBIZLINK_KERBEROS=OFF` 构建时不包含 Kerberos 登录。其测试需要 `krb5-kdc`、`krb5-admin-server`
 和 `krb5-user`（macOS 上为 `brew install krb5`），缺少时会跳过。
 
+`-DBIZLINK_DICTATION=OFF` 构建时不含语音输入。启用时 CMake 会下载 whisper.cpp 源代码（校验 SHA-256）；
+离线构建请先解压并设置 `-DFETCHCONTENT_SOURCE_DIR_WHISPER`。在 x86-64 上语音输入需要支持 AVX2 的处理器。
+模型是 `speech-models-1` 发布中的文件，可用 `BIZLINK_SPEECH_URL` 指定其他位置。该发布必须标记为 pre-release，
+否则更新检查会把它当作新版本。`BizLinkUiTest` 的 `speech` 检查需要 `BIZLINK_TEST_SPEECH`（WAV，16 kHz 单声道）和 `BIZLINK_TEST_MODELS`。
+
 `-DBIZLINK_RDP=OFF` 构建时不使用 FreeRDP，也就没有通过 RDP 的屏幕共享。
 
 在 Windows 和 Ubuntu 上，不启用 `BIZLINK_GSTREAMER` 时构建的客户端不包含通话、

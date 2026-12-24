@@ -96,6 +96,13 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 `-DBIZLINK_KERBEROS=OFF` builds without the Kerberos sign-in. Its tests need `krb5-kdc`,
 `krb5-admin-server` and `krb5-user` (on macOS `brew install krb5`) and are skipped without them.
 
+`-DBIZLINK_DICTATION=OFF` builds without voice input. With it, CMake downloads the source of
+whisper.cpp (checked by SHA-256); offline, unpack it and set `-DFETCHCONTENT_SOURCE_DIR_WHISPER`.
+On x86-64 voice input needs a processor with AVX2. The models are files of the `speech-models-1`
+release, `BIZLINK_SPEECH_URL` points BizLink to another place. That release must be marked as a
+pre-release: otherwise the update check takes it for a new version. The `speech` check of
+`BizLinkUiTest` runs with `BIZLINK_TEST_SPEECH` (a WAV file, 16 kHz mono) and `BIZLINK_TEST_MODELS`.
+
 `-DBIZLINK_RDP=OFF` builds without FreeRDP and without screens shared over RDP.
 
 On Windows and Ubuntu, without `BIZLINK_GSTREAMER` the client is built without

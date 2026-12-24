@@ -4,7 +4,7 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "Themes.js" as Themes
 
-// Settings: message font size, chat wallpaper, sounds, files, the close button, protocol log, colour theme and light/dark look.
+// Settings: message font size, chat wallpaper, sounds, voice input, files, the close button, protocol log, colour theme and light/dark look.
 Popup {
     id:dialog
     objectName:"settingsDialog"
@@ -289,6 +289,58 @@ Popup {
                 SoundRow { kind:"notifySound"; title:qsTr("New message"); fallback:"system" }
                 Rectangle { Layout.fillWidth:true; height:1; color:win.line }
                 SoundRow { kind:"ringtone"; title:qsTr("Incoming call"); fallback:"classic" }
+            }
+            Heading { visible:dictation.available; text:qsTr("Voice input") }
+            Section {
+                visible:dictation.available
+                Repeater {
+                    model:dictation.models
+                    RowLayout {
+                        id:speechRow
+                        required property var modelData
+                        readonly property bool chosen:dictation.model===modelData.id
+                        Layout.fillWidth:true; spacing:10
+                        Option {
+                            objectName:"speech_"+speechRow.modelData.id
+                            Layout.fillWidth:true
+                            text:(speechRow.modelData.id==="small"?qsTr("Accurate model"):qsTr("Fast model, more mistakes"))+" · "+qsTr("%1 MB").arg(speechRow.modelData.size)
+                            checked:speechRow.chosen
+                            enabled:dictation.state==="idle"
+                            onClicked:dictation.model=speechRow.modelData.id
+                        }
+                        ActionButton {
+                            objectName:"speechRemove_"+speechRow.modelData.id
+                            visible:speechRow.modelData.installed; enabled:dictation.state==="idle"
+                            text:qsTr("Delete"); onClicked:dictation.remove(speechRow.modelData.id)
+                        }
+                        ActionButton {
+                            objectName:"speechGet_"+speechRow.modelData.id
+                            visible:speechRow.chosen && !speechRow.modelData.installed
+                            text:dictation.state==="downloading"?qsTr("Cancel"):qsTr("Download")
+                            onClicked:dictation.state==="downloading"?dictation.cancel():dictation.download()
+                        }
+                    }
+                }
+                Rectangle {
+                    visible:dictation.state==="downloading"
+                    Layout.fillWidth:true; height:4; radius:2; color:win.line
+                    Rectangle { width:parent.width*dictation.progress; height:parent.height; radius:2; color:win.blue }
+                }
+                Caption {
+                    visible:!!dictation.error && dictation.state==="idle"
+                    Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:"#ff9500"; text:dictation.error
+                }
+                Rectangle { Layout.fillWidth:true; height:1; color:win.line }
+                Check {
+                    objectName:"speechAnyLanguage"
+                    text:qsTr("I speak different languages")
+                    checked:dictation.anyLanguage
+                    onToggled:dictation.anyLanguage=checked
+                }
+                Caption {
+                    Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.sub
+                    text:qsTr("Otherwise speech is expected in the language of the interface. It is recognized on this computer, and the recording is not kept.")
+                }
             }
             Heading { text:qsTr("Files") }
             Section {

@@ -94,6 +94,13 @@ cmake -G Ninja -S . -B .build/desktop -DBIZLINK_GUI=ON -DCMAKE_C_COMPILER=clang 
 `-DBIZLINK_KERBEROS=OFF` собирает без входа через Kerberos. Для его тестов нужны `krb5-kdc`,
 `krb5-admin-server` и `krb5-user` (на macOS `brew install krb5`), без них тесты пропускаются.
 
+`-DBIZLINK_DICTATION=OFF` собирает без голосового ввода. С ним CMake скачивает исходный код
+whisper.cpp (сверяется SHA-256); без сети распакуйте его и задайте `-DFETCHCONTENT_SOURCE_DIR_WHISPER`.
+На x86-64 голосовому вводу нужен процессор с AVX2. Модели — файлы релиза `speech-models-1`,
+другое место задаёт `BIZLINK_SPEECH_URL`. Этот релиз должен быть помечен как pre-release, иначе
+проверка обновлений примет его за новую версию. Проверка `speech` в `BizLinkUiTest` работает
+с `BIZLINK_TEST_SPEECH` (файл WAV, 16 кГц, моно) и `BIZLINK_TEST_MODELS`.
+
 `-DBIZLINK_RDP=OFF` собирает без FreeRDP и без показа экрана по RDP.
 
 На Windows и Ubuntu без `BIZLINK_GSTREAMER` собирается клиент без звонков,

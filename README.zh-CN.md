@@ -25,6 +25,7 @@ BizLink 是非官方客户端，与微软没有关联。
 - “已送达”和“已读”标记：BizLink 用户之间为真实的已读回执；
   对方使用官方客户端时，在对方回复或开始输入后视为已读
 - 消息回应：BizLink 用户之间直接显示在消息上，其他人会收到带引用和表情的消息
+- 语音输入：在您的电脑上把语音转换为文字，不使用云服务
 - 可自选接收文件的文件夹
 - 联系人、分组、通讯录搜索、联系人名片，含上级和下属（来自 Exchange）
 - 在线状态：自己的状态和备注，联系人状态，包括“正在通话”和“正在开会”
@@ -155,4 +156,5 @@ Kerberos 服务器上验证，尚未在真实的 Skype for Business Server 上�
 
 GPLv2+，见 [LICENSE](LICENSE)。界面基于 Qt 6 和 QML，信令基于
 [SIPE](https://sipe.sourceforge.net/) 1.25.0。通过 RDP 共享的屏幕由以下组件显示：
-[FreeRDP](https://www.freerdp.com/)（Apache-2.0）。
+[FreeRDP](https://www.freerdp.com/)（Apache-2.0）。语音识别使用
+[whisper.cpp](https://github.com/ggml-org/whisper.cpp)（MIT）。
