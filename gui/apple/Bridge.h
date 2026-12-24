@@ -24,6 +24,7 @@ void apple_alert_sound(const char *, int, const char *);
 void apple_dock_offline(bool);
 void apple_dock_status(const void *, int);
 void apple_details(const char *);
+void apple_ews(int, const char *);
 void apple_calendar(const char *, const char *, const char *);
 char *apple_events();
 char *apple_password(const char *, const char *);

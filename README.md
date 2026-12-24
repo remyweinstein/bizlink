@@ -29,7 +29,8 @@ affiliated with Microsoft.
 - Reactions to messages: on the message itself between BizLink users, others
   get a message with a quote and the emoji
 - A folder of your choice for received files
-- Contacts, groups, address book search, contact cards
+- Contacts, groups, address book search, contact cards with the manager and the
+  employees (from Exchange)
 - Presence: your own status and note, contact statuses including "On the phone"
   and "In a conference"
 - Audio and video calls, screen sharing (VbSS), joining meetings by link

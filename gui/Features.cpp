@@ -560,9 +560,12 @@ void Client::answer(QString key,bool yes)
 
 // The cache uses .img for every format. Decode on receipt and give QML a
 // content-specific source so replacing a photo at the same path refreshes it.
-static QString avatarSource(const QString &path)
+QString Client::avatarSource(const QByteArray &picture)
 {
-    QImageReader reader(path);
+    QBuffer source;
+    source.setData(picture);
+    source.open(QIODevice::ReadOnly);
+    QImageReader reader(&source);
     reader.setDecideFormatFromContent(true);
     reader.setAutoTransform(true);
     auto size=reader.size();
@@ -662,7 +665,8 @@ void Client::handleExtra(const sfb_event &e)
         }
         break;
     case SFB_EV_PHOTO: {
-        const auto source=avatarSource(b);
+        QFile file(b);
+        const auto source=file.open(QIODevice::ReadOnly)?avatarSource(file.readAll()):QString();
         if (!source.isEmpty()) peers[id].photo=source;
         break;
     }
@@ -768,6 +772,7 @@ void Client::handleExtra(const sfb_event &e)
         QString domain=profile.section('@',-1);
         if (url.isValid() && url.userInfo().isEmpty() && url.scheme()=="https" && (url.host()==domain || url.host().endsWith("."+domain))) {
             ews=a; refreshCalendar();
+            organizationStep();   // a card may be waiting for it
         } else calendarError=tr("The Exchange address does not match the account domain.");
         break;
     }

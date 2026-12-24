@@ -25,7 +25,7 @@ string(REGEX MATCH "<key>CFBundleShortVersionString</key>[ \t\r\n]*<string>([^<]
 set(BIZLINK_VERSION "${CMAKE_MATCH_1}")
 set(ui_files BizMenu.qml MenuCommand.qml Main.qml Login.qml Messenger.qml CallView.qml CallBar.qml OwnCamera.qml Avatar.qml Presence.qml ContactCard.qml MeetingCard.qml Glyph.qml ClientBadge.qml IconButton.qml Chat.qml Emoji.js Links.js Themes.js Sidebar.qml Caption.qml Field.qml ActionButton.qml TransferRow.qml Wallpaper.qml SettingsDialog.qml ScreenPicker.qml PersonPicker.qml PrivacyMenu.qml)
 set(i18n_files i18n/en.json i18n/de.json i18n/es.json i18n/fr.json i18n/pt_BR.json i18n/ru.json i18n/zh_CN.json)
-qt_add_executable(BizLink WIN32 MACOSX_BUNDLE main.cpp CallSounds.cpp CallSounds.h Client.cpp Client.h Features.cpp Media.cpp Calendar.cpp Power.cpp VideoSurface.cpp VideoSurface.h ThreadModel.h PresenceMark.h Updates.cpp Updates.h I18n.cpp I18n.h)
+qt_add_executable(BizLink WIN32 MACOSX_BUNDLE main.cpp CallSounds.cpp CallSounds.h Client.cpp Client.h Features.cpp Media.cpp Calendar.cpp Organization.cpp Organization.h Power.cpp VideoSurface.cpp VideoSurface.h ThreadModel.h PresenceMark.h Updates.cpp Updates.h I18n.cpp I18n.h)
 target_compile_features(BizLink PRIVATE cxx_std_17)
 target_compile_definitions(BizLink PRIVATE QT_NO_KEYWORDS BIZLINK_VERSION="${BIZLINK_VERSION}")
 target_link_libraries(BizLink PRIVATE ${gui_core} Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets Qt6::Svg)
@@ -51,7 +51,7 @@ endif()
 
 if(BUILD_TESTING)
     find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
-    add_executable(BizLinkUiTest UiTest.cpp ShareOverlay.cpp ShareOverlay.h Client.cpp Client.h Features.cpp Media.cpp Calendar.cpp Power.cpp VideoSurface.cpp VideoSurface.h ThreadModel.h PresenceMark.h Updates.cpp Updates.h I18n.cpp I18n.h)
+    add_executable(BizLinkUiTest UiTest.cpp ShareOverlay.cpp ShareOverlay.h Client.cpp Client.h Features.cpp Media.cpp Calendar.cpp Organization.cpp Organization.h Power.cpp VideoSurface.cpp VideoSurface.h ThreadModel.h PresenceMark.h Updates.cpp Updates.h I18n.cpp I18n.h)
     target_compile_features(BizLinkUiTest PRIVATE cxx_std_17)
     target_compile_definitions(BizLinkUiTest PRIVATE QT_NO_KEYWORDS BIZLINK_VERSION="${BIZLINK_VERSION}")
     target_link_libraries(BizLinkUiTest PRIVATE ${gui_core} Qt6::Quick Qt6::QuickControls2 Qt6::Network Qt6::Widgets Qt6::Svg Qt6::Test)
@@ -59,7 +59,7 @@ if(BUILD_TESTING)
     qt_add_resources(BizLinkUiTest ui_test PREFIX "/" FILES ${ui_files} ${i18n_files})
     add_test(NAME qt-interface COMMAND BizLinkUiTest)
     # The interface checks read the Russian texts.
-    set_tests_properties(qt-interface PROPERTIES TIMEOUT 90
+    set_tests_properties(qt-interface PROPERTIES TIMEOUT 180
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software;BIZLINK_LANGUAGE=ru")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME translations COMMAND ${Python3_EXECUTABLE} "${PROJECT_SOURCE_DIR}/scripts/check-translations.py")

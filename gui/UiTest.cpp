@@ -1508,6 +1508,96 @@ private Q_SLOTS:
         QVERIFY(!error.isEmpty());
     }
 
+    void organization()
+    {
+        QVERIFY(Organization::request("smtp:a&b@example.org").contains("smtp:a&amp;b@example.org"));
+        const auto answer=[](const QString &name,const QString &job,const QString &address,const QString &manager,const QStringList &reports) {
+            QString list;
+            for (const auto &r:reports) list+="<t:Mailbox><t:Name>"+r+"</t:Name><t:EmailAddress>"+r+"@example.org</t:EmailAddress></t:Mailbox>";
+            return QString(R"xml(<m:R xmlns:m="urn:m" xmlns:t="urn:t"><m:ResponseCode>NoError</m:ResponseCode><m:ResolutionSet><t:Resolution>
+                <t:Mailbox><t:Name>%1</t:Name><t:EmailAddress>%3@example.org</t:EmailAddress><t:RoutingType>SMTP</t:RoutingType></t:Mailbox>
+                <t:Contact><t:DisplayName>%1</t:DisplayName>
+                <t:EmailAddresses><t:Entry Key="EmailAddress1">SMTP:%3@example.org</t:Entry><t:Entry Key="EmailAddress2">sip:%3@sip.example.org</t:Entry></t:EmailAddresses>
+                <t:PhysicalAddresses><t:Entry Key="Business"><t:City>Город</t:City></t:Entry></t:PhysicalAddresses>
+                <t:PhoneNumbers><t:Entry Key="BusinessPhone">123</t:Entry></t:PhoneNumbers>
+                <t:JobTitle>%2</t:JobTitle><t:Manager>%4</t:Manager>%6
+                <t:DirectReports>%5</t:DirectReports></t:Contact></t:Resolution></m:ResolutionSet></m:R>)xml")
+                .arg(name,job,address,manager,list,manager.isEmpty()?QString():"<t:ManagerMailbox><t:Mailbox><t:Name>"+manager+"</t:Name><t:EmailAddress>"+manager+"@example.org</t:EmailAddress></t:Mailbox></t:ManagerMailbox>").toUtf8();
+        };
+        bool ok=false;
+        auto found=Organization::parse(answer("Анна","Аналитик","anna","oleg",{"max"}),ok);
+        QVERIFY(ok);
+        QCOMPARE(found.size(),1);
+        QCOMPARE(found[0].name,QString("Анна"));
+        QCOMPARE(found[0].job,QString("Аналитик"));
+        QCOMPARE(found[0].email,QString("anna@example.org"));
+        QCOMPARE(found[0].id(),QString("anna@sip.example.org"));
+        QCOMPARE(found[0].manager.address,QString("oleg@example.org"));
+        QCOMPARE(found[0].reports.size(),1);
+        QCOMPARE(found[0].reports[0].name,QString("max"));
+        QCOMPARE(Organization::match(found,"anna@example.org","anna@example.org"),0);
+        QCOMPARE(Organization::match(found,"anya@example.org","anya@example.org"),-1);   // a namesake
+        QVERIFY(Organization::parse("<R><ResponseCode>ErrorNameResolutionNoResults</ResponseCode></R>",ok).isEmpty());
+        QVERIFY(ok);
+        QVERIFY(Organization::parse("<R><ResponseCode>ErrorAccessDenied</ResponseCode></R>",ok).isEmpty());
+        QVERIFY(!ok);
+        QVERIFY(Organization::parse("<broken",ok).isEmpty());
+        QVERIFY(!ok);
+        QCOMPARE(Organization::parsePhoto("<R><PictureData>YWJj</PictureData></R>"),QByteArray("abc"));
+
+        // What is asked, step by step; the answers are given here instead of a server.
+        Client client;
+        client.mode="online"; client.ews="https://127.0.0.1:1/";
+        client.client=reinterpret_cast<sfb_client *>(&client);   // never called
+        const auto detach=qScopeGuard([&]{ client.client=nullptr; client.closeMedia(); });
+        const auto reply=[&](const QByteArray &body) {
+            const auto done=client.exchangeAnswers.take(client.exchangeAnswers.firstKey());
+            done(body);
+        };
+        const auto person=[&](const QString &key,const QByteArray &body) {
+            QVERIFY2(client.staffAsked.contains(key),qPrintable(key));
+            while (client.staffAsked.contains(key)) reply(body);   // photos are asked for in between
+        };
+        client.organization("anna@example.org",false);
+        QCOMPARE(client.exchangeAnswers.size(),1);
+        reply("<R><ResponseCode>ErrorNameResolutionNoResults</ResponseCode></R>");
+        QVERIFY(client.staffAsked.contains("anna@example.org"));   // tried by the SIP address
+        person("anna@example.org",answer("Анна","Аналитик","anna","oleg",{}));
+        person("oleg@example.org",answer("Олег","Начальник","oleg","vera",{"max","anna"}));
+        QVERIFY(client.staffAsked.isEmpty());   // no more until the list is opened
+        auto shown=client.organizationInfo();
+        QCOMPARE(shown["manager"].toMap()["title"].toString(),QString("Олег"));
+        QCOMPARE(shown["manager"].toMap()["uri"].toString(),QString("oleg@sip.example.org"));
+        QVERIFY(!shown.contains("people"));
+        client.organization("anna@example.org",true);
+        QCOMPARE(client.staffAsked,(QSet<QString>{"vera@example.org","max@example.org"}));
+        client.exchangeAnswers.clear(); client.staffAsked.clear();
+        client.staffFailed.insert("max@example.org");   // the name is known without an answer
+        client.organizationStep();
+        person("vera@example.org",answer("Вера","Директор","vera","vera",{"oleg"}));
+        QVERIFY(client.staffAsked.isEmpty());
+        shown=client.organizationInfo();
+        QCOMPARE(shown["chain"].toList().size(),2);
+        QCOMPARE(shown["chain"].toList()[0].toMap()["title"].toString(),QString("Вера"));
+        QCOMPARE(shown["people"].toList().size(),2);
+        // The head leads themself in Active Directory; the card knows them by the SIP address,
+        // Exchange by the mail address. Shown once.
+        client.organization("boss@sip.example.org",true);
+        person("boss@sip.example.org",answer("Глава","Директор","boss","boss",{"boss","max"}));
+        shown=client.organizationInfo();
+        QVERIFY(!shown.contains("manager"));
+        QCOMPARE(shown["person"].toMap()["job"].toString(),QString("Директор"));
+        QCOMPARE(shown["chain"].toList().size(),1);
+        QCOMPARE(shown["people"].toList().size(),1);
+        QCOMPARE(shown["people"].toList()[0].toMap()["title"].toString(),QString("max"));
+        client.exchangeAnswers.clear(); client.staffAsked.clear();
+        // An error is not asked about again and again.
+        client.organization("ghost@example.org",true);
+        person("ghost@example.org",{});
+        QVERIFY(client.staffAsked.isEmpty());
+        QVERIFY(!client.organizationInfo()["known"].toBool());
+    }
+
     void fileTransferProgress()
     {
         Client client;
@@ -2008,6 +2098,33 @@ private Q_SLOTS:
                 QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/contact-note.png"));
             client.peers[id].fields["note"]=was;
             Q_EMIT client.peopleChanged();
+        }
+        {
+            // The manager is on the card, the title opens the employees.
+            client.select("anna@example.org");
+            QTRY_VERIFY(item("organization")->isVisible());
+            QTRY_VERIFY(item("manager"));
+            QCOMPARE(client.organizationInfo()["manager"].toMap()["uri"].toString(),QString("oleg@example.org"));
+            QTest::qWait(150);
+            capture("organization");
+            const auto card=item("contactCard");
+            const auto down=[&]{ card->setProperty("contentY",qMax(0.0,card->property("contentHeight").toReal()-card->height())); QTest::qWait(100); };
+            down();
+            click(item("organizationToggle"));
+            QTRY_COMPARE(client.organizationInfo()["people"].toList().size(),4);
+            QCOMPARE(client.organizationInfo()["chain"].toList().size(),2);
+            QTRY_COMPARE(item("employees")->property("count").toInt(),4);
+            QTest::qWait(150);
+            down();
+            capture("organization-open");
+            click(item("organizationToggle"));
+            QTRY_VERIFY(item("manager"));
+            down();
+            click(item("manager"));
+            QTRY_COMPARE(client.selected(),QString("oleg@example.org"));
+            QVERIFY(item("contactCard")->isVisible());
+            QTRY_COMPARE(client.organizationInfo()["manager"].toMap()["uri"].toString(),QString("vera@example.org"));
+            client.select("anna@example.org");
         }
         capture("contacts");
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {

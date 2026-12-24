@@ -5,12 +5,20 @@ import QtQuick.Layouts
 Flickable {
     id:profile
     objectName:"contactCard"
-    clip:true; contentWidth:width; contentHeight:header.height+details.height+58
+    clip:true; contentWidth:width; contentHeight:header.height+details.height+organization.height+58
     ScrollBar.vertical:ScrollBar {}
     readonly property var p:biz.current
     readonly property var f:p.fields||({})
     readonly property string email:f.email||p.uri||""
     readonly property int inset:width<550?18:32
+    readonly property string who:p.uri||""
+    // The manager is asked for once the card is in sight, and anew when the mail address comes.
+    readonly property string asked:visible && who && biz.state==="online"?who+"|"+(f.email||""):""
+    property bool expanded:false
+    onWhoChanged:{ expanded=false; contentY=0 }
+    onAskedChanged:if (asked) biz.organization(who,expanded)
+    onExpandedChanged:if (asked) biz.organization(who,expanded)
+    readonly property var staff:biz.staff.uri===who?biz.staff:({})
     function mail() { Qt.openUrlExternally("mailto:"+encodeURIComponent(email).replace("%40","@")) }
     function phone(type) {
         let value=(f[type+"_display"]||f[type]||"").replace(/^tel:/,"")
@@ -41,13 +49,13 @@ Flickable {
         }
         Band { width:parent.width; y:header.corner; height:parent.height-header.corner }
         Avatar {
-            id:portrait; width:Math.min(140,profile.width*.24); height:width; person:profile.p; presence:false
+            id:portrait; width:Math.min(140,profile.width*.24); height:width; person:profile.p.photo || !profile.staff.person?.photo?profile.p:profile.staff.person; presence:false
             anchors.right:parent.right; anchors.rightMargin:profile.inset; y:identity.y
         }
         Column {
             id:identity; x:profile.inset; y:win.titleInset+24; width:portrait.x-x-20; spacing:6
             Caption { width:parent.width; color:"white"; font.pixelSize:28; text:profile.p.title||"" }
-            Caption { visible:!!text; width:parent.width; color:"white"; font.pixelSize:14; font.weight:Font.Medium; text:profile.f.job_title||"" }
+            Caption { visible:!!text; width:parent.width; color:"white"; font.pixelSize:14; font.weight:Font.Medium; text:profile.f.job_title||profile.staff.person?.job||"" }
             Row {
                 spacing:8
                 Presence { status:profile.p.status||0 }
@@ -89,6 +97,64 @@ Flickable {
                     }
                 }
             }
+        }
+    }
+    component Colleague:Rectangle {
+        id:colleague
+        required property var person
+        readonly property bool opens:!!person.uri && !person.self && !person.own
+        width:parent?parent.width:0; height:52; radius:8
+        color:person.self?Qt.alpha(win.blue,.14):overPerson.hovered && opens?Qt.alpha(win.ink,.07):"transparent"
+        Avatar { id:face; x:8; width:36; height:36; anchors.verticalCenter:parent.verticalCenter; person:colleague.person; presence:false }
+        Column {
+            anchors.left:face.right; anchors.leftMargin:12; anchors.right:parent.right; anchors.rightMargin:8
+            anchors.verticalCenter:parent.verticalCenter; spacing:2
+            Caption { width:parent.width; text:colleague.person.title||""; font.weight:Font.Medium }
+            Caption { width:parent.width; visible:!!text; text:colleague.person.job||""; color:win.sub; font.pixelSize:12 }
+        }
+        HoverHandler { id:overPerson; cursorShape:colleague.opens?Qt.PointingHandCursor:Qt.ArrowCursor }
+        TapHandler {
+            enabled:colleague.opens
+            onTapped:{ biz.openColleague(colleague.person.uri,colleague.person.title); page.showDetails() }
+        }
+    }
+    Column {
+        id:organization; objectName:"organization"
+        visible:!!profile.staff.known; height:visible?implicitHeight:0
+        x:profile.inset; y:details.y+details.height+18; width:profile.width-2*x; spacing:6
+        Rectangle { width:parent.width; height:1; color:win.line }
+        Rectangle {
+            objectName:"organizationToggle"
+            width:parent.width; height:38; radius:8; color:overTitle.hovered?Qt.alpha(win.ink,.07):"transparent"
+            activeFocusOnTab:true
+            border.width:activeFocus?1:0; border.color:win.blue
+            Accessible.role:Accessible.Button; Accessible.name:qsTr("Organization")
+            Accessible.onPressAction:profile.expanded=!profile.expanded
+            Keys.onSpacePressed:profile.expanded=!profile.expanded
+            Keys.onReturnPressed:profile.expanded=!profile.expanded
+            Caption { x:8; anchors.verticalCenter:parent.verticalCenter; text:qsTr("Organization"); font.pixelSize:15; font.weight:Font.DemiBold }
+            BusyIndicator { anchors.right:mark.left; anchors.rightMargin:8; anchors.verticalCenter:parent.verticalCenter; width:18; height:18; running:profile.expanded && !!profile.staff.loading; visible:running }
+            Glyph { id:mark; name:"down"; tint:win.sub; width:16; anchors.right:parent.right; anchors.rightMargin:10; anchors.verticalCenter:parent.verticalCenter; rotation:profile.expanded?0:-90 }
+            HoverHandler { id:overTitle; cursorShape:Qt.PointingHandCursor }
+            TapHandler { onTapped:profile.expanded=!profile.expanded }
+        }
+        Caption { x:8; visible:!profile.expanded && !!profile.staff.manager; text:qsTr("Manager:"); color:win.sub }
+        Loader {
+            width:parent.width; active:!profile.expanded && !!profile.staff.manager; visible:active
+            sourceComponent:Colleague { objectName:"manager"; person:profile.staff.manager||({}) }
+        }
+        Repeater {
+            model:profile.expanded?profile.staff.chain||[]:[]
+            Colleague { required property var modelData; person:modelData }
+        }
+        Caption {
+            x:8; topPadding:8; visible:profile.expanded && !!profile.staff.people?.length; color:win.sub
+            text:qsTr("Employees (%1)").arg((profile.staff.people||[]).length)
+        }
+        Repeater {
+            objectName:"employees"
+            model:profile.expanded?profile.staff.people||[]:[]
+            Colleague { required property var modelData; person:modelData }
         }
     }
     TapHandler { acceptedButtons:Qt.RightButton; onTapped:actions.popup() }

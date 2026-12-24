@@ -1,12 +1,14 @@
 // GPLv2+
 #pragma once
 #include "csipe.h"
+#include "Organization.h"
 #include <QObject>
 #include <QMap>
 #include <QSet>
 #include <QTimer>
 #include <QUrl>
 #include <atomic>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -30,6 +32,8 @@ class Client final : public QObject {
     Q_PROPERTY(QString selected READ selected NOTIFY selectedChanged)
     Q_PROPERTY(int presence READ presence NOTIFY peopleChanged)
     Q_PROPERTY(QVariantMap data READ data NOTIFY peopleChanged)
+    // The manager and the employees for the contact card, as asked by organization().
+    Q_PROPERTY(QVariantMap staff READ organizationInfo NOTIFY organizationChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QStringList log READ log NOTIFY logChanged)
 public:
@@ -78,6 +82,10 @@ public:
     // The privacy level of a person (sfb_access), -1 = automatic
     Q_INVOKABLE void privacy(QString id, int level);
     Q_INVOKABLE void search(QString query);
+    // Who leads the person; whole: all the managers above and the employees too.
+    Q_INVOKABLE void organization(QString id, bool whole);
+    Q_INVOKABLE void openColleague(QString id, QString name);
+    QVariantMap organizationInfo() const;
     Q_INVOKABLE void group(QString action, QString id, QString value);
     Q_INVOKABLE void meeting(QString link, bool audio);
     Q_INVOKABLE void media(QString action, QString key);
@@ -145,6 +153,7 @@ Q_SIGNALS:
     void peopleChanged();
     void listsChanged();   // follows peopleChanged, once the lists for QML are dropped
     void selectedChanged();
+    void organizationChanged();
     void messagesChanged();
     void draftChanged(QString id);
     // Play a sound of a kind ("notifySound", "ringtone") once, from Settings.
@@ -237,6 +246,30 @@ private:
     QString calendarError, ews, updated;
     class QNetworkAccessManager *exchange=nullptr;
     unsigned calendarGeneration=0;
+    // People of the organization by the address they were asked by, for this session.
+    QMap<QString, Organization::Person> staff;
+    QMap<QString, QString> staffPhotos;   // empty: there is none
+    QSet<QString> staffAsked, staffFailed;
+    QString staffOf;
+    bool staffWhole=false;
+    qint64 staffSince=0;
+    QString staffKey(const QString &id) const;
+    bool samePerson(const QString &a, const QString &b) const;
+    QList<Organization::Mailbox> reports(const QString &key) const;
+    QList<Organization::Mailbox> managers(const QString &key) const;
+    void organizationStep();
+    void askStaff(const QString &key, int attempt);
+    void askStaffPhoto(const QString &key);
+    QVariantMap staffRow(const Organization::Mailbox &box) const;
+    static QString avatarSource(const QByteArray &picture);
+    // A request to Exchange; the answer is empty after an error, and none comes after a disconnect.
+    using ExchangeAnswer=std::function<void(const QByteArray &)>;
+    void askExchange(const QByteArray &body, ExchangeAnswer done);
+    QMap<int, ExchangeAnswer> exchangeAnswers;
+    int exchangeSerial=0;
+    class QNetworkAccessManager *staffNet=nullptr;
+    class QNetworkAccessManager *exchangeManager(const QUrl &endpoint);
+    class QNetworkReply *postExchange(class QNetworkAccessManager *net, const QUrl &endpoint, const QByteArray &body);
     QSet<QString> cameras, reminded;
     qint64 nextRefresh=0;
     qint64 searchToken = 0;

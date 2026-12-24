@@ -450,6 +450,19 @@ public func loadDetails(_ item: UnsafePointer<CChar>) {
     }
 }
 
+/// Any other request to Exchange; without a body in the answer it has failed.
+@_cdecl("apple_ews") @MainActor
+public func askExchange(_ serial: Int32, _ raw: UnsafePointer<CChar>) {
+    let body = String(cString: raw)
+    let epoch = generation
+    let service = calendar
+    Task { @MainActor in
+        let answer = try? await service?.post(body)
+        guard epoch == generation else { return }
+        changes.append(["ews":Int(serial), "body":answer ?? ""])
+    }
+}
+
 // Resolve SF Symbols locally. No platform artwork is bundled with the client.
 // Match the original 15 pt PresenceDot. Rasterize the layers together to
 // preserve the 1.5 pt inset when Qt scales the badge with the avatar.

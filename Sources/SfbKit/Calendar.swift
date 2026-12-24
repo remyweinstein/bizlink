@@ -164,6 +164,19 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         return MeetingDetails(html: parser.html, required: parser.required, optional: parser.optional)
     }
 
+    /// Any other request: the answer as it came.
+    func post(_ body: String) async throws -> String {
+        var req = URLRequest(url: url, timeoutInterval: 30)
+        req.httpMethod = "POST"
+        req.setValue("text/xml; charset=utf-8", forHTTPHeaderField: "Content-Type")
+        authorize(&req)
+        req.httpBody = Data(body.utf8)
+        let (data, resp) = try await session.data(for: req)
+        let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
+        guard code == 200 else { throw code == 401 ? refused : EWSError.http(code) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
     /// GetItem with the text body; returns item id → first Skype meeting link in it.
     private func bodyLinks(_ ids: [String]) async throws -> [String: String] {
         let idXML = ids.map { "<t:ItemId Id=\"\($0.xmlEscaped)\"/>" }.joined()

@@ -183,6 +183,17 @@ void Client::demoExtras()
     updated=QTime::currentTime().toString("HH:mm");
     ownName=tr("Alexey Orlov");
     peers["anna@example.org"].fields={{"job_title",tr("Analyst")},{"note",tr("At work")},{"company",tr("Example")},{"department",tr("Analytics")},{"city",tr("Vladivostok")},{"country","RU"}};
+    const auto employee=[this](const QString &id,const QString &job,const QString &manager,const QStringList &reports={}) {
+        auto &p=staff[id];
+        p.email=id; p.job=job;
+        if (!manager.isEmpty()) p.manager={{},manager};
+        for (const auto &report:reports) p.reports.append({{},report});
+    };
+    employee("vera@example.org",tr("Director"),{},{"oleg@example.org"});
+    employee("oleg@example.org",tr("Head of department"),"vera@example.org",
+             {"anna@example.org","ira@example.org","lena@example.org","max@example.org"});
+    for (const auto id:{"anna@example.org","ira@example.org","lena@example.org","max@example.org"})
+        employee(id,tr("Analyst"),"oleg@example.org");
     peers["oleg@example.org"].lastActive=now()-7200;
     peers["anna@example.org"].groups.insert("Favorites");
     for (int i=0;i<2;++i) {
@@ -340,6 +351,10 @@ void Client::closeMedia()
         if (transfers.value(key).value("live").toBool()) retireTransfer(transfers,key,tr("Disconnected from the server"));
     calls.clear(); requests.clear(); cameras.clear();
     delete exchange; exchange=nullptr;
+    delete staffNet; staffNet=nullptr;
+    exchangeAnswers.clear();
+    staff.clear(); staffPhotos.clear(); staffAsked.clear(); staffFailed.clear(); staffOf.clear();
+    Q_EMIT organizationChanged();
     ++calendarGeneration;
     requestedMeeting.clear(); invitation.clear();
     ews.clear(); updated.clear(); periodic.stop(); nextRefresh=0;
@@ -412,31 +427,12 @@ void Client::requestCalendar(QString id)
     watcher->setFuture(QtConcurrent::run(Exchange::post, QUrl(ews),
                          loginName.isEmpty() ? profile : loginName.trimmed(), credential, body));
 #else
+    const QUrl endpoint(ews);
     if (id.isEmpty() || !exchange) {
         delete exchange;
-        exchange=new QNetworkAccessManager(this);
+        exchange=exchangeManager(endpoint);
     }
-    const QUrl endpoint(ews);
-    QNetworkRequest req(endpoint);
-    req.setTransferTimeout(30000);
-    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
-    req.setHeader(QNetworkRequest::ContentTypeHeader,"text/xml; charset=utf-8");
-    if (kerberos) {
-        if (char *header=sfb_kerberos_http_header(endpoint.host().toUtf8())) {
-            req.setRawHeader("Authorization",header);
-            free(header);
-        }
-    } else if (id.isEmpty()) connect(exchange,&QNetworkAccessManager::authenticationRequired,exchange,
-        [this,endpoint](QNetworkReply *reply,QAuthenticator *auth){
-            if (reply->url()!=endpoint || reply->property("offered").toBool()) return;
-            reply->setProperty("offered",true);
-            auth->setUser(loginName.isEmpty()?profile:loginName);
-            auth->setPassword(QString::fromUtf8(credential));
-        });
-    auto reply=exchange->post(req,id.isEmpty()?Calendar::request(QDate::currentDate()):Calendar::detailsRequest(id));
-    connect(reply,&QNetworkReply::readyRead,reply,[reply]{
-        if (reply->bytesAvailable()>8*1024*1024) reply->abort();
-    });
+    auto reply=postExchange(exchange,endpoint,id.isEmpty()?Calendar::request(QDate::currentDate()):Calendar::detailsRequest(id));
     connect(reply,&QNetworkReply::finished,exchange,[this,reply,id]{
         reply->deleteLater();
         if (!id.isEmpty()) {
@@ -455,6 +451,67 @@ void Client::requestCalendar(QString id)
         }
         if (!requestedMeeting.isEmpty()) meetingDetails(requestedMeeting);
         Q_EMIT peopleChanged();
+    });
+#endif
+}
+
+#if !defined(SFB_QT_MAC) && !defined(Q_OS_WIN)
+QNetworkAccessManager *Client::exchangeManager(const QUrl &endpoint)
+{
+    auto net=new QNetworkAccessManager(this);
+    if (!kerberos) connect(net,&QNetworkAccessManager::authenticationRequired,net,
+        [this,endpoint](QNetworkReply *reply,QAuthenticator *auth){
+            if (reply->url()!=endpoint || reply->property("offered").toBool()) return;
+            reply->setProperty("offered",true);
+            auth->setUser(loginName.isEmpty()?profile:loginName);
+            auth->setPassword(QString::fromUtf8(credential));
+        });
+    return net;
+}
+
+QNetworkReply *Client::postExchange(QNetworkAccessManager *net,const QUrl &endpoint,const QByteArray &body)
+{
+    QNetworkRequest req(endpoint);
+    req.setTransferTimeout(30000);
+    req.setAttribute(QNetworkRequest::RedirectPolicyAttribute,QNetworkRequest::ManualRedirectPolicy);
+    req.setHeader(QNetworkRequest::ContentTypeHeader,"text/xml; charset=utf-8");
+    if (kerberos) {
+        if (char *header=sfb_kerberos_http_header(endpoint.host().toUtf8())) {
+            req.setRawHeader("Authorization",header);
+            free(header);
+        }
+    }
+    auto reply=net->post(req,body);
+    connect(reply,&QNetworkReply::readyRead,reply,[reply]{
+        if (reply->bytesAvailable()>8*1024*1024) reply->abort();
+    });
+    return reply;
+}
+#endif
+
+void Client::askExchange(const QByteArray &body,ExchangeAnswer done)
+{
+    const int serial=++exchangeSerial;
+    exchangeAnswers[serial]=std::move(done);
+#ifdef SFB_QT_MAC
+    apple_ews(serial,body);   // the answer comes in tick()
+#elif defined(Q_OS_WIN)
+    auto watcher=new QFutureWatcher<Exchange::Reply>(this);
+    connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,serial]{
+        const auto result=watcher->result();
+        watcher->deleteLater();
+        if (const auto answer=exchangeAnswers.take(serial)) answer(result.error.isEmpty()?result.body:QByteArray());
+    });
+    watcher->setFuture(QtConcurrent::run(Exchange::post,QUrl(ews),
+                         loginName.isEmpty()?profile:loginName.trimmed(),credential,body));
+#else
+    const QUrl endpoint(ews);
+    if (!staffNet) staffNet=exchangeManager(endpoint);
+    auto reply=postExchange(staffNet,endpoint,body);
+    connect(reply,&QNetworkReply::finished,staffNet,[this,reply,serial]{
+        reply->deleteLater();
+        const auto result=reply->error()==QNetworkReply::NoError?reply->readAll():QByteArray();
+        if (const auto answer=exchangeAnswers.take(serial)) answer(result);
     });
 #endif
 }
@@ -502,6 +559,10 @@ void Client::tick()
         if (m.contains("mic")) {
             auto t=m["mic"].toString();
             mediaAction(t.section('|',0,0),t.section('|',1));
+        }
+        if (m.contains("ews")) {
+            if (const auto answer=exchangeAnswers.take(m["ews"].toInt())) answer(m["body"].toString().toUtf8());
+            continue;
         }
         if (m.contains("details")) {
             if (m["details"]==requestedMeeting) {
