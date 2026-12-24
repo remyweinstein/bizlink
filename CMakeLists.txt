@@ -71,6 +71,14 @@ if(BUILD_TESTING)
     add_test(NAME chat-lifecycle COMMAND ChatLifecycleTest)
     set_tests_properties(chat-lifecycle PROPERTIES TIMEOUT 10 ENVIRONMENT "G_DEBUG=fatal-criticals")
 
+    # The network is in the test: its functions are taken instead of portable/network.c.
+    add_executable(CredentialsTest portable/credentials-test.c)
+    target_include_directories(CredentialsTest PRIVATE Sources/CSipe/config Sources/CSipe/backend
+        vendor/sipe/src/api vendor/sipe/src/core)
+    target_link_libraries(CredentialsTest PRIVATE bizlink_core)
+    add_test(NAME credentials COMMAND CredentialsTest)
+    set_tests_properties(credentials PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
+
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     foreach(scenario IN ITEMS demo readonly outbound)
         add_test(NAME cli-${scenario} COMMAND ${Python3_EXECUTABLE}

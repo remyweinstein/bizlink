@@ -152,6 +152,26 @@ void sipe_http_request_session(struct sipe_http_request *request,
 void sipe_http_request_allow_redirect(struct sipe_http_request *request);
 
 /**
+ * SfbMac: the address was given by somebody else (a contact, a link, a server
+ * reached without TLS): sign in only if it is a server of the user's organization
+ *
+ * @param request pointer to opaque HTTP request data structure
+ */
+void sfb_http_request_untrusted(struct sipe_http_request *request);
+
+/**
+ * SfbMac: does the URI lead to a server of the user's organization: in the domain
+ * of the sign-in or mail address, or to the Exchange server already found?
+ *
+ * @param sipe_private SIPE core private data
+ * @param uri          URI (may be @c NULL)
+ * @param domain       one more domain to accept (may be @c NULL)
+ */
+gboolean sfb_http_own_uri(struct sipe_core_private *sipe_private,
+			  const gchar *uri,
+			  const gchar *domain);
+
+/**
  * Provide authentication information for HTTP request
  *
  * @param request  pointer to opaque HTTP request data structure

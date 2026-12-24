@@ -142,7 +142,7 @@ BizLink — нет.
 Запомненный пароль лежит в Keychain, Windows Credential Manager или Secret Service
 в Linux. Последние 200 сообщений каждой беседы и 500 звонков хранятся на
 вашем компьютере в файлах JSON **без шифрования**. Подробнее в документе
-[«Работа с BizLink»](docs/usage.ru.md).
+[«Работа с BizLink»](docs/usage.ru.md) и на странице [«Безопасность»](docs/SECURITY.ru.md).
 
 ### Можно ли попробовать BizLink без сервера?
 
@@ -176,6 +176,7 @@ BizLink — нет.
 - [Работа с BizLink](docs/usage.ru.md): вход, чаты, файлы, встречи, журналы, обновления
 - [Сборка](docs/building.ru.md): macOS, Ubuntu и Windows, тесты, устройство проекта
 - [Консольные клиенты](docs/cli.ru.md): `sfb-cli` и проверка подключения `sfb-smoke`
+- [Безопасность](docs/SECURITY.ru.md): подключения, пароль, данные на компьютере, сообщения об уязвимостях
 - [Code signing policy](docs/code-signing.md): подпись сборок и приватность (на английском)
 
 ## Лицензия

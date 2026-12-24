@@ -37,7 +37,7 @@ section{max-width:1100px;margin:auto;padding:68px 32px}h2{font-size:clamp(32px,4
 <section id="features"><h2 data-t="0"></h2><div class="grid" id="cards"></div></section>
 <div class="band"><section id="download"><h2><span data-t="1"></span> BizLink</h2><div class="grid" id="systems"></div><small data-t="6"></small></section></div>
 <section id="faq"><h2>FAQ</h2><div id="questions"></div></section></main>
-<footer><a href="#" class="brand"><img src="icon.png" alt="">BizLink</a><div class="row"><a class="docs" data-t="2"></a><a href="https://github.com/remyweinstein/bizlink/issues">Issues</a><a href="https://github.com/remyweinstein/bizlink/releases">Releases</a><a href="https://github.com/remyweinstein/bizlink/blob/main/LICENSE">GPLv2+</a></div><small data-t="7"></small></footer>
+<footer><a href="#" class="brand"><img src="icon.png" alt="">BizLink</a><div class="row"><a class="docs" data-t="2"></a><a id="security" href="https://github.com/remyweinstein/bizlink/blob/main/docs/SECURITY.md"></a><a href="https://github.com/remyweinstein/bizlink/issues">Issues</a><a href="https://github.com/remyweinstein/bizlink/releases">Releases</a><a href="https://github.com/remyweinstein/bizlink/blob/main/LICENSE">GPLv2+</a></div><small data-t="7"></small></footer>
 <dialog><img alt="BizLink"></dialog>
 <script>
 const $=s=>document.querySelector(s),repo='https://github.com/remyweinstein/bizlink',latest=repo+'/releases/latest';
@@ -58,6 +58,7 @@ function render(l){
 const t=copy[l];document.documentElement.lang=l;$('select').value=l;$('#lang').textContent=l==='zh-CN'?'中':l.toUpperCase()
 document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t[e.dataset.t])
 document.querySelectorAll('.docs').forEach(e=>e.href=repo+'/blob/main/docs/usage'+(l==='en'?'':'.'+l)+'.md')
+$('#security').textContent={en:'Security',ru:'Безопасность','zh-CN':'安全'}[l];$('#security').href=repo+'/blob/main/docs/SECURITY'+(l==='en'?'':'.'+l)+'.md'
 $('#shot').src=images[l];$('#shot').alt=t[30];$('dialog img').src=images[l];$('dialog img').alt=t[30]
 $('#cards').innerHTML=['chat','video','screen','calendar','user','settings'].map((k,i)=>'<article>'+icon(k)+'<h3>'+t[10+i*2]+'</h3><p>'+t[11+i*2]+'</p></article>').join('')
 $('#questions').innerHTML=[22,24,26,28].map(i=>'<details><summary>'+t[i]+'</summary><p>'+t[i+1]+'</p></details>').join('')

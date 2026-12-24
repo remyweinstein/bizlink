@@ -45,7 +45,9 @@
 #include "sipe-backend.h"
 #include "sipe-core.h"
 #include "sipe-core-private.h"
+#include "sipe-cal.h"
 #include "sipe-http.h"
+#include "sipe-utils.h"
 
 #define _SIPE_HTTP_PRIVATE_IF_REQUEST
 #include "sipe-http-request.h"
@@ -80,6 +82,51 @@ struct sipe_http_request {
 #define SIPE_HTTP_REQUEST_FLAG_REDIRECT  0x00000002
 #define SIPE_HTTP_REQUEST_FLAG_AUTHDATA  0x00000004
 #define SIPE_HTTP_REQUEST_FLAG_HANDSHAKE 0x00000008
+#define SIPE_HTTP_REQUEST_FLAG_UNTRUSTED 0x00000010 /* SfbMac */
+
+/* SfbMac: the domain itself or a host in it */
+static gboolean host_in_domain(const gchar *host, const gchar *domain)
+{
+	gsize h, d;
+
+	if (is_empty(host) || is_empty(domain))
+		return(FALSE);
+	h = strlen(host);
+	d = strlen(domain);
+	return((h >= d) &&
+	       (g_ascii_strcasecmp(host + h - d, domain) == 0) &&
+	       ((h == d) || (host[h - d - 1] == '.')));
+}
+
+static gboolean sfb_http_own_host(struct sipe_core_private *sipe_private,
+				  const gchar *host)
+{
+	const gchar *mail = sipe_private->email ? strchr(sipe_private->email, '@') : NULL;
+	const struct sipe_calendar *cal = sipe_private->calendar;
+	gboolean own = host_in_domain(host, SIPE_CORE_PUBLIC->sip_domain) ||
+		       (mail && host_in_domain(host, mail + 1));
+
+	/* Exchange can be in another domain; its address came from our server */
+	if (!own && host && cal && cal->as_url && g_str_has_prefix(cal->as_url, "https://")) {
+		struct sipe_http_parsed_uri *uri = sipe_http_parse_uri(cal->as_url);
+		if (uri)
+			own = g_ascii_strcasecmp(host, uri->host) == 0;
+		sipe_http_parsed_uri_free(uri);
+	}
+	return(own);
+}
+
+gboolean sfb_http_own_uri(struct sipe_core_private *sipe_private,
+			  const gchar *uri,
+			  const gchar *domain)
+{
+	struct sipe_http_parsed_uri *parsed = uri ? sipe_http_parse_uri(uri) : NULL;
+	gboolean own = parsed && (sfb_http_own_host(sipe_private, parsed->host) ||
+				  host_in_domain(parsed->host, domain));
+
+	sipe_http_parsed_uri_free(parsed);
+	return(own);
+}
 
 static void sipe_http_request_free(struct sipe_core_private *sipe_private,
 				   struct sipe_http_request *req,
@@ -250,6 +297,11 @@ static gboolean sipe_http_request_response_redirection(struct sipe_core_private 
 		if (parsed_uri) {
 			/* remove request from old connection */
 			struct sipe_http_connection_public *conn_public = req->connection;
+
+			/* SfbMac: without TLS anybody could have sent us there */
+			if (!conn_public->tls)
+				req->flags |= SIPE_HTTP_REQUEST_FLAG_UNTRUSTED;
+
 			conn_public->pending_requests = g_slist_remove(conn_public->pending_requests,
 								       req);
 
@@ -281,6 +333,20 @@ static gboolean sipe_http_request_response_unauthorized(struct sipe_core_private
 	const gchar *header = NULL;
 	guint type;
 	gboolean failed = TRUE;
+
+	/* SfbMac: neither the password nor a ticket goes over the network
+	 * unencrypted, or to a stranger who asks for it */
+	if (!conn_public->tls) {
+		SIPE_LOG_WARNING("sipe_http_request_response_unauthorized: '%s' asks for a password without TLS, refused",
+				 conn_public->host);
+		return(failed);
+	}
+	if ((req->flags & SIPE_HTTP_REQUEST_FLAG_UNTRUSTED) &&
+	    !sfb_http_own_host(sipe_private, conn_public->host)) {
+		SIPE_LOG_WARNING("sipe_http_request_response_unauthorized: '%s' is not a server of the organization, no password for it",
+				 conn_public->host);
+		return(failed);
+	}
 
 	/*
 	 * There are some buggy HTTP servers out there that add superfluous
@@ -453,7 +519,7 @@ static void sipe_http_request_response_callback(struct sipe_core_private *sipe_p
 				g_hash_table_insert(req->session->cookie_jar,
 						    g_strdup(*parts),
 						    new);
-				SIPE_DEBUG_INFO("sipe_http_request_response_callback: cookie: %s", new);
+				SIPE_DEBUG_INFO("sipe_http_request_response_callback: got cookie %u", instance);
 			}
 			g_strfreev(parts);
 		}
@@ -474,8 +540,16 @@ void sipe_http_request_response(struct sipe_http_connection_public *conn_public,
 				struct sipmsg *msg)
 {
 	struct sipe_core_private *sipe_private = conn_public->sipe_private;
-	struct sipe_http_request *req = conn_public->pending_requests->data;
+	struct sipe_http_request *req;
 	gboolean failed;
+
+	/* SfbMac: an answer nobody asked for */
+	if (!conn_public->pending_requests) {
+		SIPE_LOG_WARNING("sipe_http_request_response: unexpected answer from '%s', ignored",
+				 conn_public->host);
+		return;
+	}
+	req = conn_public->pending_requests->data;
 
 	if ((req->flags & SIPE_HTTP_REQUEST_FLAG_REDIRECT)   &&
 	    (msg->response >= SIPE_HTTP_STATUS_REDIRECTION)  &&
@@ -660,6 +734,11 @@ void sipe_http_request_session(struct sipe_http_request *request,
 void sipe_http_request_allow_redirect(struct sipe_http_request *request)
 {
 	request->flags |= SIPE_HTTP_REQUEST_FLAG_REDIRECT;
+}
+
+void sfb_http_request_untrusted(struct sipe_http_request *request)
+{
+	request->flags |= SIPE_HTTP_REQUEST_FLAG_UNTRUSTED;
 }
 
 void sipe_http_request_authentication(struct sipe_http_request *request,

@@ -1965,6 +1965,8 @@ static void photo_response_data_finalize(struct sipe_core_private *sipe_private,
 					 const gchar *photo_hash)
 {
 	if (data->request) {
+		/* SfbMac: the address is in the contact's card, written by the contact */
+		sfb_http_request_untrusted(data->request);
 		data->who        = g_strdup(uri);
 		data->photo_hash = g_strdup(photo_hash);
 

@@ -46,6 +46,7 @@ struct sipe_http_connection_public {
 	gchar *host;
 	guint32 port;
 	gboolean connected;
+	gboolean tls;                    /* SfbMac: no password without it */
 };
 
 /**

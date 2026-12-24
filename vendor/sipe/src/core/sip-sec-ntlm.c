@@ -1105,9 +1105,7 @@ sip_sec_ntlm_gen_authenticate(guchar **client_sign_key,
 		memcpy(exported_session_key, key_exchange_key, 16);
 	}
 
-	tmp = buff_to_hex_str(exported_session_key, 16);
-	SIPE_DEBUG_INFO("NTLM AUTHENTICATE: exported session key (not encrypted): %s", tmp);
-	g_free(tmp);
+	/* SfbMac: the session key is not logged */
 
 	if (IS_FLAG(neg_flags, NTLMSSP_NEGOTIATE_SIGN) ||
 	    IS_FLAG(neg_flags, NTLMSSP_NEGOTIATE_SEAL))
@@ -1837,7 +1835,7 @@ sip_sec_init_sec_context__ntlm(SipSecContext context,
 			return res;
 		}
 
-		sip_sec_ntlm_message_describe(out_buff, "Authenticate");
+		/* SfbMac: not described in the log, the password can be guessed from the response */
 
 		g_free(ctx->client_sign_key);
 		ctx->client_sign_key = client_sign_key;

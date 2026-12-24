@@ -414,7 +414,7 @@ static void sipe_conf_lync_url_cb(struct sipe_core_private *sipe_private,
 			SIPE_DEBUG_INFO("sipe_conf_lync_url_cb: no focus URI "
 					"found from URL '%s'", uri);
 
-			for (p = launcher_url_prefix; !launcher_url && *p; ++p) {
+			for (p = launcher_url_prefix; body && !launcher_url && *p; ++p) {
 				launcher_url = extract_uri_from_html(body,
 								     *p,
 								     strlen(*p));
@@ -462,6 +462,7 @@ static gboolean sipe_conf_check_for_lync_url(struct sipe_core_private *sipe_priv
 					uri);
 
 	if (request) {
+		sfb_http_request_untrusted(request); /* SfbMac: anybody can send a link */
 		sipe_http_request_ready(request);
 		return(TRUE);
 	}

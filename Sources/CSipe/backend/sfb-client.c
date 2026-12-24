@@ -544,8 +544,8 @@ static gchar *redact(const gchar *msg)
 		/* Authorization / Proxy-Authorization: keep scheme, drop credentials */
 		auth = g_regex_new("^((?:Proxy-)?Authorization:\\s*\\S+).*$",
 				   G_REGEX_RAW | G_REGEX_CASELESS | G_REGEX_MULTILINE, 0, NULL);
-		/* SOAP cleartext password (sipe-svc.c) */
-		pw = g_regex_new("(<(?:\\w+:)?Password\\b[^>]*>)[^<]*(</)",
+		/* SOAP cleartext password and the keys next to it (sipe-svc.c) */
+		pw = g_regex_new("(<(?:\\w+:)?(?:Password|BinarySecret|BinarySecurityToken)\\b[^>]*>)[^<]*(</)",
 				 G_REGEX_RAW | G_REGEX_CASELESS, 0, NULL);
 		/* web tickets: bearer SAML assertions */
 		assertion = g_regex_new("<(?:\\w+:)?Assertion\\b.*?</(?:\\w+:)?Assertion>",

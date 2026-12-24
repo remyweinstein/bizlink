@@ -142,7 +142,7 @@ login (`DOMAIN\user`), with NTLM or TLS-DSK.
 A remembered password is kept in Keychain, Windows Credential Manager or Secret
 Service on Linux. The last 200 messages of each chat and 500 calls are
 kept on your computer in JSON files that are **not encrypted**. More in
-[Using BizLink](docs/usage.md).
+[Using BizLink](docs/usage.md) and [Security](docs/SECURITY.md).
 
 ### Can I try BizLink without a server?
 
@@ -178,6 +178,7 @@ Contacts, replies, calls and meetings are simulated on your computer.
 - [Using BizLink](docs/usage.md): sign-in, chats, files, meetings, logs, updates
 - [Building](docs/building.md): macOS, Ubuntu and Windows, tests, source layout
 - [Console clients](docs/cli.md): `sfb-cli` and the `sfb-smoke` connection check
+- [Security](docs/SECURITY.md): connections, password, data on the computer, reporting a vulnerability
 - [Code signing policy](docs/code-signing.md) and privacy
 
 ## Licence

@@ -122,7 +122,7 @@ Kerberos 服务器上验证，尚未在真实的 Skype for Business Server 上�
 
 记住的密码保存在钥匙串、Windows 凭据管理器或 Linux 的 Secret Service 中。每个会话的
 最近 200 条消息和 500 条通话记录以 JSON 文件保存在您的电脑上，**未加密**。详见
-[使用 BizLink](docs/usage.zh-CN.md)。
+[使用 BizLink](docs/usage.zh-CN.md)和[安全](docs/SECURITY.zh-CN.md)。
 
 ### 没有服务器也能试用吗？
 
@@ -148,6 +148,7 @@ Kerberos 服务器上验证，尚未在真实的 Skype for Business Server 上�
 - [使用 BizLink](docs/usage.zh-CN.md)：登录、聊天、文件、会议、日志、更新
 - [构建](docs/building.zh-CN.md)：macOS、Ubuntu 和 Windows、测试、项目结构
 - [命令行客户端](docs/cli.zh-CN.md)：`sfb-cli` 和连接诊断工具 `sfb-smoke`
+- [安全](docs/SECURITY.zh-CN.md)：连接、密码、电脑上的数据、报告漏洞
 - [Code signing policy](docs/code-signing.md)：签名与隐私（英文）
 
 ## 许可证

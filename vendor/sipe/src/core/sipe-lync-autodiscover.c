@@ -55,6 +55,7 @@ struct lync_autodiscover_request {
 	const gchar **method;
 	gchar *uri;
 	gboolean is_pending;
+	gboolean plain;                    /* SfbMac: the last request went without TLS */
 };
 
 struct sipe_lync_autodiscover {
@@ -96,11 +97,23 @@ static void sipe_lync_autodiscover_cb(struct sipe_core_private *sipe_private,
 				      GSList *headers,
 				      const gchar *body,
 				      gpointer callback_data);
-static void lync_request(struct sipe_core_private *sipe_private,
-			 struct lync_autodiscover_request *request,
-			 const gchar *uri,
-			 const gchar *headers)
+/* SfbMac: FALSE when the address is refused and nothing was sent. An answer that
+ * came without TLS may be anybody's: it leads only to servers of the organization.
+ * A ticket (headers) is sent only over TLS. */
+static gboolean lync_request(struct sipe_core_private *sipe_private,
+			     struct lync_autodiscover_request *request,
+			     const gchar *uri,
+			     const gchar *headers)
 {
+	gboolean tls = g_str_has_prefix(uri, "https://");
+
+	if ((headers && !tls) ||
+	    (request->plain && !sfb_http_own_uri(sipe_private, uri, NULL))) {
+		SIPE_LOG_WARNING("lync_request: '%s' is not a safe address, refused", uri);
+		return(FALSE);
+	}
+	request->plain = !tls;
+
 	request->request = sipe_http_request_get(sipe_private,
 						 uri,
 						 headers ? headers : LYNC_AUTODISCOVER_ACCEPT_HEADER,
@@ -109,6 +122,7 @@ static void lync_request(struct sipe_core_private *sipe_private,
 
 	if (request->request)
 		sipe_http_request_ready(request->request);
+	return(request->request != NULL);
 }
 
 static GSList *sipe_lync_autodiscover_add(GSList *servers,
@@ -167,8 +181,7 @@ static void sipe_lync_autodiscover_parse(struct sipe_core_private *sipe_private,
 			if (sipe_strcase_equal(token, "Redirect")) {
 				SIPE_DEBUG_INFO("sipe_lync_autodiscover_parse: redirect to %s",
 						uri);
-				lync_request(sipe_private, request, uri, NULL);
-				next = FALSE;
+				next = !lync_request(sipe_private, request, uri, NULL);
 				break;
 
 			/* User? */
@@ -179,8 +192,11 @@ static void sipe_lync_autodiscover_parse(struct sipe_core_private *sipe_private,
 				/* remember URI for authentication failure */
 				request->uri = g_strdup(uri);
 
-				lync_request(sipe_private, request, uri, NULL);
-				next = FALSE;
+				next = !lync_request(sipe_private, request, uri, NULL);
+				if (next) {
+					g_free(request->uri);
+					request->uri = NULL;
+				}
 				break;
 
 			} else
@@ -201,8 +217,7 @@ static void sipe_lync_autodiscover_parse(struct sipe_core_private *sipe_private,
 			if (sipe_strcase_equal(token, "Redirect")) {
 				SIPE_DEBUG_INFO("sipe_lync_autodiscover_parse: redirect to %s",
 						uri);
-				lync_request(sipe_private, request, uri, NULL);
-				next = FALSE;
+				next = !lync_request(sipe_private, request, uri, NULL);
 				break;
 			} else
 				SIPE_DEBUG_INFO("sipe_lync_autodiscover_parse: unknown token %s",
@@ -215,7 +230,9 @@ static void sipe_lync_autodiscover_parse(struct sipe_core_private *sipe_private,
 		const gchar *access_location = sipe_xml_attribute(xml, "AccessLocation");
 
 		/* User: topology information of the user’s home server */
-		if ((node = sipe_xml_child(xml, "User")) != NULL) {
+		/* SfbMac: not from an answer without TLS, it names the server to sign in to */
+		if (!request->plain &&
+		    (node = sipe_xml_child(xml, "User")) != NULL) {
 			gpointer id = request->id;
 
 			/* Active request? */
@@ -289,7 +306,8 @@ static void sipe_lync_autodiscover_webticket(struct sipe_core_private *sipe_priv
 				auth_uri);
 		g_free(saml);
 
-		lync_request(sipe_private, request, auth_uri, headers);
+		if (!lync_request(sipe_private, request, auth_uri, headers))
+			sipe_lync_autodiscover_queue_request(sipe_private, request);
 		g_free(headers);
 
 	} else if (sipe_private->sfb_http_auth_failed) {
@@ -336,6 +354,7 @@ static void sipe_lync_autodiscover_cb(struct sipe_core_private *sipe_private,
 										     "X-MS-WebTicketURL");
 
 				if (!(webticket_uri &&
+				      !request->plain && /* SfbMac */
 				      sipe_webticket_request_with_auth(sipe_private,
 								       request->session,
 								       webticket_uri,
@@ -390,6 +409,7 @@ static void sipe_lync_autodiscover_request(struct sipe_core_private *sipe_privat
 
 			SIPE_DEBUG_INFO("sipe_lync_autodiscover_request: trying '%s'", uri);
 
+			request->plain = FALSE; /* SfbMac: our own address */
 			lync_request(sipe_private, request, uri, NULL);
 			g_free(uri);
 

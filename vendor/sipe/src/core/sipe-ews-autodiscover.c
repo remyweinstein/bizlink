@@ -229,7 +229,15 @@ static gboolean sipe_ews_autodiscover_url(struct sipe_core_private *sipe_private
 					  const gchar *url)
 {
 	struct sipe_ews_autodiscover *sea = sipe_private->ews_autodiscover;
-	gchar *body = g_strdup_printf("<Autodiscover xmlns=\"http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006\">"
+	gchar *body;
+
+	/* SfbMac: this request signs in */
+	if (!g_str_has_prefix(url, "https://")) {
+		SIPE_LOG_WARNING("sipe_ews_autodiscover_url: '%s' is not an HTTPS address, refused", url);
+		return(FALSE);
+	}
+
+	body = g_strdup_printf("<Autodiscover xmlns=\"http://schemas.microsoft.com/exchange/autodiscover/outlook/requestschema/2006\">"
 				      " <Request>"
 				      "  <EMailAddress>%s</EMailAddress>"
 				      "  <AcceptableResponseSchema>http://schemas.microsoft.com/exchange/autodiscover/outlook/responseschema/2006a</AcceptableResponseSchema>"
@@ -276,7 +284,14 @@ static void sipe_ews_autodiscover_redirect_response(struct sipe_core_private *si
 		const gchar *location = sipe_utils_nameval_find_instance(headers,
 									 "Location",
 									 0);
-		if (location)
+		/* SfbMac: this answer came without TLS and may be anybody's */
+		const gchar *domain = strchr(sea->email, '@');
+		gboolean own = sfb_http_own_uri(sipe_private, location,
+						domain ? domain + 1 : NULL);
+		if (location && !own)
+			SIPE_LOG_WARNING("sipe_ews_autodiscover_redirect_response: '%s' is not a server of the organization, refused",
+					 location);
+		if (own)
 			failed = !sipe_ews_autodiscover_url(sipe_private,
 							    location);
 	}
@@ -313,7 +328,6 @@ static void sipe_ews_autodiscover_request(struct sipe_core_private *sipe_private
 	static const struct autodiscover_method methods[] = {
 		{ "https://Autodiscover.%s/Autodiscover/Autodiscover.xml", FALSE },
 		{ "http://Autodiscover.%s/Autodiscover/Autodiscover.xml",  TRUE  },
-		{ "http://Autodiscover.%s/Autodiscover/Autodiscover.xml",  FALSE },
 		{ "https://%s/Autodiscover/Autodiscover.xml",              FALSE },
 		{ NULL,                                                    FALSE },
 	};

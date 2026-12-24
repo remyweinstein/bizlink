@@ -177,6 +177,14 @@ static gboolean sipe_svc_https_request(struct sipe_core_private *sipe_private,
 	struct sipe_http_request *request = NULL;
 	struct sipe_svc *svc;
 
+	/* SfbMac: passwords and tickets are inside of these requests */
+	if (!uri || !g_str_has_prefix(uri, "https://")) {
+		SIPE_LOG_WARNING("sipe_svc_https_request: '%s' is not an HTTPS address, refused",
+				 uri ? uri : "");
+		g_free(data);
+		return(FALSE);
+	}
+
 	sipe_svc_init(sipe_private);
 	svc = sipe_private->svc;
 

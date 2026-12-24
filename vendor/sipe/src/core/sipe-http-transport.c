@@ -454,7 +454,9 @@ struct sipe_http_connection_public *sipe_http_transport_new(struct sipe_core_pri
 	struct sipe_http_connection *conn = NULL;
 	/* host name matching should be case insensitive */
 	gchar *host = g_ascii_strdown(host_in, -1);
-	gchar *host_port = g_strdup_printf("%s:%" G_GUINT32_FORMAT, host, port);
+	/* SfbMac: a plain connection is never taken for one with TLS */
+	gchar *host_port = g_strdup_printf("%s:%" G_GUINT32_FORMAT "%s", host, port,
+					   use_tls ? "" : " (no TLS)");
 
 	sipe_http_init(sipe_private);
 
@@ -486,6 +488,7 @@ struct sipe_http_connection_public *sipe_http_transport_new(struct sipe_core_pri
 
 			conn->host_port           = host_port;
 			conn->use_tls             = use_tls;
+			conn->public.tls          = use_tls;
 
 			g_hash_table_insert(http->connections,
 					    host_port,
