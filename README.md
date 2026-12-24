@@ -35,6 +35,8 @@ affiliated with Microsoft.
 - Presence: your own status and note, contact statuses including "On the phone"
   and "In a conference"
 - Audio and video calls, screen sharing (VbSS), joining meetings by link
+- Call and conference recording, and recordings turned into text with the time and
+  who spoke, on your computer, without a cloud service
 - A single window shared from Skype for Business (RDP), in a direct call or a meeting;
   you can also control it, if the other person agrees
 - Your screen can be shown over RDP too: to those whose program does not take
@@ -143,7 +145,8 @@ login (`DOMAIN\user`), with NTLM or TLS-DSK.
 
 A remembered password is kept in Keychain, Windows Credential Manager or Secret
 Service on Linux. The last 200 messages of each chat and 500 calls are
-kept on your computer in JSON files that are **not encrypted**. More in
+kept on your computer in JSON files that are **not encrypted**. Calls you record, and their
+text, stay on your computer too, not encrypted. More in
 [Using BizLink](docs/usage.md) and [Security](docs/SECURITY.md).
 
 ### Can I try BizLink without a server?
