@@ -303,6 +303,10 @@ void
 sfb_media_add_failed(struct sipe_core_private *sipe_private,
 		     const gchar *callid, const gchar *reason);
 
+/* SfbMac: the Call-ID of the direct audio call with this person, or NULL (g_free) */
+gchar *
+sfb_media_direct_call_with(struct sipe_core_private *sipe_private, const gchar *who);
+
 void
 sfb_media_add_person(struct sipe_core_public *sipe_public,
 		     struct sipe_media_call *call, const gchar *who);

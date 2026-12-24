@@ -204,6 +204,7 @@ sipe_session_remove(struct sipe_core_private *sipe_private,
 	sipe_utils_slist_free_full(session->pending_invite_queue, g_free);
 	g_free(session->sfb_call_with);
 	g_free(session->sfb_replaces);
+	g_free(session->sfb_follows);
 
 	g_hash_table_destroy(session->unconfirmed_messages);
 	if (session->conf_unconfirmed_messages)

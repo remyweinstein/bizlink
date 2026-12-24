@@ -402,21 +402,6 @@ void Client::activeWindow(bool visible)
     if (visible && peers.contains(active)) sendReceipt(active);
 }
 
-void Client::setCallChatReading(const QString &call,const QString &peer,bool reading)
-{
-    if (!reading) {
-        readingCallChats.remove(call);
-        return;
-    }
-    readingCallChats.insert(call,peer);
-    auto person=peers.find(peer);
-    if (person!=peers.end() && person->unread>0) {
-        person->unread=0;
-        if (!refresh.isActive()) refresh.start(0);
-    }
-    sendReceipt(peer);
-}
-
 int Client::badgeCount() const
 {
     if (offlineDemo || (mode!="online" && mode!="retry")) return 0;
@@ -743,10 +728,20 @@ void Client::handleExtra(const sfb_event &e)
         if (p.name.isEmpty()) p.name=p.meeting?tr("Meeting"):tr("Group chat");
         if (fresh) { p.order=++sequence; select(room); Q_EMIT showChat(); }
         meetingOpened(room);
+        watchCameras();
         break;
     }
     case SFB_EV_CHAT_MEMBER:
         if (e.n1) peers[room].members.insert(id); else peers[room].members.remove(id);
+        break;
+    case SFB_EV_CHAT_ATTENDEE:
+        if (!peers.contains(room)) return;
+        if (a.isEmpty()) peers[room].attendees.clear();
+        else if (e.n1) peers[room].attendees[id]={b.simplified(),(e.n1&SFB_ATTENDEE_AUDIO)!=0,(e.n1&SFB_ATTENDEE_CAMERA)!=0,
+                                                  quint32(quint64(e.n2)>>32),quint32(e.n2)};
+        else peers[room].attendees.remove(id);
+        if (!b.simplified().isEmpty() && !id.isEmpty()) peers[room].memberNames[id]=b.simplified();
+        watchCameras();
         break;
     case SFB_EV_CHAT_TOPIC:
         if (!a.isEmpty()) {
@@ -767,7 +762,7 @@ void Client::handleExtra(const sfb_event &e)
             items.last()=msg; Q_EMIT messagesChanged();
         }
         break;
-    case SFB_EV_CHAT_CLOSED: if (peers.contains(room)) peers[room].chat=nullptr; break;
+    case SFB_EV_CHAT_CLOSED: if (peers.contains(room)) { peers[room].chat=nullptr; peers[room].attendees.clear(); } break;
     case SFB_EV_EWS: {
         QUrl url(a);
         QString domain=profile.section('@',-1);
@@ -777,7 +772,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     }
     case SFB_EV_CALL: case SFB_EV_CALL_ADDING: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
-    case SFB_EV_CALL_CONTROL: handleMedia(e); break;
+    case SFB_EV_CALL_CONTROL: case SFB_EV_CALL_SPEAKER: case SFB_EV_CALL_CAMERA: handleMedia(e); break;
     default: return;
     }
     if (!refresh.isActive()) refresh.start(50);
@@ -818,6 +813,7 @@ void Client::saveHistory()
             row["meeting"]=it->meeting;
             row["conference"]=it->conferenceKey;
             row["members"]=QStringList(it->members.values());
+            row["memberNames"]=it->memberNames;
         }
         threads[it.key()]=row;
         storeTitle(it.key());
@@ -924,6 +920,7 @@ void Client::loadHistory()
         p.conferenceKey=row["conference"].toString();
         const auto members=row["members"].toStringList();
         p.members=QSet<QString>(members.cbegin(),members.cend());
+        p.memberNames=row["memberNames"].toMap();
         p.name=row["name"].toString().simplified();   // 0.8.2 kept line breaks
         if (multi) p.name=chatName(p.name,p.meeting?tr("Meeting"):tr("Group chat"));
         p.items=row["items"].toList();

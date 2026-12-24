@@ -54,6 +54,7 @@ def video_declined(message):
 
 
 FOCUS = "sip:owner@example.org;gruu;opaque=app:conf:focus:id:M1"
+PHONE = "sip:+15550100@example.org;user=phone"
 roster, called = {}, []
 
 
@@ -63,6 +64,14 @@ def tell(who=None, state="", kind="partial"):
               f'<p7:media-state>{state}</p7:media-state></media>') if state else ""
     user = (f'<user entity="sip:{who}@example.org" state="full"><endpoint entity="{{1}}" p7:session-type="applicationsharing">'
             f'<status>connected</status>{screen}</endpoint></user>') if who else ""
+    # somebody who came by phone, without the chat, and leaves when Dave shows his screen
+    if kind == "full":
+        user += (f'<user entity="{PHONE}" state="full"><display-text>Erin</display-text>'
+                 '<endpoint entity="{2}" p7:session-type="audio-video"><status>connected</status>'
+                 '<media id="1"><type>audio</type><status>sendrecv</status><p7:media-source-id>5</p7:media-source-id></media>'
+                 '<media id="2"><type>video</type><status>sendonly</status><p7:media-source-id>6</p7:media-source-id></media></endpoint></user>')
+    elif who == "dave":
+        user += f'<user entity="{PHONE}" state="deleted"/>'
     info = ('<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" '
             'xmlns:p7="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" '
             f'entity="{FOCUS}" state="{kind}"><users>{user}</users></conference-info>')
@@ -209,6 +218,10 @@ elif scenario == "meeting":
     ok = ok and all("x-applicationsharing-role:viewer" in o and "m=video" not in o for o in offers)
     ok = ok and errors.count("example.org shows a screen in the meeting") == 2 and errors.count("nobody shows a screen") == 1
     ok = ok and errors.count("calling the server of the meeting again") == 1
+    # everybody is told of, with the chat or without it
+    who = [line for line in lines if line.startswith("WHO ")]
+    ok = ok and who[0] == "WHO begins" and f"WHO {PHONE} Erin 7 5 6" in who and f"WHO {PHONE} - 0 0 0" in who
+    ok = ok and "WHO sip:carol@example.org - 1 0 0" in who
 elif scenario == "late":
     ok = ok and any("m=video 0 " in o for o in offers)
     ok = ok and "connecting once more" not in errors and "is taken over RDP" in errors

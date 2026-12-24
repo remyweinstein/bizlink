@@ -34,7 +34,7 @@ void VideoSurface::detach()
 {
 #ifdef SFB_QT_MAC
     if (!key.isEmpty())
-        apple_embed_video(reinterpret_cast<void*>(key.toULongLong(nullptr,16)),nullptr,0,0,0,0);
+        (own?apple_embed_preview:apple_embed_video)(reinterpret_cast<void*>(key.toULongLong(nullptr,16)),nullptr,0,0,0,0);
 #endif
 }
 
@@ -66,9 +66,17 @@ void VideoSurface::refreshFrame()
 #ifdef SFB_QT_MAC
     if (!window()->isVisible()) { detach(); return; }
     const auto rect=mapRectToScene(boundingRect());
-    apple_embed_video(call,reinterpret_cast<void*>(window()->winId()),
+    (own?apple_embed_preview:apple_embed_video)(call,reinterpret_cast<void*>(window()->winId()),
                       rect.x(),rect.y(),rect.width(),rect.height());
 #elif defined(SFB_QT_MEDIA)
+    if (own) {
+        gst_take_preview_frame(call,[](void *context,const uint8_t *pixels,int width,int height,int stride){
+            auto surface=static_cast<VideoSurface*>(context);
+            surface->frame=QImage(pixels,width,height,stride,QImage::Format_RGB32).mirrored(true,false);
+            surface->update();
+        },this);
+        return;
+    }
     gst_take_video_frame(call,[](void *context,const uint8_t *pixels,int width,int height,int stride){
         if (stride<=0) return;
         auto surface=static_cast<VideoSurface*>(context);

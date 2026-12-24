@@ -144,7 +144,6 @@ void Client::reset(bool keepLog)
     probed.clear();
     probing.stop();
     asking.stop();
-    readingCallChats.clear();
     callChats.clear();
     callRooms.clear();
     addingRoom.clear();
@@ -239,6 +238,45 @@ bool Client::unknownClient(const QString &id, const Person &p) const
         && !bizlinkUsers.contains(id) && !skyworkUsers.contains(id) && !skypeUsers.contains(id);
 }
 
+// The people of a meeting by name, the user last.
+QVariantList Client::attendees(const Person &meeting) const
+{
+    QVariantList rows;
+    for (auto it=meeting.attendees.cbegin();it!=meeting.attendees.cend();++it) {
+        auto row=personFor(it.key());
+        const auto known=peers.value(it.key()).name;
+        const auto &title=known.isEmpty()?it->name:known;
+        if (!title.isEmpty()) row["title"]=title;
+        row["audio"]=it->audio;
+        row["camera"]=it->camera;
+        row["audioId"]=it->audioId;
+        row["videoId"]=it->videoId;
+        row["me"]=it.key()==user;
+        rows.append(row);
+    }
+    std::sort(rows.begin(),rows.end(),[](const QVariant &left,const QVariant &right) {
+        const auto a=left.toMap(), b=right.toMap();
+        if (a["me"]!=b["me"]) return b["me"].toBool();
+        return a["title"].toString().localeAwareCompare(b["title"].toString())<0;
+    });
+    return rows;
+}
+
+// The members of a chat by name, the user last; the address is only for those nobody named.
+QStringList Client::memberTitles(const Person &room) const
+{
+    QStringList titles;
+    for (const auto &id:room.members) {
+        if (id==user) continue;
+        auto title=peers.value(id).name;
+        if (title.isEmpty()) title=room.memberNames.value(id).toString();
+        titles.append(title.isEmpty()?id:title);
+    }
+    std::sort(titles.begin(),titles.end(),[](const QString &a,const QString &b) { return a.localeAwareCompare(b)<0; });
+    if (room.members.contains(user)) titles.append(ownName.isEmpty()?user:ownName);
+    return titles;
+}
+
 QVariantMap Client::info(const QString &id, const Person &p) const
 {
     QVariantMap last;
@@ -251,7 +289,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
         title=audioConference ? tr("Audio conference") : (p.name.isEmpty() ? id : p.name);
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
-            {"members",QStringList(p.members.values())},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
+            {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"access",id==user?0:p.access}, {"accessAuto",p.accessAuto}, {"hasDraft", !p.draft.isEmpty()},
             {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(last.value("text").toString())) : tr("Draft · %1").arg(p.draft)},
             {"time", last.value("time").toString()}, {"order", p.order}};
@@ -400,7 +438,7 @@ void Client::append(const QString &id, QString text, bool mine, QString time, QS
     p.items.append(fields);
     if (p.items.size() > 200) p.items.removeFirst();
     p.order = ++sequence;
-    if (!mine && !notice && (active != id || !focused) && !readingCallChats.values().contains(id)) {
+    if (!mine && !notice && (active != id || !focused)) {
         p.unread++;
         if (!offlineDemo && !attachment) Q_EMIT notification(p.name.isEmpty() ? id : p.name, fields.value("important").toBool() ? QStringLiteral("\u2757 ")+text : text, id);
     } else if (!mine && !notice) sendReceipt(id);
@@ -604,7 +642,7 @@ void Client::reactionEvent(const QString &id, const QString &target, const QStri
     items[found] = m;
     saveSoon();
     Q_EMIT messagesChanged();
-    if (!emoji.isEmpty() && (active != id || !focused) && !readingCallChats.values().contains(id)) {
+    if (!emoji.isEmpty() && (active != id || !focused)) {
         const auto about = m.value("fileName", m.value("text")).toString().simplified();
         Q_EMIT notification(person->name.isEmpty() ? id : person->name,
                             tr("%1 to the message: %2").arg(emoji, about.size() > 80 ? about.left(80) + QStringLiteral("…") : about), id);

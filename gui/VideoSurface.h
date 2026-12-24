@@ -8,6 +8,8 @@
 class VideoSurface : public QQuickPaintedItem {
     Q_OBJECT
     Q_PROPERTY(QString callKey READ callKey WRITE setCallKey NOTIFY callKeyChanged)
+    // Our own camera instead of what the other person sends, as in a mirror.
+    Q_PROPERTY(bool own MEMBER own)
     // The size of the picture, when the mouse is to be followed on it.
     Q_PROPERTY(QSize picture MEMBER picture NOTIFY pictureChanged)
     // The user controls the screen shown: the mouse over the picture, and the keyboard
@@ -50,7 +52,7 @@ private:
     void letGo(bool onlyKeys=false);
 
     QSize picture;
-    bool control=false;
+    bool control=false, own=false;
     QPoint wheel;
     QMetaObject::Connection activity;
     QString key;

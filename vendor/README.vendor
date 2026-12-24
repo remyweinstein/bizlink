@@ -136,6 +136,29 @@ Qt desktop:
   server: while the presenter still sends video, an RDP viewer gets a 32x32 picture with the sign of a
   pause. It ended by itself after 17 seconds once, and had not after 20 another time; after 25 we call once
   more (that call was checked with a fake server only).
+- src/core/sipe-conf.c (SfbMac): sfb_conf_attendee_of_user() — everybody in the roster of a meeting goes to
+  the client, not only those with the chat, whether they have the audio and a camera, and their
+  media-source-id: the server puts it into the CSRC list of its RTP ([MS-RTP] 2.2.1), the first one is the
+  dominant speaker (sfb-media.c).
+- src/core/sipe-media.c (SfbMac): video offered to a conference is RTP/SAVP at once when the policy requires
+  encryption, with mst-mode=NI-TC, as Skype for Business offers it: the A/V MCU answered the former offer with
+  port 0. Not checked with a real MCU yet. sfb_core_media_video_direction(): a=recvonly while our camera is off.
+- src/core/sipe-conf.c, sipe-media.c (SfbMac): an invitation to a conference from the person of the direct call
+  we are in (they are adding somebody): the conference audio joins beside that call and replaces it
+  (session->sfb_follows). It used to be left out without a word, and their client gave up after 30 s.
+  Seen with SfB 16.0.10417 on 24 December 2026: their client is in the conference with a=inactive audio; when we
+  ended the direct call 0.1 s after our audio had joined, it left after 30 s too. Now the direct call is theirs to
+  end, we do it after 5 s (sfb_media_followed(), sfb_backend_media_wait()). [MS-CONFAV] does not say so. Checked with
+  the same SfB on the same day, an audio call: it ended the direct call 0.1 s after the roster had shown our audio,
+  took its own off hold and the third person came in. The attempt that failed had video in the direct call, that is
+  not checked again yet. Also checked by scripts/test_add_person.py follow|follow-late.
+- src/core/sipe-media.c (SfbMac): a=recvonly / a=inactive of the other side's video is told to the backend
+  (sfb_backend_media_remote_sends): their camera is off, the last picture must go.
+- src/core/sipe-media.c (SfbMac): INVITEs that cross. 491 for a re-INVITE does not end the call, what was to be
+  said is said again after 2-4 s (sfb_invite_again()); an offer of theirs with a stream we were about to offer is
+  answered with that stream (sfb_answer_offer()), also in a call we started; an answer has no line they did not
+  offer. Seen with SfB 16.0.10417 on 24 December 2026, both cameras turned on within 3 s.
+  Checked by scripts/test_add_person.py cross|cross-hold|theirs.
 - RDP (SFB_RDP): not a change of the core. The viewer is ours (Sources/CSipe/backend/sfb-rdp.c, with
   FreeRDP); sipe-appshare.c is not built, it only shows how SfB names the stream.
   Checked by gui/apple/RdpTest.c and scripts/test_rdp_call.py.

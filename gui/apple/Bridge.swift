@@ -13,6 +13,7 @@ private final class PictureView: NSView {
 @MainActor private final class Stream {
     let video: VideoSession
     var host: NSView?
+    var preview: NSView?
     var presenting = false
     var overlay: ShareOverlay?
     // the person who sees this screen controls it: only while `lets`, which only the user sets
@@ -25,15 +26,34 @@ private final class PictureView: NSView {
         if !screen { sfb_video_request_keyframe(client, call) }
     }
     func embed(in parent: NSView?, rect: NSRect) {
-        guard let parent, !rect.isEmpty else {
-            host?.removeFromSuperview()
+        host = place(host, video.remoteLayer, in: parent, rect: rect)
+    }
+    /// Our own camera; it may lie over the picture of the other person.
+    func embedPreview(in parent: NSView?, rect: NSRect) {
+        guard let layer = video.previewLayer else {
+            preview?.removeFromSuperview()
+            preview = nil
             return
         }
-        let view = host ?? PictureView()
-        if host == nil {
+        if preview?.layer !== layer {   // the camera was turned off and on
+            preview?.removeFromSuperview()
+            preview = nil
+        }
+        preview = place(preview, layer, in: parent, rect: rect)
+        if let preview, let host, let views = preview.superview?.subviews, host.superview === preview.superview,
+           let own = views.firstIndex(of: preview), let other = views.firstIndex(of: host), own < other {
+            preview.superview?.addSubview(preview, positioned: .above, relativeTo: host)
+        }
+    }
+    private func place(_ old: NSView?, _ layer: CALayer, in parent: NSView?, rect: NSRect) -> NSView? {
+        guard let parent, !rect.isEmpty else {
+            old?.removeFromSuperview()
+            return old
+        }
+        let view = old ?? PictureView()
+        if old == nil {
+            view.layer = layer
             view.wantsLayer = true
-            view.layer = video.remoteLayer
-            host = view
         }
         var position = rect
         if !parent.isFlipped { position.origin.y = parent.bounds.height - rect.maxY }
@@ -42,6 +62,7 @@ private final class PictureView: NSView {
             parent.addSubview(view)
         }
         if view.frame != position { view.frame = position }
+        return view
     }
     /// The user's own decision, at once: what is still on its way is not done any more.
     func permit(_ yes: Bool) {
@@ -56,6 +77,7 @@ private final class PictureView: NSView {
         video.stopScreen()
         video.stopCamera()
         host?.removeFromSuperview()
+        preview?.removeFromSuperview()
     }
 }
 
@@ -105,6 +127,7 @@ public func video(_ call: UnsafeMutableRawPointer, _ action: Int32) {
     guard let h = current else { return }
     let id = UInt(bitPattern: call)
     if action == 0 { streams.removeValue(forKey: id)?.stop(); return }
+    if action == 5 { streams[id]?.video.forgetPicture(); return }
     let s = streams[id] ?? Stream(h, call, action == 3)
     streams[id] = s
     if action == 3 {
@@ -172,6 +195,13 @@ public func embedVideo(_ call: UnsafeMutableRawPointer, _ parent: UnsafeMutableR
                        _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
     let view = parent.map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() }
     streams[UInt(bitPattern: call)]?.embed(in: view, rect: NSRect(x:x, y:y, width:width, height:height))
+}
+
+@_cdecl("apple_embed_preview") @MainActor
+public func embedPreview(_ call: UnsafeMutableRawPointer, _ parent: UnsafeMutableRawPointer?,
+                         _ x: Double, _ y: Double, _ width: Double, _ height: Double) {
+    let view = parent.map { Unmanaged<NSView>.fromOpaque($0).takeUnretainedValue() }
+    streams[UInt(bitPattern: call)]?.embedPreview(in: view, rect: NSRect(x:x, y:y, width:width, height:height))
 }
 
 @_cdecl("apple_badge") @MainActor

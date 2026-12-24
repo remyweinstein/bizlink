@@ -609,6 +609,7 @@ void sipe_core_im_send(struct sipe_core_public *sipe_public,
 		       const gchar *who,
 		       const gchar *what);
 /* SfbMac patch: with a number that comes back with the fate of the message */
+gboolean sfb_core_media_video_direction(struct sipe_media_call *call, gboolean sends);
 void sfb_core_im_send(struct sipe_core_public *sipe_public,
 		      const gchar *who,
 		      const gchar *what,

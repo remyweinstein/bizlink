@@ -546,7 +546,11 @@ static void screen_shown(struct video *v,int area,int x,int y)
     "x264enc tune=zerolatency speed-preset=ultrafast key-int-max=30 bitrate=900 ! h264parse config-interval=-1 ! " \
     "video/x-h264,profile=constrained-baseline,stream-format=avc,alignment=au ! " \
     "appsink name=capture emit-signals=true sync=false"
-#define CAMERA " ! " ENCODER("width=640,height=360")
+// The camera is also shown to the user.
+#define CAMERA " ! videoconvert ! tee name=camera " \
+    "camera. ! queue max-size-buffers=2 leaky=downstream ! " ENCODER("width=640,height=360") " async=false " \
+    "camera. ! queue max-size-buffers=1 leaky=downstream ! videoconvert ! videoscale ! " \
+    "video/x-raw,format=BGRA,width=640,height=360 ! appsink name=preview sync=false async=false max-buffers=1 drop=true"
 // A screen goes as video or, over RDP, as it is.
 #define SCREEN " ! videoconvert ! videorate ! video/x-raw,format=BGRx,framerate=15/1 ! tee name=ways " \
     "ways. ! valve name=encoded ! queue max-size-buffers=2 leaky=downstream ! " ENCODER("width=1280,height=720") " async=false " \
@@ -670,6 +674,34 @@ static bool start_portal(struct video *v)
 }
 #endif
 
+// The newest picture of an appsink, if there is one.
+static bool take_sample(GstElement *bin,const char *name,gst_frame_callback callback,void *context)
+{
+    GstElement *sink=bin?gst_bin_get_by_name(GST_BIN(bin),name):NULL;
+    if (!sink) return false;
+    GstSample *sample=gst_app_sink_try_pull_sample(GST_APP_SINK(sink),0);
+    gst_object_unref(sink);
+    if (!sample) return false;
+    GstVideoInfo info;
+    GstVideoFrame frame;
+    const bool shown=gst_video_info_from_caps(&info,gst_sample_get_caps(sample)) &&
+        gst_video_frame_map(&frame,&info,gst_sample_get_buffer(sample),GST_MAP_READ);
+    if (shown) {
+        callback(context,GST_VIDEO_FRAME_PLANE_DATA(&frame,0),
+                 GST_VIDEO_FRAME_WIDTH(&frame),GST_VIDEO_FRAME_HEIGHT(&frame),
+                 GST_VIDEO_FRAME_PLANE_STRIDE(&frame,0));
+        gst_video_frame_unmap(&frame);
+    }
+    gst_sample_unref(sample);
+    return shown;
+}
+
+void gst_take_preview_frame(void *call,gst_frame_callback callback,void *context)
+{
+    struct video *v=streams?g_hash_table_lookup(streams,call):NULL;
+    if (v) take_sample(v->sender,"preview",callback,context);
+}
+
 void gst_take_video_frame(void *call,gst_frame_callback callback,void *context,bool again)
 {
     if (!streams) return;
@@ -680,27 +712,12 @@ void gst_take_video_frame(void *call,gst_frame_callback callback,void *context,b
     if (pixels) callback(context,v->pixels,v->width,v->height,v->width*4);
     v->fresh=FALSE;
     g_mutex_unlock(&lock);
-    if (pixels || !v->receiver) return;
-    GstElement *sink=gst_bin_get_by_name(GST_BIN(v->receiver),"decoded");
-    if (!sink) return;
-    GstSample *sample=gst_app_sink_try_pull_sample(GST_APP_SINK(sink),0);
-    gst_object_unref(sink);
-    if (!sample) return;
-    GstVideoInfo info;
-    GstVideoFrame frame;
-    if (gst_video_info_from_caps(&info,gst_sample_get_caps(sample)) &&
-        gst_video_frame_map(&frame,&info,gst_sample_get_buffer(sample),GST_MAP_READ)) {
-        callback(context,GST_VIDEO_FRAME_PLANE_DATA(&frame,0),
-                 GST_VIDEO_FRAME_WIDTH(&frame),GST_VIDEO_FRAME_HEIGHT(&frame),
-                 GST_VIDEO_FRAME_PLANE_STRIDE(&frame,0));
-        gst_video_frame_unmap(&frame);
-        // The screen has gone over to the video.
-        g_mutex_lock(&lock);
-        g_clear_pointer(&v->pixels,g_free);
-        v->size=0;
-        g_mutex_unlock(&lock);
-    }
-    gst_sample_unref(sample);
+    if (pixels || !take_sample(v->receiver,"decoded",callback,context)) return;
+    // The screen has gone over to the video.
+    g_mutex_lock(&lock);
+    g_clear_pointer(&v->pixels,g_free);
+    v->size=0;
+    g_mutex_unlock(&lock);
 }
 
 bool gst_video_control(void *call,int action)
@@ -713,6 +730,16 @@ bool gst_video_control(void *call,int action)
         g_hash_table_steal(streams,call);
         g_mutex_unlock(&lock);
         if (v) destroy(v);
+        return true;
+    }
+    if (action==5) {   // their camera is off: the last picture is not kept for the next one
+        g_mutex_unlock(&lock);
+        GstElement *sink=v && v->receiver?gst_bin_get_by_name(GST_BIN(v->receiver),"decoded"):NULL;
+        if (sink) {
+            GstSample *old=gst_app_sink_try_pull_sample(GST_APP_SINK(sink),0);
+            if (old) gst_sample_unref(old);
+            gst_object_unref(sink);
+        }
         return true;
     }
     if (!v) {

@@ -1,4 +1,6 @@
 {
+ "Expand the list": "Развернуть список",
+ "Collapse the list": "Свернуть список",
  "\"%1\" is not a valid conference URI": "«%1» — неверный адрес конференции",
  "%1 declined the invitation or is unavailable": "%1 не принимает приглашение или недоступен",
  "%1 does not want to be disturbed": "%1 просит не беспокоить",
@@ -562,5 +564,7 @@
  "file": "файл",
  "main": "основной",
  "microphone off": "микрофон выключен",
+ "The other side did not accept the video. The call continues without it.": "Другая сторона не приняла видео. Звонок продолжается без него.",
+ "without sound": "без звука",
  "unofficial client for Skype for Business Server": "неофициальный клиент для Skype for Business Server"
 }

@@ -27,6 +27,15 @@ static void decoded(void *ctx,const uint8_t *pixels,int width,int height,int str
     ++videoFrames;
 }
 
+static int ownFrames;
+static void own(void *ctx,const uint8_t *pixels,int width,int height,int stride)
+{
+    g_assert_nonnull(pixels);
+    g_assert_cmpint(width,==,640);
+    g_assert_cmpint(height,==,360);
+    ++ownFrames;
+}
+
 void sfb_video_request_keyframe(sfb_client *client,void *call) {}
 void sfb_call_hangup(sfb_client *client,void *call) {}
 void sfb_screen_set_input(sfb_client *client,sfb_input_cb cb,void *ctx) {}
@@ -148,11 +157,23 @@ int main(void)
     g_assert_true(gst_video_control(&id,1));
     g_assert_true(gst_video_control(&id,2));
     for (int i=0;i<200 && (g_atomic_int_get(&audioFrames)<3 ||
-                          g_atomic_int_get(&playedFrames)<1 || videoFrames<3);++i) {
+                          g_atomic_int_get(&playedFrames)<1 || videoFrames<3 || ownFrames<3);++i) {
         while (g_main_context_iteration(NULL,FALSE)) {}   // the next microphone opens from here
         gst_take_video_frame(&id,decoded,NULL,false);
+        gst_take_preview_frame(&id,own,NULL);
         g_usleep(50000);
     }
+    // Our camera off: no more of its picture; theirs off: the last one is dropped.
+    g_assert_cmpint(ownFrames,>=,3);
+    g_assert_true(gst_video_control(&id,4));
+    ownFrames=0;
+    gst_take_preview_frame(&id,own,NULL);
+    g_assert_cmpint(ownFrames,==,0);
+    g_usleep(300000);
+    g_assert_true(gst_video_control(&id,5));
+    const int shown=videoFrames;
+    gst_take_video_frame(&id,decoded,NULL,false);
+    g_assert_cmpint(videoFrames,==,shown);
     gst_video_control(&id,0);
     gst_session(NULL);
     g_assert_cmpuint(audio->microphone,==,3);   // the two broken ones were passed over

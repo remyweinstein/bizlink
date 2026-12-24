@@ -87,6 +87,13 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         s.commitConfiguration()
         let preview = AVCaptureVideoPreviewLayer(session: s)
         preview.videoGravity = .resizeAspectFill
+        preview.cornerRadius = 8
+        preview.masksToBounds = true
+        // as in a mirror, only here: the others get the picture as it is
+        if let connection = preview.connection, connection.isVideoMirroringSupported {
+            connection.automaticallyAdjustsVideoMirroring = false
+            connection.isVideoMirrored = true
+        }
         previewLayer = preview
         queue.async {
             self.capture = s
@@ -253,6 +260,11 @@ public final class VideoSession: NSObject, @unchecked Sendable, AVCaptureVideoDa
         guard CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
                                                        sampleTiming: &timing, sampleBufferOut: &sb) == noErr, let sb else { return }
         show(sb)
+    }
+
+    /// Their camera is off: its last picture must not come back with the next one.
+    @MainActor public func forgetPicture() {
+        remoteLayer.flushAndRemoveImage()
     }
 
     // MARK: encode

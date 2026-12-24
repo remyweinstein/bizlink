@@ -3,6 +3,7 @@ import re
 import socket
 import subprocess
 import sys
+import threading
 
 client, scenario = sys.argv[1:]
 FOCUS = "sip:test@example.org;gruu;opaque=app:conf:focus:id:NEW1"
@@ -15,7 +16,14 @@ listener = socket.create_server(("127.0.0.1", 0))
 listener.settimeout(10)
 run = subprocess.Popen([client, str(listener.getsockname()[1]), scenario],
                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-seen = []
+VIDEO = "\r\n".join(["m=video 50002 RTP/SAVP 122", "a=ice-ufrag:efgh", "a=ice-pwd:abcdefghijklmnopqrstuvwx",
+                     "a=candidate:1 1 UDP 2130706431 192.0.2.1 50002 typ host",
+                     "a=candidate:1 2 UDP 2130705918 192.0.2.1 50003 typ host", "a=rtcp:50003",
+                     "a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:bB3DJ+Inp7wcXAFaDate34KfTUtjCZ9jTXmEDIVw|2^31",
+                     "a=rtpmap:122 X-H264UC/90000", "a=fmtp:122 packetization-mode=1;mst-mode=NI-TC", "a=sendonly", ""])
+CONFERENCE = (f'<Conferencing version="2.0"><focus-uri>{FOCUS}</focus-uri><subject/><im available="true"/>'
+              '<audio available="true"/></Conferencing>')
+seen, videos, answers, direct = [], [], [], {}
 
 
 def serve(conn):
@@ -41,9 +49,37 @@ def serve(conn):
 
 def answer(conn, first, fields, body):
     if first.startswith("SIP/2.0"):
+        if fields["cseq"] == "7 INVITE" and first.split()[1] != "180":
+            answers.append((first.split()[1], re.findall(r"m=(\w+) [1-9]", body), body.count("a=candidate")))
         return
     method, uri = first.split()[:2]
+    if method == "INVITE" and uri.startswith("sip:anna") and "<Conferencing" not in body:
+        direct.update(fields)
+    if method == "ACK" and scenario == "follow" and "app:conf:audio-video" in uri:
+        # Their client sees us in the conference and ends the direct call.
+        bye = ("BYE sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-bye\r\n"
+               f"From: {direct['to']}\r\nTo: {direct['from']}\r\nCall-ID: {direct['call-id']}\r\nCSeq: 9 BYE\r\n"
+               "Content-Length: 0\r\n\r\n").encode()
+        threading.Timer(1, conn.sendall, [bye]).start()
+        return
+    if method == "ACK" and scenario.startswith("follow") and uri.startswith("sip:anna") and "invited" not in seen:
+        # The person called adds somebody from their side: their client moves the call to a conference.
+        seen.append("invited")
+        conn.sendall(("INVITE sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-invite\r\n"
+                      "From: \"Anna\"<sip:anna@example.org>;tag=anna;epid=1\r\nTo: <sip:test@example.org>\r\n"
+                      "Call-ID: invitation\r\nCSeq: 1 INVITE\r\nContact: <sip:anna@example.org>\r\n"
+                      "Content-Type: application/ms-conf-invite+xml\r\n"
+                      f"Content-Length: {len(CONFERENCE)}\r\n\r\n{CONFERENCE}").encode())
+        return
     code, extra, reply = "200 OK", "", ""
+    # Their client offers something in the middle of the call; "cross" is while an offer of ours is on its way.
+    crossing = scenario.startswith("cross") and method == "INVITE" and "m=video" in body and "theirs" not in seen
+    if crossing or scenario == "theirs" and method == "INFO":
+        seen.append("theirs")
+        offer = SDP if scenario == "cross-hold" else SDP + VIDEO
+        conn.sendall(("INVITE sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-theirs\r\n"
+                      f"From: {fields['to']}\r\nTo: {fields['from']}\r\nCall-ID: {fields['call-id']}\r\nCSeq: 7 INVITE\r\n"
+                      f"Contact: <{uri}>\r\nContent-Type: application/sdp\r\nContent-Length: {len(offer)}\r\n\r\n{offer}").encode())
     if method == "REGISTER":
         extra = "Expires: 3600\r\n"
     elif method == "SERVICE" and "<addConference" in body:
@@ -61,6 +97,9 @@ def answer(conn, first, fields, body):
             code, extra = "500 The MCU rejected addConference request", 'ms-diagnostics: 3110;reason="The MCU rejected addConference request"\r\n'
         else:
             extra, reply = "Content-Type: application/sdp\r\n", SDP
+            if "m=video" in body:
+                videos.append(body[body.index("m=video"):])
+                reply += VIDEO if scenario == "camera" else VIDEO.replace("sendonly", "recvonly") if scenario == "camera-off" else "m=video 0 RTP/SAVP 122\r\n"
     elif method == "INVITE" and "<Conferencing" in body:
         assert FOCUS in body and '<audio available="true"/>' in body, body
         who = re.search(r"sip:(\w+)@", uri)[1]
@@ -68,8 +107,10 @@ def answer(conn, first, fields, body):
         if who == "boris":
             code = "603 Decline"
     elif method == "INVITE":
-        seen.append("direct")
-        extra, reply = "Content-Type: application/sdp\r\n", SDP
+        seen.append("video" if "m=video" in body else "direct")
+        extra, reply = "Content-Type: application/sdp\r\n", SDP + (VIDEO if "m=video" in body else "")
+        if crossing:
+            code, extra, reply = "491 Request Pending", 'ms-client-diagnostics: 52102;reason="Currently process an outgoing invite"\r\n', ""
     elif method == "BYE":
         seen.append("bye " + ("focus" if "focus" in uri else "conference" if "audio-video" in uri else "direct"))
     elif method == "SUBSCRIBE" and "app:conf:focus:" in uri and fields.get("expires") != "0":
@@ -115,9 +156,30 @@ elif scenario == "refuse":
     ok = ok and "bye direct" not in seen and not any(s.startswith("invite") for s in seen)
     ok = ok and "CALL sip:anna@example.org 5" not in lines
     ok = ok and lines.count("CHAT open") == lines.count("CHAT closed")
+elif scenario.startswith("follow"):
+    # Our audio joins the conference beside the direct call. They end that call, we do it only if they do not
+    # ("follow-late"); whom to invite is their business.
+    calls = [s for s in seen if s in ("direct", "invited", "audio", "bye direct") or s.startswith("invite ")]
+    ok = ok and calls == ["direct", "invited", "audio"] + ["bye direct"] * (scenario == "follow-late")
+    ok = ok and "create" not in seen and "REPLACED" in lines and not errors_shown
+elif scenario in ("cross", "cross-hold", "theirs"):
+    # Offers that cross do not end the call. Theirs is answered, with our video if they offer one; ours is
+    # made again only if they have not heard of our video yet.
+    ok = ok and "KEPT" in lines and not errors_shown and not any(s.startswith("bye") for s in seen)
+    ok = ok and [(code, media) for code, media, _ in answers] == [("200", ["audio"] if scenario == "cross-hold" else ["audio", "video"])]
+    ok = ok and answers[0][2] > 0 and seen.count("video") == {"cross": 1, "cross-hold": 2, "theirs": 0}[scenario]
+elif scenario.startswith("camera"):
+    # Offered to the conference as Skype for Business does it; while we only look, the others see no camera of ours.
+    taken = scenario != "camera-refused"
+    # Their camera is off: said once, so that its last picture goes.
+    ok = ok and [line for line in lines if line.startswith("CAMERA")] == (["CAMERA 0"] if scenario == "camera-off" else [])
+    ok = ok and [line for line in lines if line.startswith("VIDEO")] == ["VIDEO 1 0" if taken else "VIDEO 0 1"]
+    ok = ok and ["a=recvonly" in v for v in videos] == ([True, False] if taken else [True])
+    ok = ok and all(re.match(r"m=video \d+ RTP/SAVP 122\r\n", v) and "mst-mode=NI-TC" in v and "a=crypto:" in v for v in videos)
+    ok = ok and "bye conference" not in seen
 else:
     # The call was ended while the conference was being made: no trace of it is left.
     ok = ok and "bye direct" in seen and not errors_shown and not any(s.startswith("invite") for s in seen)
     ok = ok and "CALL conference 3" not in lines
 if not ok:
-    sys.exit(f"Unexpected exchange ({run.returncode})\n{seen}\n{output}\n{errors[-6000:]}")
+    sys.exit(f"Unexpected exchange ({run.returncode})\n{seen}\n{videos}\n{answers}\n{output}\n{errors[-6000:]}")

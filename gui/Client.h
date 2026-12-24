@@ -52,7 +52,6 @@ public:
     QVariantList messages() const;
     Q_INVOKABLE QVariantList messagesFor(const QString &id) const;
     Q_INVOKABLE QVariantMap personFor(const QString &id) const;
-    Q_INVOKABLE void setCallChatReading(const QString &call, const QString &peer, bool reading);
     int badgeCount() const;
     enum class CallTone { Silent, Ringback, Incoming };
     CallTone callTone() const;
@@ -179,6 +178,10 @@ private:
         QString name, draft, photo, conferenceKey, receiptSent;
         QVariantMap fields;
         QSet<QString> members;
+        QVariantMap memberNames;   // as the meeting told them: most are not contacts
+        // Who is in the meeting now: more than its chat has, some come by phone.
+        struct Attendee { QString name; bool audio = false, camera = false; quint32 audioId = 0, videoId = 0; };
+        QMap<QString, Attendee> attendees;
         void *chat = nullptr;
         bool multi = false, meeting = false, typing = false;
         QSet<QString> groups;
@@ -204,7 +207,6 @@ private:
     // People outside the contact list whose status is asked for.
     QStringList strangers() const;
     void askStrangers();
-    QMap<QString, QString> readingCallChats;
     // Audio calls waiting for their new conversation to open: person, asked at.
     QList<QPair<QString, qint64>> callChats;
     // The conversation made for a call with a person: person -> room.
@@ -271,6 +273,7 @@ private:
     void recordLog(QString text);
     void handleExtra(const sfb_event &);
     void handleMedia(const sfb_event &);
+    void watchCameras();
     void mediaAction(QString action, QString key);
     void video(void *,int);
     void closeMedia();
@@ -289,6 +292,8 @@ private:
     void warn(const QString &reason, bool stays = false);
     void append(const QString &id, QString text, bool mine, QString time = {}, QString receipt = {}, QVariantMap fields = {});
     QVariantMap info(const QString &id, const Person &p) const;
+    QVariantList attendees(const Person &p) const;
+    QStringList memberTitles(const Person &room) const;
     static void event(void *, const sfb_event *);
     void handle(const sfb_event &);
 };

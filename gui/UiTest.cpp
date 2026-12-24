@@ -529,6 +529,54 @@ private Q_SLOTS:
 #endif
     }
 
+    void meetingTellsWhoIsThere()
+    {
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+        Client client;
+        client.user="me@example.org";
+        client.peers["anna@example.org"].name="Анна Белова";
+        auto *chat=reinterpret_cast<void *>(7);
+        const auto told=[&](const char *uri,const char *name,int there,int audio) {
+            client.handleExtra({SFB_EV_CHAT_ATTENDEE,uri,name,nullptr,nullptr,there,audio,chat});
+        };
+        const auto titles=[&] {
+            QStringList names;
+            for (const auto &row:client.personFor("chat:7").value("attendees").toList()) names+=row.toMap()["title"].toString();
+            return names;
+        };
+        client.handleExtra({SFB_EV_CHAT_OPEN,"",nullptr,"sip:owner@example.org;gruu;opaque=app:conf:focus:id:WHO1",nullptr,2,0,chat});
+        QVERIFY(titles().isEmpty());
+        told("sip:me@example.org","Аааа",3,1);
+        told("sip:+79990000000@example.org;user=phone","Телефон",3,1);   // has no chat
+        told("sip:anna@example.org","A. Belova",1,0);
+        QCOMPARE(titles(),QStringList({"Анна Белова","Телефон","Аааа"}));   // the user is the last
+        QVERIFY(!client.personFor("chat:7").value("attendees").toList().first().toMap()["audio"].toBool());
+        client.handleExtra({SFB_EV_CHAT_ATTENDEE,"sip:anna@example.org","A. Belova",nullptr,nullptr,
+                            SFB_ATTENDEE_THERE|SFB_ATTENDEE_AUDIO|SFB_ATTENDEE_CAMERA,(qint64(5)<<32)|6,chat});
+        const auto anna=client.personFor("chat:7").value("attendees").toList().first().toMap();
+        QVERIFY(anna["audio"].toBool() && anna["camera"].toBool());
+        QCOMPARE(anna["audioId"].toUInt(),5u);
+        QCOMPARE(anna["videoId"].toUInt(),6u);
+        told("sip:anna@example.org",nullptr,0,0);
+        QCOMPARE(titles(),QStringList({"Телефон","Аааа"}));
+        told(nullptr,nullptr,0,0);
+        QVERIFY(titles().isEmpty());
+        told("sip:anna@example.org","A. Belova",1,1);
+        // The members are shown by name, also when the meeting is over; an address only for the unnamed.
+        client.ownName="Я сам";
+        told("sip:petr@example.org","Пётр Ильин",1,0);
+        for (const auto who:{"sip:me@example.org","sip:petr@example.org","sip:anna@example.org","sip:zed@example.org"})
+            client.handleExtra({SFB_EV_CHAT_MEMBER,who,nullptr,nullptr,nullptr,1,0,chat});
+        const QStringList members{"zed@example.org","Анна Белова","Пётр Ильин","Я сам"};
+        const auto shown=[&]{ auto all=client.personFor("chat:7").value("memberTitles").toStringList(); all.sort(); return all; };
+        QCOMPARE(shown(),members);
+        QCOMPARE(client.personFor("chat:7").value("memberTitles").toStringList().last(),QString("Я сам"));
+        client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,chat});
+        QCOMPARE(shown(),members);
+        QVERIFY(titles().isEmpty());
+#endif
+    }
+
     void callInNewConversation()
     {
 #if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
@@ -770,6 +818,7 @@ private Q_SLOTS:
         const char *focus2="conf:sip:rooms@example.org;gruu;opaque=app:conf:focus:id:TWO";
         client.handleExtra({SFB_EV_CHAT_OPEN,"Беседа · Анна",nullptr,focus,nullptr,2,0,handle});
         client.handleExtra({SFB_EV_CHAT_MEMBER,"sip:anna@example.org",nullptr,nullptr,nullptr,1,0,handle});
+        client.peers["chat:7"].memberNames["anna@example.org"]="Анна Белова";
         client.append("chat:7","Call ended, 0:40",false,{},"notice");
         client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,handle});
         // A rejoined conversation goes on, a new one with the same handle does not get its messages.
@@ -796,6 +845,7 @@ private Q_SLOTS:
             if (it->name.endsWith("Анна")) {
                 past=it.key();
                 QVERIFY(it->members.contains("anna@example.org"));
+                QCOMPARE(next.memberTitles(*it),QStringList{"Анна Белова"});
                 QCOMPARE(it->conferenceKey,QString("rooms@example.org/one"));
             }
         }
@@ -1331,12 +1381,6 @@ private Q_SLOTS:
         client.transfers["test"]={{"incoming",true},{"state",SFB_FT_PROGRESS}};
         QCOMPARE(client.badgeCount(),3);
         client.transfers.clear();
-        client.setCallChatReading("window",id,true);
-        QCOMPARE(client.badgeCount(),0);
-        client.append(id,"В окне звонка",false);
-        QCOMPARE(client.badgeCount(),0);
-        QCOMPARE(alerts.size(),3);
-        client.setCallChatReading("window",id,false);
         client.bizlinkUsers={id};
         client.skyworkUsers={"sky@example.org"};
         client.skypeUsers={"ms@example.org"};
@@ -2239,30 +2283,131 @@ private Q_SLOTS:
         QCOMPARE(client.current()["members"].toStringList().size(),3);
         client.media("audio","anna@example.org");
         QVERIFY(!client.data()["calls"].toList().isEmpty());
-        auto locateCallWindow=[]() -> QQuickWindow* {
-            for (auto *candidate:QGuiApplication::allWindows())
-                if (candidate->objectName()=="callWindow") return qobject_cast<QQuickWindow*>(candidate);
-            return nullptr;
+        // Never a window of its own: a call is in the chat it belongs to.
+        const auto windows=[] {
+            int count=0;
+            for (auto *candidate:QGuiApplication::allWindows()) count+=candidate->isVisible() && qobject_cast<QQuickWindow*>(candidate);
+            return count;
         };
-        QTRY_VERIFY(locateCallWindow() && locateCallWindow()->isVisible());
-        auto callWindow=locateCallWindow();
-        auto callItem=[&](QString name) { return findItem(callWindow->contentItem(),name); };
+        auto callItem=[&](QString name) {
+            auto view=item("callView");
+            auto found=view?findItem(view,name):nullptr;
+            return found?found:item(name);
+        };
         auto clickCall=[&](QString name) {
             auto button=callItem(name);
             QVERIFY(button && button->isVisible());
-            QTest::mouseClick(callWindow,Qt::LeftButton,Qt::NoModifier,
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,
                               button->mapToScene(button->boundingRect().center()).toPoint());
         };
-        QTRY_VERIFY(callItem("callChat"));
-        QCOMPARE(callItem("callChat")->property("peerId").toString(),QString("anna@example.org"));
-        QVERIFY(!callItem("callChat")->isVisible());
-        QVERIFY(!callWindow->property("canRead").toBool());
+        const auto barTitle=[&]{ auto bar=callItem("callBar"); return bar?bar->property("title").toString():QString(); };
+        const auto inSight=[&](const char *name) { auto found=item(name); return found && found->isVisible(); };
+        const auto on=[&](const char *name) { return callItem(name)->mapRectToScene(callItem(name)->boundingRect()); };
+        const auto held=[&](bool on) {
+            if (on) client.calls["held"]={{"key","held"},{"uri","anna@example.org"},{"screen",true},{"incoming",true},{"state",4}};
+            else client.calls.remove("held");
+            Q_EMIT client.peopleChanged();
+        };
+        {
+            client.contact("open","anna@example.org",{});
+            QTRY_VERIFY(inSight("callView"));
+            QTest::qWait(200);
+            QCOMPARE(windows(),1);
+            QVERIFY(!item("conversation")->isVisible());
+            QVERIFY(!callItem("picture")->isVisible());
+            client.calls["demo"]["state"]=4;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(callItem("muteCall")->isEnabled());
+            // The list makes room for the call; the user may have it back.
+            QTRY_VERIFY(inSight("unfoldList") && item("listPanel")->width()<70);
+            QTest::qWait(100);
+            capture("chat-call");
+            click(item("unfoldList"));
+            QTRY_VERIFY(inSight("foldList") && item("listPanel")->width()>200);
+            QTest::qWait(100);
+            click(item("foldList"));
+            QTRY_VERIFY(inSight("unfoldList"));
+            QTest::qWait(100);
+            QVERIFY(client.settings().value("chatList").toString()!="folded");
+            // With the chat closed a message is not read; it is once the chat is open.
+            QVERIFY(!callItem("callChat")->isVisible());
+            client.append("anna@example.org","Вижу вас",false);
+            QCOMPARE(client.peers["anna@example.org"].unread,1);
+            clickCall("toggleCallChat");
+            QTRY_VERIFY(callItem("callChat")->isVisible());
+            QCOMPARE(callItem("callChat")->property("peerId").toString(),QString("anna@example.org"));
+            QTRY_COMPARE(client.peers["anna@example.org"].unread,0);
+            QTest::qWait(150);
+            QVERIFY(on("callStage").right()<=on("callChat").left());
+            capture("chat-call-chat");
+            clickCall("toggleCallChat");
+            QTRY_VERIFY(!callItem("callChat")->isVisible());
+            // Their camera takes the whole place, and goes when they turn it off.
+            const auto camera=[&](int on) {
+                client.calls["demo"]["cameraOff"]=!on;
+                Q_EMIT client.peopleChanged();
+            };
+            client.calls["demo"]["video"]=true;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(callItem("picture")->isVisible());
+            camera(0);
+            QTRY_VERIFY(!callItem("picture")->isVisible());
+            camera(1);
+            QTRY_VERIFY(callItem("picture")->isVisible());
+            // Our own camera: in the corner, with or without their picture.
+            client.calls["demo"]["camera"]=true;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(callItem("ownCamera")->isVisible());
+            QTest::qWait(150);
+            QVERIFY(on("picture").contains(on("ownCamera")));
+            QVERIFY(on("ownCamera").width()<on("picture").width()/2);
+            capture("chat-call-both");
+            camera(0);
+            QTRY_VERIFY(!callItem("picture")->isVisible());
+            QVERIFY(callItem("ownCamera")->isVisible());
+            QVERIFY(on("callStage").contains(on("ownCamera")));
+            capture("chat-call-own");
+            client.calls["demo"]["camera"]=false;
+            client.calls["demo"].remove("video");
+            client.calls["demo"].remove("cameraOff");
+            // The screen they show is in the same place.
+            held(true);
+            QTRY_VERIFY(callItem("picture")->isVisible() && !callItem("ownCamera")->isVisible());
+            QCOMPARE(callItem("picture")->property("callKey").toString(),QString("held"));
+            QCOMPARE(windows(),1);
+            capture("chat-call-screen");
+            held(false);
+            QTRY_VERIFY(!callItem("picture")->isVisible());
+            // From another chat there is a way back.
+            client.contact("open","oleg@example.org",{});
+            QTRY_VERIFY(inSight("showCall"));
+            QVERIFY(!inSight("callView") && item("conversation")->isVisible());
+            QTest::qWait(150);
+            click(item("showCall"));
+            QTRY_COMPARE(client.selected(),QString("anna@example.org"));
+            QTRY_VERIFY(inSight("callView"));
+            // In the smallest window the chat takes the place of the picture.
+            const auto size=window->size();
+            window->resize(window->minimumSize());
+            QTest::qWait(150);
+            clickCall("toggleCallChat");
+            QTRY_VERIFY(callItem("callChat")->isVisible() && !callItem("callStage")->isVisible());
+            QTest::qWait(100);
+            QVERIFY(on("callChat").right()<=window->width() && on("endCall").right()<=window->width());
+            capture("chat-call-small");
+            clickCall("toggleCallChat");
+            QTRY_VERIFY(callItem("callStage")->isVisible());
+            window->resize(size);
+            QTest::qWait(150);
+        }
+        held(true);
+        QTRY_VERIFY(callItem("picture")->isVisible());
+        callItem("callView")->setProperty("preferCamera",true);
         clickCall("toggleCallChat");
         QTRY_VERIFY(callItem("callChat")->isVisible());
         callItem("compose")->setProperty("text","Черновик звонка");
         clickCall("toggleCallChat");
         QTRY_VERIFY(!callItem("callChat")->isVisible());
-        QVERIFY(!callWindow->property("canRead").toBool());
         clickCall("toggleCallChat");
         QTRY_VERIFY(callItem("callChat")->isVisible());
         QCOMPARE(callItem("compose")->property("text").toString(),QString("Черновик звонка"));
@@ -2273,38 +2418,103 @@ private Q_SLOTS:
         // Dialled through a new conversation: the window names the person, not the conference.
         const auto dialled=client.calls["demo"]["uri"];
         client.calls["demo"]["uri"]="owner@example.org;gruu;opaque=app:conf:audio-video:id:NEW1";
+        const auto conference=client.calls["demo"]["uri"].toString();
+        client.calls["held"]["uri"]=conference;
+        client.peers[conference].order=1;
         Q_EMIT client.peopleChanged();
-        QTRY_VERIFY(callWindow->title().startsWith("Аудиоконференция"));
+        QTRY_VERIFY(barTitle().startsWith("Аудиоконференция"));
         client.calls["demo"]["person"]="anna@example.org";
         Q_EMIT client.peopleChanged();
-        QTRY_VERIFY(callWindow->title().startsWith(client.peers["anna@example.org"].name));
+        QTRY_VERIFY(barTitle().startsWith(client.peers["anna@example.org"].name));
         QCOMPARE(callItem("callBar")->property("title").toString(),client.peers["anna@example.org"].name);
+        {
+            // A conference lists the people in it; a call to one person does not.
+            const auto shown=[&] { auto all=callItem("attendees"); return all?all->property("count").toInt():-1; };
+            const auto state=client.calls["demo"]["state"];
+            auto &room=client.peers["chat:roster"];
+            room.multi=true;
+            room.attendees={{"anna@example.org",{"Анна",true,true,1,2}},{client.user,{"Я",true,false,3,0}}};
+            client.calls["demo"]["chat"]="chat:roster";
+            client.calls["demo"]["state"]=4;
+            Q_EMIT client.peopleChanged();
+            QTest::qWait(100);
+            QCOMPARE(shown(),0);
+            room.attendees.insert("guest@example.org",{"Гость",true,false,4,0});
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(shown(),3);
+            callItem("callView")->setProperty("preferCamera",true);   // it is a new view in another chat
+            QTRY_VERIFY(callItem("attendees")->isVisible());
+            QVERIFY(callItem("callStatus")->property("text").toString().contains("3 участника"));
+            const auto shot=[&](const char *name) {
+                if (!qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) return;
+                QTest::qWait(200);
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/"+name));
+            };
+            const auto speaks=[&](quint32 source) { client.calls["demo"]["speaker"]=source; Q_EMIT client.peopleChanged(); };
+            // Equal tiles; the frame is around whoever speaks, the user too.
+            const QString anna="anna@example.org", guest="guest@example.org";
+            const auto framed=[&](const QString &who) { return callItem("speaking:"+who)->isVisible(); };
+            QCOMPARE(callItem("tile:"+anna)->size(),callItem("tile:"+guest)->size());
+            QVERIFY(!framed(anna) && !framed(guest) && !framed(client.user));
+            speaks(4);
+            QTRY_VERIFY(framed(guest) && !framed(anna));
+            shot("call-attendees.png");
+            speaks(3);
+            QTRY_VERIFY(framed(client.user) && !framed(guest));
+            // The picture of a camera is in the tile of its owner, whoever speaks.
+            client.calls["demo"]["video"]=true;
+            client.calls["demo"]["videoSource"]=2u;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(callItem("picture")->isVisible());
+            const auto place=callItem("picture")->mapRectToScene(callItem("picture")->boundingRect());
+            const auto tile=callItem("tile:"+anna)->mapRectToScene(callItem("tile:"+anna)->boundingRect());
+            QVERIFY(tile.contains(place));
+            // Ours is in our own tile.
+            client.calls["demo"]["camera"]=true;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(callItem("ownCamera")->isVisible());
+            QVERIFY(callItem("tile:"+client.user)->mapRectToScene(callItem("tile:"+client.user)->boundingRect())
+                    .contains(callItem("ownCamera")->mapRectToScene(callItem("ownCamera")->boundingRect())));
+            shot("call-attendees-camera.png");
+            client.calls["demo"]["camera"]=false;
+            client.calls["demo"]["videoSource"]=99u;   // somebody not in the list
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!callItem("picture")->isVisible());
+            for (const auto field:{"speaker","video","videoSource"}) client.calls["demo"].remove(field);
+            client.peers.remove("chat:roster");
+            client.calls["demo"].remove("chat");
+            client.calls["demo"]["state"]=state;
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(shown(),0);
+        }
         client.calls["demo"].remove("person");
         client.calls["demo"]["uri"]=dialled;
+        client.calls["held"]["uri"]=dialled;
         Q_EMIT client.peopleChanged();
-        QTRY_VERIFY(callWindow->title().startsWith(client.peers["anna@example.org"].name));
+        QTRY_VERIFY(barTitle().startsWith(client.peers["anna@example.org"].name));
+        QTRY_COMPARE(client.selected(),QString("anna@example.org"));
+        client.peers.remove(conference);
+        QTRY_VERIFY(inSight("callView"));
+        callItem("callView")->setProperty("preferCamera",true);
         QVERIFY(!callItem("muteCall")->isEnabled());
         QVERIFY(!callItem("shareCall")->isEnabled());
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
-            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-window.png"));
+            QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-window.png"));
         {
-            // The chat's background is behind the whole call window, but not behind a picture.
-            QVERIFY(!callItem("callWallpaper")->isVisible());
-            QVERIFY(callItem("callBarCard")->isVisible() && !callItem("callWallpaper")->isVisible());
+            // The chat's background is behind the call, but not behind a picture.
             const auto look=client.settings().value("look").toString();
             client.setting("chatTheme","forest");
-            QTRY_VERIFY(callItem("callWallpaper")->isVisible() && callItem("callBarCard")->isVisible());
+            QTRY_VERIFY(callItem("callBarCard")->isVisible());
             QCOMPARE(callItem("callStage")->property("color").value<QColor>().alpha(),0);
             for (bool dark:{false,true}) {
                 client.setting("look",dark?"dark":"light");
                 QTRY_COMPARE(window->property("dark").toBool(),dark);
                 QTest::qWait(150);
                 if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
-                    QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+(dark?"/call-glass-dark.png":"/call-glass.png")));
+                    QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+(dark?"/call-glass-dark.png":"/call-glass.png")));
             }
             client.setting("look",look);
             client.setting("chatTheme","");
-            QTRY_VERIFY(!callItem("callWallpaper")->isVisible());
         }
         client.calls["demo"]["state"]=4;
         client.calls["demo"]["started"]=QDateTime::currentSecsSinceEpoch()-65;
@@ -2329,7 +2539,7 @@ private Q_SLOTS:
             QVERIFY(status().contains("вашим экраном управляют"));
             QTest::qWait(150);
             if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
-                QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-controlled.png"));
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-controlled.png"));
             client.calls.remove("ours");
             Q_EMIT client.peopleChanged();
             QTRY_VERIFY(!back()->isVisible());
@@ -2340,6 +2550,8 @@ private Q_SLOTS:
             auto button=[&]{ return callItem("controlScreen"); };
             const auto status=[&]{ return callItem("callStatus")->property("text").toString(); };
             QVERIFY(!button()->isVisible());
+            callItem("callView")->setProperty("preferCamera",false);
+            client.calls.remove("held");
             client.calls["view"]={{"key","view"},{"uri","anna@example.org"},{"screen",true},{"incoming",true},{"state",4},
                                 {"picture",QSize(1000,600)},{"control",int(SFB_CONTROL_AVAILABLE)}};
             const auto control=[&](int state) { client.calls["view"]["control"]=state; Q_EMIT client.peopleChanged(); };
@@ -2362,9 +2574,10 @@ private Q_SLOTS:
             QCOMPARE(button()->property("tip").toString(),QString("Прекратить управление экраном"));
             QTest::qWait(150);
             if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
-                QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-control.png"));
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/call-control.png"));
             client.calls.remove("view");
-            Q_EMIT client.peopleChanged();
+            callItem("callView")->setProperty("preferCamera",true);
+            held(true);
             QTRY_VERIFY(!button()->isVisible());
         }
         // Sharing starts with a choice of display, each shown with a preview.
@@ -2375,7 +2588,7 @@ private Q_SLOTS:
         clickCall("screenOption1");
         QTRY_VERIFY(callItem("screenOption1")->property("current").toBool());
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
-            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/screen-picker.png"));
+            QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/screen-picker.png"));
         clickCall("screenPickerShare");
         QTRY_VERIFY(client.calls.contains("demo-share"));
         QCOMPARE(client.calls["demo-share"]["display"].toInt(),2);
@@ -2391,7 +2604,7 @@ private Q_SLOTS:
         clickCall("screenPickerControl");
         QTRY_VERIFY(callItem("screenPickerControl")->property("checked").toBool());
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
-            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/screen-picker-control.png"));
+            QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/screen-picker-control.png"));
         clickCall("screenPickerShare");
         QTRY_VERIFY(client.calls.contains("demo-share"));
         QVERIFY(client.calls["demo-share"]["rdp"].toBool());
@@ -2399,40 +2612,83 @@ private Q_SLOTS:
         clickCall("shareCall");
         QTRY_VERIFY(!client.calls.contains("demo-share"));
         client.activateNotification("oleg@example.org");
-        QCOMPARE(callItem("callChat")->property("peerId").toString(),QString("anna@example.org"));
+        QTRY_VERIFY(inSight("showCall") && !inSight("callView"));
+        QTest::qWait(150);
+        click(item("showCall"));
+        QTRY_VERIFY(inSight("callView") && callItem("callChat")->isVisible());   // open, as it was left
         const auto count=client.messagesFor("anna@example.org").size();
         callItem("compose")->setProperty("text","Из окна звонка");
         clickCall("send");
         QTRY_COMPARE(client.messagesFor("anna@example.org").size(),count+2);
-        QCOMPARE(client.selected(),QString("oleg@example.org"));
         // A third person joins: found by a part of the name, the call becomes a group one.
         clickCall("addToCall");
         QTRY_VERIFY(callItem("personQuery") && callItem("personQuery")->isVisible());
         QTRY_VERIFY(callItem("personList")->property("count").toInt()>1);
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
             QTest::qWait(150);
-            QVERIFY(callWindow->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/person-picker.png"));
+            QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/person-picker.png"));
         }
         callItem("personQuery")->setProperty("text","anna@example.org"); // in the call already
         QTRY_COMPARE(callItem("personList")->property("count").toInt(),0);
         callItem("personQuery")->setProperty("text","oleg@");
         QTRY_COMPARE(callItem("personList")->property("count").toInt(),1);
         QVERIFY(QMetaObject::invokeMethod(callItem("personQuery"),"accepted"));
-        QTRY_VERIFY(callWindow->title().startsWith("Групповой звонок"));
+        QTRY_VERIFY(barTitle().startsWith("Групповой звонок"));
+        held(false);
+        // The conference is in its own chat.
+        QTRY_COMPARE(client.selected(),QString("chat:call"));
+        QCOMPARE(callItem("callChat")->property("peerId").toString(),QString("chat:call"));
+        QCOMPARE(windows(),1);
         QCOMPARE(client.peers["chat:call"].members.size(),3);
         QVERIFY(client.calls.contains("demo"));
-        callWindow->close();
-        QTRY_VERIFY(!callWindow->isVisible());
-        window->requestActivate();
-        QTRY_VERIFY(window->isActive());
-        QVERIFY(client.calls.contains("demo"));
-        QTRY_VERIFY(item("showCallWindow") && item("showCallWindow")->isVisible());
-        QTest::qWait(150); // its label has just changed: let the layout settle
-        click(item("showCallWindow"));
-        QTRY_VERIFY(callWindow->isVisible());
+        QTRY_VERIFY(!inSight("personPicker") && !inSight("personQuery"));
+        QTest::qWait(150);
         clickCall("endCall");
         QVERIFY(client.data()["calls"].toList().isEmpty());
-        QTRY_VERIFY(!locateCallWindow());
+        QTRY_VERIFY(!item("callView") && item("conversation")->isVisible());
+        {
+            // Without the call the list is back. It folds into the photos by hand, and stays so.
+            QTRY_VERIFY(inSight("foldList") && item("listPanel")->width()>200);
+            QTest::qWait(100);
+            const auto width=item("listPanel")->width();
+            client.peers["oleg@example.org"].unread=3;
+            Q_EMIT client.peopleChanged();
+            click(item("foldList"));
+            QTRY_VERIFY(inSight("foldedAvatar") && inSight("foldedPerson0"));
+            QTRY_VERIFY(item("listPanel")->width()<70);
+            QVERIFY(!inSight("filter") && !inSight("ownName"));
+            for (const auto name:{"foldedAvatar","unfoldList","foldedPerson0"})
+                QVERIFY(qAbs(on(name).center().x()-on("listPanel").center().x())<=1);
+            QCOMPARE(client.settings().value("chatList").toString(),QString("folded"));
+            QTest::qWait(200);
+            capture("list-folded");
+            // Folded by hand before a call, it is not opened after it.
+            client.calls["demo"]={{"key","demo"},{"uri","anna@example.org"},{"state",4}};
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(inSight("callView"));
+            client.calls.remove("demo");
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!item("callView"));
+            QTest::qWait(100);
+            QVERIFY(inSight("unfoldList"));
+            for (int i=0;i<2;++i) {
+                click(item("personRow"+QString::number(i)));
+                QTest::qWait(50);
+                QVERIFY(client.selected()!="chat:call" || i==0);
+            }
+            click(item("tab3"));
+            QTRY_VERIFY(inSight("foldedPerson0"));
+            capture("list-folded-contacts");
+            click(item("tab1"));   // meetings have no photos
+            QTRY_VERIFY(item("listPanel")->width()>200 && !inSight("foldList"));
+            click(item("tab0"));
+            QTRY_VERIFY(inSight("unfoldList"));
+            QTest::qWait(100);
+            click(item("unfoldList"));
+            QTRY_COMPARE(item("listPanel")->width(),width);
+            QVERIFY(inSight("filter"));
+            client.peers["oleg@example.org"].unread=0;
+        }
         window->requestActivate();
         QTRY_VERIFY(window->isActive());
         client.activateNotification("meeting:1");

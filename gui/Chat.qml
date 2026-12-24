@@ -7,7 +7,7 @@ import "Links.js" as Links
 
 DropArea {
     id:dropZone
-    property bool inCallWindow:false
+    property bool inCall:false   // beside a call, which has the header
     property string peerId:biz.selected
     property var threadMessages:[]
     property bool loadingDraft:false
@@ -141,7 +141,7 @@ ColumnLayout {
     }
     RowLayout {
         id:header
-        visible:!dropZone.inCallWindow
+        visible:!dropZone.inCall
         Layout.fillWidth:true; Layout.leftMargin:26; Layout.rightMargin:24
         Layout.topMargin:19;   // the card is level with the list of chats
         Layout.bottomMargin:19; spacing:7
@@ -169,7 +169,7 @@ ColumnLayout {
         IconButton { visible:!chat.person.audioConference; glyph:"video"; iconSize:21; tip:qsTr("Video call"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.media("video",dropZone.peerId) }
     }
     function info() {
-        if (dropZone.inCallWindow || person.audioConference) return
+        if (dropZone.inCall || person.audioConference) return
         if(!person.multi) biz.contact("info",dropZone.peerId,"")
         page.details=true
     }

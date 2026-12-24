@@ -47,6 +47,7 @@ Item {
         arrow: "M5 12 H19 M13 6 L19 12 L13 18",
         smile: "M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 M8 10 V9 M16 10 V9 M8 15 Q12 19 16 15",
         important: "M12 3 V14 M12 20 V20.5",
+        sidebar: "M5 4 H19 Q22 4 22 7 V17 Q22 20 19 20 H5 Q2 20 2 17 V7 Q2 4 5 4 Z M9 4 V20",
         tick: "M4 12 L10 19 L20 5",
         clock:"M21 12 A9 9 0 1 1 3 12 A9 9 0 1 1 21 12 M12 7 V12 L9 14",
         minus:"M4 12 H20",
@@ -67,7 +68,7 @@ Item {
         video:"video",paper:"paperclip",smile:"face.smiling",send:"paperplane.fill",
         search:"magnifyingglass",pointer:"cursorarrow",down:"chevron.down",log:"doc.text.magnifyingglass",
         heart:"heart",reply:"arrowshape.turn.up.left",reload:"arrow.clockwise",link:"link",info:"info.circle",
-        logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc"
+        sidebar:"sidebar.left",logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc"
     })
     Image {
         id:nativeIcon; scale:root.name==="bubbles" || root.name==="book"?1.2:1.07

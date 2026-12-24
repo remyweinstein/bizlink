@@ -1143,6 +1143,14 @@ accept_incoming_invite_conf(struct sipe_core_private *sipe_private,
 	/* add self to conf */
 	session = sipe_conf_create(sipe_private, NULL, focus_uri);
 	session->is_call = audio;
+#ifdef HAVE_VV
+	if (audio) {
+		/* SfbMac: they are adding somebody to the call with us */
+		gchar *from = sipmsg_parse_from_address(msg);
+		session->sfb_follows = sfb_media_direct_call_with(sipe_private, from);
+		g_free(from);
+	}
+#endif
 }
 
 struct conf_accept_ctx {
@@ -1495,6 +1503,70 @@ sfb_conf_screen_of_user(struct sipe_backend_chat_session *bs,
 }
 #endif
 
+/* SfbMac: everybody in the meeting; the chat's list has only those with the chat.
+ * The ids are the media sources ([MS-RTP]: the CSRCs of what the server sends), 0 = none. */
+void sfb_conf_attendee(struct sipe_backend_chat_session *bs, const gchar *who, const gchar *name,
+		       gboolean present, gboolean audio, gboolean camera,
+		       guint32 audio_id, guint32 video_id);
+
+static void
+sfb_conf_media_of_endpoint(const sipe_xml *endpoint, gboolean *camera,
+			   guint32 *audio_id, guint32 *video_id)
+{
+	const sipe_xml *media;
+
+	for (media = sipe_xml_child(endpoint, "media"); media; media = sipe_xml_twin(media)) {
+		gchar *type = sipe_xml_data(sipe_xml_child(media, "type"));
+		gchar *status = sipe_xml_data(sipe_xml_child(media, "status"));
+		gchar *source = sipe_xml_data(sipe_xml_child(media, "media-source-id"));
+		guint32 id = source ? (guint32) g_ascii_strtoull(source, NULL, 10) : 0;
+
+		if (sipe_strequal(type, "audio")) {
+			*audio_id = id;
+		} else if (sipe_strequal(type, "video")) {
+			*video_id = id;
+			*camera = sipe_strequal(status, "sendrecv") || sipe_strequal(status, "sendonly");
+		}
+		g_free(type);
+		g_free(status);
+		g_free(source);
+	}
+}
+
+static void
+sfb_conf_attendee_of_user(struct sipe_backend_chat_session *bs, const sipe_xml *user)
+{
+	const gchar *uri = sipe_xml_attribute(user, "entity");
+	const gchar *state = sipe_xml_attribute(user, "state");
+	const sipe_xml *endpoint;
+	gboolean present = FALSE, audio = FALSE, audio_told = FALSE, camera = FALSE;
+	guint32 audio_id = 0, video_id = 0;
+	gchar *name;
+
+	if (!uri) return;
+	for (endpoint = sipe_strequal(state, "deleted") ? NULL : sipe_xml_child(user, "endpoint");
+	     endpoint;
+	     endpoint = sipe_xml_twin(endpoint)) {
+		gchar *status = sipe_xml_data(sipe_xml_child(endpoint, "status"));
+		gboolean connected = sipe_strequal(status, "connected") &&
+			!sipe_strequal(sipe_xml_attribute(endpoint, "state"), "deleted");
+		g_free(status);
+
+		if (sipe_strequal(sipe_xml_attribute(endpoint, "session-type"), "audio-video")) {
+			audio_told = TRUE;
+			audio = audio || connected;
+			if (connected) sfb_conf_media_of_endpoint(endpoint, &camera, &audio_id, &video_id);
+		}
+		present = present || connected;
+	}
+	/* a part of the user without the audio changes nothing we show */
+	if (sipe_strequal(state, "partial") && !(audio_told && present)) return;
+
+	name = sipe_xml_data(sipe_xml_child(user, "display-text"));
+	sfb_conf_attendee(bs, uri, name, present, audio, camera, audio_id, video_id);
+	g_free(name);
+}
+
 void
 sipe_process_conference(struct sipe_core_private *sipe_private,
 			struct sipmsg *msg)
@@ -1596,6 +1668,9 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 	if (sipe_strequal(sipe_xml_attribute(xn_conference_info, "state"), "full"))
 		sfb_conf_presenting(session->chat_session->backend, NULL, FALSE);
 #endif
+	if (sipe_strequal(sipe_xml_attribute(xn_conference_info, "state"), "full"))
+		sfb_conf_attendee(session->chat_session->backend, NULL, NULL,
+				  FALSE, FALSE, FALSE, 0, 0);
 	/* users */
 	for (node = sipe_xml_child(xn_conference_info, "users/user"); node; node = sipe_xml_twin(node)) {
 		const gchar *user_uri = sipe_xml_attribute(node, "entity");
@@ -1608,6 +1683,7 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 #if defined(HAVE_VV) && defined(SFB_APPSHARE_VBSS)
 		sfb_conf_screen_of_user(session->chat_session->backend, node, self);
 #endif
+		sfb_conf_attendee_of_user(session->chat_session->backend, node);
 		if (sipe_strequal("deleted", state)) {
 			if (sipe_backend_chat_find(session->chat_session->backend, user_uri)) {
 				sipe_backend_chat_remove(session->chat_session->backend,

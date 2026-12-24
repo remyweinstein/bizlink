@@ -1087,6 +1087,27 @@ void sfb_conf_presenting(struct sipe_backend_chat_session *bs, const gchar *who,
 	}
 }
 
+/* From the roster too: who is in the meeting, with the chat or without it.
+ * Without `who` the list begins anew. */
+void sfb_conf_attendee(struct sipe_backend_chat_session *bs, const gchar *who, const gchar *name,
+		       gboolean present, gboolean audio, gboolean camera,
+		       guint32 audio_id, guint32 video_id);
+void sfb_conf_attendee(struct sipe_backend_chat_session *bs, const gchar *who, const gchar *name,
+		       gboolean present, gboolean audio, gboolean camera,
+		       guint32 audio_id, guint32 video_id)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	struct sfb_chat *ch = CHAT(bs);
+	if (ch) sfb_emit(chat_owner(ch), SFB_EV_CHAT_ATTENDEE, who, name, NULL, NULL,
+			 !present ? 0 : SFB_ATTENDEE_THERE | (audio ? SFB_ATTENDEE_AUDIO : 0) |
+					(camera ? SFB_ATTENDEE_CAMERA : 0),
+			 (int64_t) ((guint64) audio_id << 32 | video_id), ch);
+#else
+	(void) bs; (void) who; (void) name; (void) present; (void) audio;
+	(void) camera; (void) audio_id; (void) video_id;
+#endif
+}
+
 void sfb_conf_presenters_told(struct sipe_backend_chat_session *bs);
 void sfb_conf_presenters_told(struct sipe_backend_chat_session *bs)
 {

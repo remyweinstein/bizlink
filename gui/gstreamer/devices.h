@@ -9,6 +9,8 @@ typedef void (*gst_frame_callback)(void *,const uint8_t *,int,int,int);
 // The newest picture, if there is one since the last time; again: also the last one of a screen
 // over RDP, which may stay the same for long.
 void gst_take_video_frame(void *call,gst_frame_callback callback,void *context,bool again);
+// The newest picture of our own camera, not mirrored; nothing while it is off.
+void gst_take_preview_frame(void *call,gst_frame_callback callback,void *context);
 // A screen is being sent; which one (ShareOverlay::Area), x and y are for GST_SCREEN_MONITOR.
 enum { GST_SCREEN_PRIMARY, GST_SCREEN_DESKTOP, GST_SCREEN_MONITOR, GST_SCREEN_WINDOW };
 typedef void (*gst_screen_callback)(void *context,void *call,int area,int x,int y);

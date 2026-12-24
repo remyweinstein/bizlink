@@ -129,6 +129,13 @@ struct rtp {
 	guint32 peer_sent;         /* packets the peer says it has sent (its SR) */
 	struct rxbuf *rx;          /* data streams: depayloaded bytes */
 
+	/* from a conference: whose sound or picture it is, the first CSRC ([MS-RTP] 2.2.1) */
+	gboolean mixed;
+	guint uid;
+	guint32 speaker;           /* a media source, 0 = nobody */
+	gint64 speaker_at;
+	gboolean speaker_watched;
+
 	/* video (X-H264UC) */
 	gboolean video;
 	gboolean mux;              /* VbSS: rtcp-mux offered, RTCP also on component 1 */
@@ -204,6 +211,7 @@ struct sipe_backend_media_stream {
 	gboolean gathered;
 	gboolean initialized_fired;
 	gboolean local_hold, remote_hold;
+	gboolean remote_silent, silent_told;   /* video: their camera is off */
 	gboolean selected[3];      /* by component */
 	gboolean ready[3];
 	gboolean failed;
@@ -227,8 +235,10 @@ struct sipe_backend_media {
 	gboolean ending;
 	gboolean ended_emitted;
 	gboolean muted;
+	gboolean waits;            /* a direct call is still heard instead of this one */
 	gchar *cname;
 	GList *streams;            /* struct sipe_backend_media_stream* */
+	gboolean camera, directing;   /* conference: we send video; the server is being told */
 };
 
 /* ------------------------------------------------------------------ */
@@ -341,6 +351,12 @@ static void media_log(const char *fmt, ...)
 		SIPE_DEBUG_INFO("media: %s", msg);
 		g_free(msg);
 	});
+}
+
+/* the server of a conference is on the other side, not a person */
+static gboolean in_conference(const struct sipe_backend_media *m)
+{
+	return m && m->with && strstr(m->with, ";opaque=app:conf:audio-video:") != NULL;
 }
 
 static struct sipe_backend_media_stream *stream_by_uid(guint uid)
@@ -1055,6 +1071,57 @@ static void rtp_capture_cb(void *ctx, const int16_t *pcm, size_t samples)
 	g_mutex_unlock(&r->lock);
 }
 
+static gboolean media_alive(sfb_client *c, struct sipe_media_call *call);
+
+/* r->lock held */
+static void speaker_tell_locked(struct rtp *r, guint32 source)
+{
+	r->speaker = source;
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_client *c = r->client;
+	struct sipe_media_call *call = r->call;
+	int video = r->video ? 1 : 0;
+	dispatch_async(sfb_queue(), ^{
+		if (media_alive(c, call) && call->backend_private)
+			sfb_emit(c, SFB_EV_CALL_SPEAKER, NULL, NULL, NULL, NULL, video, source, call);
+	});
+#endif
+}
+
+/* nothing comes in a silence: the last one who spoke does not speak for ever */
+static void speaker_watch(guint uid)
+{
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 1 * NSEC_PER_SEC), sfb_queue(), ^{
+		struct sipe_backend_media_stream *s = stream_by_uid(uid);
+		if (!s || !s->rtp) return;
+		g_mutex_lock(&s->rtp->lock);
+		if (s->rtp->speaker && g_get_monotonic_time() - s->rtp->speaker_at > 3 * G_USEC_PER_SEC)
+			speaker_tell_locked(s->rtp, 0);
+		gboolean again = s->rtp->speaker_watched = s->rtp->speaker != 0;
+		g_mutex_unlock(&s->rtp->lock);
+		if (again) speaker_watch(uid);
+	});
+}
+
+/* nice thread, r->lock held: a decrypted packet of a conference */
+static void speaker_rx_locked(struct rtp *r, const guint8 *pkt, int n)
+{
+	guint32 source = 0;
+	if ((pkt[0] & 0x0f) && n >= 16)
+		source = (guint32) pkt[12] << 24 | pkt[13] << 16 | pkt[14] << 8 | pkt[15];
+	if (source == 0xffffffff) source = 0;   /* SOURCE_NONE */
+	if (r->video && !source) return;
+	r->speaker_at = g_get_monotonic_time();
+	if (source == r->speaker) return;
+	if (!r->speaker) media_log("%s: the first source from the conference: %u", r->video ? "video" : "audio", source);
+	speaker_tell_locked(r, source);
+	if (!r->video && source && !r->speaker_watched) {
+		guint uid = r->uid;
+		r->speaker_watched = TRUE;
+		dispatch_async(sfb_queue(), ^{ speaker_watch(uid); });
+	}
+}
+
 /* nice thread: packet received on component 1 or 2 */
 static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 			SIPE_UNUSED_PARAMETER guint sid, guint component,
@@ -1106,6 +1173,7 @@ static void rtp_recv_cb(SIPE_UNUSED_PARAMETER NiceAgent *agent,
 
 	int pt = buf[1] & 0x7f;
 	int off = 12 + 4 * (buf[0] & 0x0f);
+	if (r->mixed) speaker_rx_locked(r, buf, n);
 	if (buf[0] & 0x10) {                       /* header extension */
 		if (n < off + 4) { g_mutex_unlock(&r->lock); return; }
 		off += 4 + 4 * ((buf[off + 2] << 8) | buf[off + 3]);
@@ -1352,7 +1420,7 @@ static void maybe_start_audio(struct sipe_backend_media_stream *s)
 	struct sipe_backend_media *m = s->media;
 	const char *err = NULL;
 
-	if (s->type != SIPE_MEDIA_AUDIO || s->audio_started || !m->accepted ||
+	if (s->type != SIPE_MEDIA_AUDIO || s->audio_started || !m->accepted || m->waits ||
 	    !s->selected[SIPE_COMPONENT_RTP] || s->rtp->law == LAW_NONE)
 		return;
 
@@ -1614,6 +1682,16 @@ gboolean sipe_backend_media_is_initiator(struct sipe_media_call *call,
 	return call && call->backend_private && call->backend_private->initiator;
 }
 
+/* The other side offers this stream, though it was made to be offered by us. */
+void sfb_backend_media_answers(struct sipe_media_call *call, struct sipe_media_stream *stream)
+{
+	if (!call || !call->backend_private) return;
+	call->backend_private->initiator = FALSE;
+	struct sipe_backend_media_stream *s = stream ? stream->backend_private : NULL;
+	NiceAgent *agent = s ? s->agent : NULL;
+	if (agent) on_nice_sync(^{ g_object_set(agent, "controlling-mode", FALSE, NULL); });
+}
+
 SipeEncryptionPolicy sipe_backend_media_get_encryption_policy(SIPE_UNUSED_PARAMETER struct sipe_core_public *sipe_public)
 {
 	return SIPE_ENCRYPTION_POLICY_OBEY_SERVER;
@@ -1785,6 +1863,12 @@ struct sipe_backend_media_stream *sipe_backend_media_add_stream(struct sipe_medi
 		r->call = stream->call;
 		r->client = m->client;
 	}
+	if ((type == SIPE_MEDIA_AUDIO || type == SIPE_MEDIA_VIDEO) && in_conference(m) && !m->share) {
+		r->mixed = TRUE;
+		r->uid = uid;
+		r->call = stream->call;
+		r->client = m->client;
+	}
 
 	g_hash_table_insert(streams_by_uid, GUINT_TO_POINTER(uid), s);
 	m->streams = g_list_append(m->streams, s);
@@ -1826,6 +1910,18 @@ void sipe_backend_media_stream_free(struct sipe_backend_media_stream *s)
 	}
 	if (s->video_announced && m && m->call)
 		sfb_emit(m->client, SFB_EV_CALL_VIDEO, NULL, NULL, NULL, NULL, 0, 0, m->call);
+	else if (s->type == SIPE_MEDIA_VIDEO && m && m->call && !m->share && !m->ending) {
+		/* offered and not taken; when the whole call ends there is nothing to say */
+		sfb_client *c = m->client;
+		struct sipe_media_call *call = m->call;
+		dispatch_async(sfb_queue(), ^{
+			if (!media_alive(c, call) || !call->backend_private) return;
+			struct sipe_backend_media *mm = call->backend_private;
+			if (mm->ending || !mm->streams) return;
+			SIPE_DEBUG_INFO_NOFORMAT("media: the other side did not take the video");
+			sfb_emit(c, SFB_EV_CALL_VIDEO, NULL, NULL, NULL, NULL, 0, 1, call);
+		});
+	}
 	gboolean follow = FALSE;
 #ifdef SFB_RDP
 	follow = m && m->share && !shows_screen(m);   /* the RDP line can take over */
@@ -2146,6 +2242,26 @@ static struct sipe_backend_codec *codec_copy(const struct sipe_backend_codec *c)
 	return n;
 }
 
+static void video_tell_camera(struct sipe_backend_media_stream *s)
+{
+	struct sipe_backend_media *m = s->media;
+	if (!s->video_announced || !m || !m->call || m->share || s->silent_told == s->remote_silent) return;
+	s->silent_told = s->remote_silent;
+	SIPE_DEBUG_INFO("media: video: the camera of the other side is %s", s->remote_silent ? "off" : "on");
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(m->client, SFB_EV_CALL_CAMERA, NULL, NULL, NULL, NULL, !s->remote_silent, 0, m->call);
+#endif
+}
+
+void sfb_backend_media_remote_sends(SIPE_UNUSED_PARAMETER struct sipe_media_call *call,
+				    struct sipe_media_stream *stream, gboolean sends)
+{
+	struct sipe_backend_media_stream *s = stream->backend_private;
+	if (!s || s->type != SIPE_MEDIA_VIDEO) return;
+	s->remote_silent = !sends;
+	video_tell_camera(s);
+}
+
 /* sfb_queue: video codec known — announce it and start RTCP/VSR reports */
 static void video_start(struct sipe_backend_media_stream *s)
 {
@@ -2153,6 +2269,7 @@ static void video_start(struct sipe_backend_media_stream *s)
 	if (!s->video_announced) {
 		s->video_announced = TRUE;
 		sfb_emit(m->client, SFB_EV_CALL_VIDEO, m->with, NULL, NULL, NULL, 1, 0, m->call);
+		video_tell_camera(s);
 	}
 	if (s->video_timer) return;
 	guint uid = s->uid;
@@ -2318,6 +2435,8 @@ GList *sipe_backend_get_local_codecs(SIPE_UNUSED_PARAMETER struct sipe_media_cal
 			list = g_list_append(list, v);
 			return g_list_append(list, sipe_backend_codec_new(123, "x-ulpfecuc", SIPE_MEDIA_VIDEO, 90000, 0));
 		}
+		/* as Skype for Business offers it to the server of a conference */
+		if (in_conference(s->media)) sipe_backend_codec_add_optional_parameter(v, "mst-mode", "NI-TC");
 		return g_list_append(NULL, v);
 	}
 	list = g_list_append(list, sipe_backend_codec_new(9, "G722", SIPE_MEDIA_AUDIO, 8000, 1));
@@ -2683,6 +2802,40 @@ void sfb_call_add_video(sfb_client *c, void *call)
 	});
 }
 
+/* sfb_queue: until the server knows whether we have a camera */
+static void video_direction(sfb_client *c, struct sipe_media_call *mc, guint tries)
+{
+	if (!c->valid || !c->connected || !media_alive(c, mc) || !mc->backend_private) return;
+	struct sipe_backend_media *m = mc->backend_private;
+	if (m->ending) return;
+	if (sfb_core_media_video_direction(mc, m->camera) || !tries) { m->directing = FALSE; return; }
+	m->directing = TRUE;
+	dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 500 * NSEC_PER_MSEC), sfb_queue(), ^{
+		video_direction(c, mc, tries - 1);
+	});
+}
+
+void sfb_call_conference_video(sfb_client *c, void *call, bool camera)
+{
+	if (!c) return;
+	dispatch_async(sfb_queue(), ^{
+		struct sipe_media_call *mc = call;
+		if (!c->valid || !c->connected || !media_alive(c, mc)) return;
+		struct sipe_backend_media *m = mc->backend_private;
+		if (m->share || m->ending || !m->accepted) return;
+		m->camera = camera;
+		if (!sipe_core_media_get_stream_by_id(mc, "video")) {
+			m->initiator = TRUE;   /* see sfb_call_add_video() */
+			SIPE_DEBUG_INFO("media: asking the conference for video, our camera is %s", camera ? "on" : "off");
+			if (!sipe_media_stream_add(mc, "video", SIPE_MEDIA_VIDEO, SIPE_ICE_RFC_5245, TRUE, 100)) {
+				if (camera) sipe_backend_notify_error(c->public, "Video", "Could not turn on video in the call");
+				return;
+			}
+		}
+		if (!m->directing) video_direction(c, mc, 60);
+	});
+}
+
 void sfb_media_add_person(struct sipe_core_public *sipe_public,
 			  struct sipe_media_call *call, const gchar *who);   /* vendor patch */
 
@@ -2715,6 +2868,15 @@ void sfb_backend_media_adding(struct sipe_media_call *call, gboolean adding)
 void sfb_backend_media_take_over(struct sipe_media_call *conference, struct sipe_media_call *direct)
 {
 	conference->backend_private->muted = direct->backend_private->muted;
+}
+
+void sfb_backend_media_wait(struct sipe_media_call *call, gboolean waits)
+{
+	struct sipe_backend_media *m = call->backend_private;
+	if (!m) return;
+	m->waits = waits;
+	if (waits || m->ending) return;
+	for (GList *l = m->streams; l; l = l->next) maybe_start_audio(l->data);
 }
 
 void sfb_call_hangup(sfb_client *c, void *call)

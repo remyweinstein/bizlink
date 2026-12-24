@@ -82,6 +82,9 @@ struct sip_session {
 	 * Call-ID of that call, until the conference audio takes over
 	 * (see sfb_media_add_person) */
 	gchar *sfb_replaces;
+	/* SfbMac: the other way round: the person of a direct call invited us to
+	 * the conference it goes on in: the Call-ID of that call */
+	gchar *sfb_follows;
 	/* SfbMac: opened by the other side as important: their first message is */
 	gboolean sfb_important;
 

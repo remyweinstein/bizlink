@@ -17,6 +17,7 @@ void apple_control(void *, int, const char *);
 void apple_displays();
 void apple_share_display(uint32_t);
 void apple_embed_video(void *, void *, double, double, double, double);
+void apple_embed_preview(void *, void *, double, double, double, double);
 void apple_badge(int);
 void apple_call_sound(const char *, int, const char *);
 void apple_alert_sound(const char *, int, const char *);

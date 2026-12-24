@@ -248,6 +248,35 @@ void Client::clearCalls(QString id, qint64 start)
     Q_EMIT peopleChanged();
 }
 
+// Somebody in the conference has a camera on: the server is asked for the picture, once a call.
+void Client::watchCameras()
+{
+#if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
+    const auto wanted=[this](const QVariantMap &call) {
+        if (call.value("state").toInt()!=SFB_CALL_ACTIVE || call.value("screen").toBool() || call.value("video").toBool()
+            || call.value("camera").toBool() || call.value("ending").toBool() || call.value("videoAsked").toBool()
+            || !call.value("uri").toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive)) return false;
+        const auto room=peers.constFind(call.value("chat").toString());
+        if (room==peers.cend()) return false;
+        for (auto it=room->attendees.cbegin();it!=room->attendees.cend();++it)
+            if (it->camera && it.key()!=user) return true;
+        return false;
+    };
+    for (const auto &key:calls.keys()) {
+        if (!wanted(calls[key]) || calls[key].value("videoWaits").toBool()) continue;
+        calls[key]["videoWaits"]=true;
+        // The call has only just been connected, let it settle.
+        QTimer::singleShot(1500,this,[this,key,wanted]{
+            if (!calls.contains(key)) return;
+            calls[key].remove("videoWaits");
+            if (!client || !wanted(calls[key])) return;
+            calls[key]["videoAsked"]=true;
+            sfb_call_conference_video(client,reinterpret_cast<void*>(key.toULongLong(nullptr,16)),false);
+        });
+    }
+#endif
+}
+
 QString Client::conferenceTitle(const QString &key) const
 {
     if (key.isEmpty()) return {};
@@ -680,7 +709,9 @@ void Client::mediaAction(QString action,QString key)
         if (action=="mute") { c["muted"]=!c["muted"].toBool(); sfb_call_mute(client,ptr,c["muted"].toBool()); }
         if (action=="camera") {
             c["camera"]=!c["camera"].toBool();
-            if (c["camera"].toBool() && !c["video"].toBool()) sfb_call_add_video(client,ptr);
+            const bool conference=c["uri"].toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
+            if (conference) sfb_call_conference_video(client,ptr,c["camera"].toBool());
+            if (c["camera"].toBool() && !c["video"].toBool()) { if (!conference) sfb_call_add_video(client,ptr); }
             else video(ptr,c["camera"].toBool()?2:4);
         }
         if (action=="view") video(ptr,1);
@@ -771,8 +802,26 @@ void Client::handleMedia(const sfb_event &e)
         if (!calls.contains(key)) return;
         auto &c=calls[key];
         c["video"]=bool(e.n1);
+        c.remove("videoSource");
+        c.remove("cameraOff");
         if (c["screen"].toBool()) return;
+        if (!e.n1 && e.n2 && c["camera"].toBool()) {
+            // The button must not say that the others see us.
+            c["camera"]=false;
+            warn(tr("The other side did not accept the video. The call continues without it."));
+        }
         video(e.ptr,!e.n1?0:c["camera"].toBool()?2:1);
+        return;
+    }
+    if (e.kind==SFB_EV_CALL_CAMERA) {
+        if (!calls.contains(key)) return;
+        calls[key]["cameraOff"]=!e.n1;
+        if (!e.n1) video(e.ptr,5);
+        else if (client) sfb_video_request_keyframe(client,e.ptr);
+        return;
+    }
+    if (e.kind==SFB_EV_CALL_SPEAKER) {
+        if (calls.contains(key)) calls[key][e.n1?"videoSource":"speaker"]=quint32(e.n2);
         return;
     }
     if (e.kind==SFB_EV_CALL_CONTROL) {
@@ -820,7 +869,12 @@ void Client::handleMedia(const sfb_event &e)
         const bool awaited=conferenceAudio && e.n1==2 && room.isEmpty() && !callChats.isEmpty();
         // The conference that is to replace a direct call stays out of sight until it does.
         const bool joining=conferenceAudio && e.n1==2 && std::any_of(calls.cbegin(),calls.cend(),
-            [](const QVariantMap &call) { return !call.value("adding").toStringList().isEmpty(); });
+            [](const QVariantMap &call) {
+                // added by us, or by the person we talk to: a second call is made for nothing else
+                return !call.value("adding").toStringList().isEmpty()
+                    || (call.value("state").toInt()==SFB_CALL_ACTIVE && !call.value("screen").toBool()
+                        && !call.value("uri").toString().contains(";opaque=app:conf:",Qt::CaseInsensitive));
+            });
         if (joining) {
             c["joining"]=true;
             if (!addingRoom.isEmpty()) { c["chat"]=addingRoom; c["person"]=addingRoom; }
@@ -831,13 +885,15 @@ void Client::handleMedia(const sfb_event &e)
             // the conversation's audio may still be refused: say so only for a direct call
             if (room.isEmpty() || !conferenceAudio)
                 append(thread,e.n1==1?"Incoming call":"Outgoing call",false,{},"notice");
-            // the call gets its own window; the main window opens the chat with the same person
+            // a call is shown in its chat, see callHome() in Main.qml
             select(thread);
             Q_EMIT showChat();
         }
         if (e.n1==1 && qstrcmp(e.b,"again")) Q_EMIT notification(e.n2?tr("Screen sharing"):tr("Incoming call"),
             id.contains(";opaque=app:conf:") ? personFor(id).value("title").toString() : id,id);
     }
+    // A screen alone, from somebody not talked to before, needs a chat to be shown in.
+    if (!id.isEmpty() && !c.contains("chat") && !peers.contains(id) && e.n2 && e.n1<SFB_CALL_ACTIVE) peers[id].order=++sequence;
     c["state"]=int(e.n1);
     if (e.n1==4) {
         if (c.contains("joining")) {
@@ -854,6 +910,7 @@ void Client::handleMedia(const sfb_event &e)
         if (c["incoming"].toBool()) c["kind"]="incoming";
         if (c["screen"].toBool()) video(e.ptr,c["incoming"].toBool()?1:3);
         if (c["camera"].toBool()) video(e.ptr,2);
+        watchCameras();
     }
     if (e.n1==6) warn(QString::fromUtf8(e.b));
     if (e.n1==5) {

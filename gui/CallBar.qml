@@ -15,6 +15,13 @@ Item {
     property bool chatExpanded:false
     readonly property var outgoingShare:biz.data.calls.find(c=>c.screen && !c.incoming && c.uri===call.uri) || null
     readonly property var peer:biz.people.find(p=>p.uri===(call.person || call.uri)) || biz.personFor(call.person || call.uri || "")
+    // Who is in the conference. A call to one person has nobody to list until a third one comes.
+    readonly property var attendees: {
+        const people=biz.people   // read again when somebody comes or leaves
+        const all=call.chat && !call.screen ? biz.personFor(call.chat).attendees || [] : []
+        const others=all.filter(p=>!p.me)
+        return others.length>1 || others.length===1 && others[0].uri!==call.person ? all : []
+    }
     // the screen we are shown in this call; control: sfb_control
     readonly property var viewed:biz.data.calls.find(c=>c.screen && c.incoming && c.state===4 && c.uri===call.uri) || null
     readonly property int control:incoming?0:viewed?.control || 0
@@ -53,6 +60,7 @@ Item {
                     Timer { interval:1000; repeat:true; running:bar.active && bar.visible; triggeredOnStart:true; onTriggered:status.now=Date.now() }
                     text:(bar.call.screen?qsTr("Screen sharing")+" · ":"")+
                          (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.muted?" · "+qsTr("microphone off"):"")
+                             +(bar.attendees.length?" · "+qsTr("%n participant(s)","",bar.attendees.length):"")
                              +(bar.call.adding?.length?" · "+qsTr("adding a participant…"):"")
                              +(bar.control===3?" · "+qsTr("you control the screen"):bar.control===2?" · "+qsTr("waiting for permission to control…")
                                :bar.control===1 && bar.viewed.controlRefused?" · "+qsTr("control was declined"):"")

@@ -4,7 +4,12 @@ import QtQuick.Layouts
 
 Item {
     id:page
-    readonly property bool reading:win.active && conversation.visible
+    readonly property bool chatHere:!!biz.selected && !details && !showMeeting && !showCall && !showProfile
+    // The call that belongs to this chat takes its place.
+    readonly property string callKey:win.primaryCalls.find(call=>win.callHome(call)===biz.selected)?.key || ""
+    property bool callChat:false   // the chat beside the call is open
+    onCallKeyChanged:if (!win.primaryCalls.length) callChat=false
+    readonly property bool reading:win.active && chatHere && (!callKey || callChat)
     onReadingChanged:biz.activeWindow(reading)
     Component.onCompleted:biz.activeWindow(reading)
     property int tab:0
@@ -26,10 +31,19 @@ Item {
         prompt("ask",question.text,"")
     }
     function when(t) { return t?Qt.formatDateTime(new Date(t*1000),"dd.MM  hh:mm"):"" }
-    function pickScreen(uri,title) { screenPicker.show(uri,title) }
+    property string shareCall:""   // the screen is for this call, not for a new one
+    function pickScreen(uri,title,call="") { shareCall=call; screenPicker.show(uri,title) }
+    function showDetails() {
+        if (biz.current.audioConference) return
+        if (!biz.current.multi) biz.contact("info",biz.selected,"")
+        details=true
+    }
+    function addToCall(key) { personPicker.show(key) }
     function invitePerson(chatId) { personPicker.showChat(chatId) }
     PersonPicker { id:personPicker }
-    ScreenPicker { id:screenPicker; onChosen:(uri,display,control)=>biz.shareScreen(uri,display,control) }
+    ScreenPicker { id:screenPicker; onChosen:(uri,display,control)=>{
+        if (!page.shareCall || biz.data.calls.some(call=>call.key===page.shareCall && call.state===4)) biz.shareScreen(uri,display,control)
+    } }
     function prompt(kind,title,value,target=biz.selected) {
         dialog.kind=kind; dialog.title=title; dialog.targetId=target
         entry.text=value; category.text="Other Contacts"; dialog.open()
@@ -53,7 +67,7 @@ Item {
     SplitView {
         anchors.fill:parent
         handle:Rectangle { objectName:"paneDivider"; implicitWidth:6; color:"transparent" }
-        Sidebar { SplitView.minimumWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:page.width-390 }
+        Sidebar { id:sidebar; SplitView.minimumWidth:folded?foldedWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:folded?foldedWidth:page.width-390 }
         Rectangle {
             SplitView.fillWidth:true; color:"transparent"
             ColumnLayout {
@@ -68,15 +82,25 @@ Item {
                     // A contact, a meeting or "choose…" sit on a half see-through card.
                     readonly property int cardInset:10
                     Rectangle {
-                        objectName:"detailsCard"; visible:!conversation.visible
+                        objectName:"detailsCard"; visible:!page.chatHere
                         anchors.fill:parent; anchors.margins:parent.cardInset
                         radius:16; color:win.glass; border.width:1; border.color:win.glassEdge
                     }
-                    Chat { id:conversation; anchors.fill:parent; visible:!!biz.selected && !page.details && !page.showMeeting && !page.showCall && !page.showProfile }
+                    Chat { id:conversation; objectName:"conversation"; anchors.fill:parent; visible:page.chatHere && !page.callKey }
+                    Loader {
+                        anchors.fill:parent
+                        active:!!page.callKey
+                        visible:page.chatHere && active   // empty, it would still cover the header's buttons for the window's drag area
+                        sourceComponent:CallView {
+                            callKey:page.callKey
+                            chatExpanded:page.callChat
+                            onChatExpandedChanged:page.callChat=chatExpanded
+                        }
+                    }
                     MeetingCard { anchors.fill:parent; anchors.margins:parent.cardInset; visible:page.showMeeting }
                     ContactCard { anchors.fill:parent; anchors.margins:parent.cardInset; visible:page.showProfile }
                     Flickable {
-                        anchors.fill:parent; anchors.margins:parent.cardInset; visible:!conversation.visible && !page.showProfile && !page.showMeeting
+                        anchors.fill:parent; anchors.margins:parent.cardInset; visible:!page.chatHere && !page.showProfile && !page.showMeeting
                         id:cardView; clip:true; ScrollBar.vertical:ScrollBar {}  contentWidth:width; contentHeight:Math.max(height,card.implicitHeight+40)
                         Column {
                             id:card; width:cardView.width-48; x:24; y:Math.max(20,(cardView.height-implicitHeight)/2); spacing:12
@@ -90,7 +114,7 @@ Item {
                             }
                             Caption {
                                 width:parent.width; horizontalAlignment:Text.AlignHCenter; color:win.sub; wrapMode:Text.Wrap
-                                text:!card.has?qsTr("Double-click a contact to start a conversation"):page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?qsTr("The meeting is cancelled"):""].join("\n"):page.tab===2?win.callKind(card.p.kind)+" · "+page.when(card.p.start):card.p.multi?(card.p.members||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
+                                text:!card.has?qsTr("Double-click a contact to start a conversation"):page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?qsTr("The meeting is cancelled"):""].join("\n"):page.tab===2?win.callKind(card.p.kind)+" · "+page.when(card.p.start):card.p.multi?(card.p.memberTitles||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
                             }
                             Flow {
                                 objectName:"cardActions"; visible:card.has; spacing:6; anchors.horizontalCenter:parent.horizontalCenter
@@ -119,15 +143,16 @@ Item {
                     }
                 }
                 Repeater {
-                    model:win.primaryCalls
+                    // not for the call that is in sight here
+                    model:win.primaryCalls.filter(call=>!(page.chatHere && page.callKey===call.key))
                     ActionButton {
                         required property var modelData
-                        objectName:"showCallWindow"
+                        objectName:"showCall"
                         Layout.topMargin:4
                         Layout.leftMargin:16
                         Layout.bottomMargin:4
                         text:qsTr("Open the call · %1").arg(biz.personFor(modelData.person || modelData.uri).title)
-                        onClicked:win.showCallWindow(modelData.key)
+                        onClicked:win.showCall(modelData.key)
                     }
                 }
             }

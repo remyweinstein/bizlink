@@ -4,8 +4,26 @@ import QtQuick.Layouts
 
 Item {
     id: sidebar
-    Shortcut { sequence:StandardKey.Find; onActivated:{ filter.forceActiveFocus(); filter.selectAll() } }
+    Shortcut { sequence:StandardKey.Find; onActivated:{ if (sidebar.folded) sidebar.fold(false); filter.forceActiveFocus(); filter.selectAll() } }
     property string selectedGroup:""
+    // Only the photos are left of the list. Meetings have none, their list stays as it is.
+    readonly property bool foldedByHand:biz.settings.chatList==="folded"
+    readonly property bool folded:(foldedByHand || foldedForCall) && page.tab!==1
+    // A call or a shared screen gets the room for as long as it lasts, unless the user wants the list.
+    property bool foldedForCall:inCall
+    readonly property bool inCall:win.primaryCalls.some(call=>call.state!==1)
+    onInCallChanged:foldedForCall=inCall
+    onFoldedChanged:if (folded) filter.clear()   // nothing would tell why people are missing
+    readonly property int foldedWidth:listPanel.x+60+4
+    function fold(yes) {
+        if (inCall) foldedForCall=yes
+        if (!inCall || !yes && foldedByHand) biz.setting("chatList",yes?"folded":"open")
+    }
+    component FoldButton:IconButton {
+        glyph:"sidebar"; tint:win.sub
+        tip:sidebar.folded?qsTr("Expand the list"):qsTr("Collapse the list")
+        onClicked:sidebar.fold(!sidebar.folded)
+    }
     function day(t) {
         const d=new Date(t*1000), today=new Date(), tomorrow=new Date()
         tomorrow.setDate(today.getDate()+1)
@@ -184,9 +202,21 @@ Item {
     }
     ColumnLayout {
         anchors.fill:listPanel; spacing:0
+        Avatar {
+            id:foldedAvatar; objectName:"foldedAvatar"
+            visible:sidebar.folded
+            Layout.preferredWidth:40; Layout.preferredHeight:40; Layout.alignment:Qt.AlignHCenter
+            Layout.topMargin:Math.max(12,win.titleInset+12-listPanel.inset)
+            person:ownAvatar.person
+            HoverHandler { id:ownHover }
+            ToolTip.visible:ownHover.hovered && !statuses.visible; ToolTip.delay:400; ToolTip.text:biz.data.name+" · "+statusButton.text
+            TapHandler { onTapped:statuses.popup(foldedAvatar,foldedAvatar.width+6,0) }
+        }
+        FoldButton { objectName:"unfoldList"; visible:sidebar.folded; Layout.alignment:Qt.AlignHCenter; Layout.topMargin:6; Layout.bottomMargin:6 }
         RowLayout {
+            visible:!sidebar.folded
             Layout.fillWidth:true; Layout.margins:12; Layout.topMargin:Math.max(12,win.titleInset+12-listPanel.inset); Layout.bottomMargin:0; spacing:10
-            Avatar { objectName:"ownAvatar"; Layout.preferredWidth:40; Layout.preferredHeight:40; person:({title:biz.data.name,uri:biz.account,status:biz.presence,photo:biz.data.photo}) }
+            Avatar { id:ownAvatar; objectName:"ownAvatar"; Layout.preferredWidth:40; Layout.preferredHeight:40; person:({title:biz.data.name,uri:biz.account,status:biz.presence,photo:biz.data.photo}) }
             ColumnLayout {
                 Layout.fillWidth:true; spacing:1
                 Caption { objectName:"ownName"; text:biz.data.name; font.weight:Font.Bold; Layout.fillWidth:true }
@@ -212,8 +242,10 @@ Item {
                     }
                 }
             }
+            FoldButton { objectName:"foldList"; visible:!sidebar.folded && page.tab!==1; Layout.alignment:Qt.AlignTop }
         }
         Field {
+            visible:!sidebar.folded
             Layout.leftMargin:12; Layout.rightMargin:12; Layout.topMargin:3; Layout.bottomMargin:9
             id:note; Layout.fillWidth:true; Layout.preferredHeight:24; padding:0; leftPadding:0
             text:biz.data.note; placeholderText:qsTr("What's happening today?"); background:null; placeholderTextColor:win.muted; font.pixelSize:12
@@ -221,6 +253,7 @@ Item {
         }
         Rectangle { Layout.fillWidth:true; Layout.leftMargin:12; Layout.rightMargin:Layout.leftMargin; height:1; color:win.dark?"#30ffffff":"#22000000" }
         Field {
+            visible:!sidebar.folded
             id:filter; objectName:"filter"; Layout.margins:12; Layout.topMargin:10; Layout.bottomMargin:8; Layout.fillWidth:true; Layout.preferredHeight:28; leftPadding:29
             placeholderTextColor:win.dark?win.sub:"#aaaaaa"
             background:Rectangle {
@@ -235,7 +268,7 @@ Item {
         }
         RowLayout {
             objectName:"contactsView"
-            visible:page.tab===3; spacing:14
+            visible:page.tab===3 && !sidebar.folded; spacing:14
             Layout.leftMargin:14; Layout.rightMargin:12; Layout.bottomMargin:8
             Repeater {
                 model:[["groups",qsTr("Groups")],["status",qsTr("Status")],["levels",qsTr("Relationships")]]
@@ -256,24 +289,26 @@ Item {
         }
         ListView {
             id:list; objectName:"people"; Layout.fillWidth:true; Layout.fillHeight:true; clip:true; model:sidebar.rows()
+            Layout.topMargin:sidebar.folded?6:0
             ScrollBar.vertical:ScrollBar {}
             delegate: Column {
                 width:list.width
                 property var p:modelData
                 property bool chosen:page.tab===1 ? page.eventInfo.id===p.id : page.tab===2?page.recent.start===p.start:biz.selected===p.uri && (page.tab!==3 || sidebar.byStatus || sidebar.byLevel || (sidebar.selectedGroup || list.model.find(item=>item.uri===p.uri)?.category)===p.category)
                 Caption {
-                    visible:(page.tab===3 || page.tab===1) && (index===0 || list.model[index-1]?.category!==p.category)
+                    visible:!sidebar.folded && (page.tab===3 || page.tab===1) && (index===0 || list.model[index-1]?.category!==p.category)
                     text:win.categoryTitle(p.category); leftPadding:14; topPadding:3; bottomPadding:5; color:win.muted; font.weight:Font.DemiBold; font.pixelSize:11
                 }
                 Caption {
-                    visible:!!p.empty; text:qsTr("No contacts with this level"); leftPadding:16; bottomPadding:10; color:win.sub; font.pixelSize:12
+                    visible:!!p.empty && !sidebar.folded; text:qsTr("No contacts with this level"); leftPadding:16; bottomPadding:10; color:win.sub; font.pixelSize:12
                 }
                 Rectangle {
                     visible:!p.empty
-                    x:10; width:parent.width-20; height:page.tab===3?(p.fields?.note?47:44):page.tab===1?45:50; radius:5
+                    x:sidebar.folded?5:10; width:parent.width-2*x; height:sidebar.folded?48:page.tab===3?(p.fields?.note?47:44):page.tab===1?45:50; radius:5
                     color:chosen?win.selected:mouse.containsMouse?"#18888888":"transparent"
                     RowLayout {
                         opacity:page.tab===1 && p.end*1000<Date.now() && !chosen ? 0.55 : 1
+                        visible:!sidebar.folded
                         anchors.fill:parent; anchors.leftMargin:6; anchors.rightMargin:6; spacing:10
                         Avatar { visible:page.tab!==1; person:p; Layout.preferredWidth:page.tab===3?30:36; Layout.preferredHeight:Layout.preferredWidth }
                         Rectangle { visible:page.tab===1; width:4; height:31; radius:2; color:p.cancelled?win.muted:p.start*1000<Date.now() && p.end*1000>Date.now()? "#34c759":win.blue }
@@ -313,11 +348,23 @@ Item {
                             }
                         }
                     }
+                    Avatar {
+                        objectName:"foldedPerson"+index
+                        visible:sidebar.folded; anchors.centerIn:parent; person:p; width:36; height:36
+                        Rectangle {
+                            objectName:"foldedUnread"+index
+                            visible:page.tab===0 && !!p.unread; color:"#ff3b30"
+                            width:Math.max(16,foldedCount.implicitWidth+8); height:16; radius:8
+                            anchors.right:parent.right; anchors.rightMargin:-5; y:-4
+                            Caption { id:foldedCount; text:p.unread||""; anchors.centerIn:parent; color:"white"; font.pixelSize:10; font.bold:true }
+                        }
+                    }
                     MouseArea {
                         id:mouse; objectName:"personRow"+index; anchors.fill:parent; hoverEnabled:true
                         // The row takes the hover, so the badge's hint is shown from here.
                         readonly property bool onBadge:containsMouse && badge.visible && badge.contains(mapToItem(badge,mouseX,mouseY))
-                        ToolTip.visible:onBadge; ToolTip.delay:400; ToolTip.text:badge.hint
+                        ToolTip.visible:onBadge || sidebar.folded && containsMouse; ToolTip.delay:400
+                        ToolTip.text:sidebar.folded?p.title||p.uri||"":badge.hint
                         onClicked:{
                             if(page.tab===1) page.meetingId=p.id
                             else if(page.tab===2) page.recent=p
@@ -366,7 +413,7 @@ Item {
                     }
                 }
             }
-            Caption { visible:!list.count; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings this week")):filter.text?qsTr("Nothing found"):qsTr("The list is empty") }
+            Caption { visible:!list.count && !sidebar.folded; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings this week")):filter.text?qsTr("Nothing found"):qsTr("The list is empty") }
         }
         RowLayout {
             visible:page.tab===1; Layout.leftMargin:12; Layout.rightMargin:8; spacing:1
@@ -374,10 +421,19 @@ Item {
             IconButton { glyph:"link"; tip:qsTr("Join by link"); onClicked:page.prompt("join",qsTr("Join by link"),"") }
             IconButton { glyph:"reload"; tip:qsTr("Refresh"); onClicked:biz.refreshCalendar() }
         }
-        ActionButton { visible:page.tab===2; Layout.margins:10; text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"") }
+        ActionButton { visible:page.tab===2 && !sidebar.folded; Layout.margins:10; text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"") }
+        // No room for the words here: they are a click away.
+        IconButton {
+            objectName:"foldedNotice"
+            visible:sidebar.folded && (!!biz.error || updates.banner)
+            Layout.alignment:Qt.AlignHCenter; Layout.topMargin:4; Layout.bottomMargin:8
+            glyph:"info"; tint:biz.error?"#ff9500":win.blue
+            tip:biz.error || qsTr("Version %1 is available.").arg(updates.latest)
+            onClicked:sidebar.fold(false)
+        }
         Rectangle {
             objectName:"updateBanner"
-            visible:updates.banner; Layout.fillWidth:true; implicitHeight:Math.max(31,updateText.implicitHeight+16); color:"#1a007aff"
+            visible:updates.banner && !sidebar.folded; Layout.fillWidth:true; implicitHeight:Math.max(31,updateText.implicitHeight+16); color:"#1a007aff"
             Caption { x:9; y:7; text:"↓"; color:win.blue; font.bold:true }
             Caption {
                 id:updateText; x:31; y:8; width:parent.width-60; wrapMode:Text.Wrap; font.pixelSize:10
@@ -392,7 +448,7 @@ Item {
             IconButton { anchors.right:parent.right; glyph:"close"; iconSize:15; tip:qsTr("Hide until the next version"); onClicked:updates.dismiss() }
         }
         Rectangle {
-            visible:!!biz.error; Layout.fillWidth:true; implicitHeight:Math.max(31,notice.implicitHeight+16)+(noticeSettings.visible?noticeSettings.height+8:0); color:"#19ff9500"
+            visible:!!biz.error && !sidebar.folded; Layout.fillWidth:true; implicitHeight:Math.max(31,notice.implicitHeight+16)+(noticeSettings.visible?noticeSettings.height+8:0); color:"#19ff9500"
             Caption { x:9; y:7; text:"ⓘ"; color:"#ff9500" }
             Caption { id:notice; x:31; y:8; width:parent.width-60; wrapMode:Text.Wrap; maximumLineCount:12; text:biz.error; font.pixelSize:10 }
             ActionButton {

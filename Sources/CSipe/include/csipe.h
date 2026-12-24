@@ -62,7 +62,8 @@ typedef enum {
 	SFB_EV_FT,               /* ptr = transfer, a = peer uri, b = file name, c = local path,
 	                            d = error text, n1 = sfb_ft_state, n2 = size (OFFER/SENDING) or bytes done */
 	SFB_EV_PHOTO,            /* a = uri, b = image file (~/Library/Caches/BizLink/photos/<sha1(uri)>.img) */
-	SFB_EV_CALL_VIDEO,       /* ptr = call, n1 = 1 video negotiated / 0 video gone */
+	SFB_EV_CALL_VIDEO,       /* ptr = call, n1 = 1 video negotiated / 0 video gone,
+	                          * n2 = 1 the other side did not take it */
 	SFB_EV_EWS,              /* a = Exchange Web Services URL, b = mailbox (primary SMTP) */
 	SFB_EV_ACCESS,           /* a = uri, n1 = sfb_access, n2 = 1 automatic (by the organization) / 0 set for the
 	                          * person; a = NULL: all the levels told before are void, the new ones follow */
@@ -79,8 +80,21 @@ typedef enum {
 	SFB_EV_CALL_CONTROL,     /* ptr = call with a screen we are shown, or show over RDP: then it says
 	                          * what the other person may do with ours. n1 = sfb_control,
 	                          * n2 = width << 16 | height of the picture, 0 = none now */
+	SFB_EV_CHAT_ATTENDEE,    /* ptr = chat of a meeting, a = uri, b = display name (may be NULL), n1 = sfb_attendee,
+	                          * 0 = left, n2 = audio source << 32 | video source; a = NULL: the list begins anew.
+	                          * Unlike SFB_EV_CHAT_MEMBER it also tells of people without the chat (by phone, for example) */
+	SFB_EV_CALL_CAMERA,      /* ptr = call with video, n1 = 1 the other side sends its camera / 0 it does not. Told
+	                          * after SFB_EV_CALL_VIDEO, only when it changes; at first it is taken to send */
+	SFB_EV_CALL_SPEAKER,     /* ptr = call of a conference, n1 = 0: n2 = audio source of who speaks, 0 = nobody;
+	                          * n1 = 1: n2 = video source of whose camera the server shows */
 #endif
 } sfb_event_kind;
+
+typedef enum {               /* of a person in a meeting, together */
+	SFB_ATTENDEE_THERE = 1,
+	SFB_ATTENDEE_AUDIO = 2,
+	SFB_ATTENDEE_CAMERA = 4,
+} sfb_attendee;
 
 typedef enum {
 	SFB_FT_OFFER = 1,        /* incoming: accept with a save path or decline */
@@ -243,6 +257,9 @@ void sfb_call_accept(sfb_client *c, void *call);
 /* Adds our camera to an ongoing call without video: re-INVITE with an m=video
  * line. The answer brings SFB_EV_CALL_VIDEO like a video call does. */
 void sfb_call_add_video(sfb_client *c, void *call);
+/* The same for a conference: without `camera` we only look at the others. Also turns
+ * our side on and off later, so that the others see whether we have a camera. */
+void sfb_call_conference_video(sfb_client *c, void *call, bool camera);
 /* Add a person to a call. A conference invites them; a direct call goes on
  * until a new conference has our audio, then both people are invited there. */
 void sfb_call_add_person(sfb_client *c, void *call, const char *uri);

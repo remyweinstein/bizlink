@@ -322,6 +322,11 @@ static void event(void *ctx, const sfb_event *ev)
 			later(500, ^{ g_atomic_int_set(&picture_seen, 0); share_window(); });
 		} else if (viewer && ev->n1 == SFB_CALL_ENDED) later(300, ^{ say("DONE"); exit(0); });
 		break;
+	case SFB_EV_CHAT_ATTENDEE:
+		if (ev->a) printf("WHO %s %s %d %d %d\n", ev->a, ev->b ? ev->b : "-", (int) ev->n1,
+				  (int) (ev->n2 >> 32), (int) (guint32) ev->n2);
+		else printf("WHO begins\n");
+		break;
 	case SFB_EV_CALL_CONTROL:
 		if (showing) {
 			if (viewer) boris_control(call, (int) ev->n1);

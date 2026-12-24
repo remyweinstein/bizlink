@@ -39,6 +39,13 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   automatic. The server keeps the levels, Skype for Business shares them. The
   Relationships view of the contacts lists people by level, the blocked ones too
   even if they are not contacts.
+- A call, a conference and a screen shown to you open in place of the chat, not in
+  a window of their own; the button in the call opens the chat beside it. In a
+  conference everybody has a tile of the same size, with the photo or the camera,
+  and whoever speaks has an orange frame. Your own camera is shown in a corner.
+- The button above the chat list folds it to a narrow panel with photos. During a
+  call, a conference or screen sharing it folds by itself and unfolds afterwards,
+  unless you had folded it yourself.
 - While you show a screen, it has a yellow frame and a panel with pens: draw
   over the screen, undo, erase, stop presenting. Esc (on Ubuntu with Wayland,
   a right click) ends drawing, the drawing stays until you erase it. The other

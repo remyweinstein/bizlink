@@ -271,36 +271,32 @@ ApplicationWindow {
     }
     readonly property var primaryCalls:biz.data.calls.filter(call=>
         !call.joining && (!call.screen || !biz.data.calls.some(other=>!other.screen && other.uri===call.uri)))
-    property var callWindows:({})
-    Component { id:callWindowComponent; CallWindow {} }
-    function syncCallWindows() {
-        const keys=primaryCalls.map(call=>call.key)
-        for (const key of Object.keys(callWindows)) {
-            if (keys.includes(key)) continue
-            const closed=callWindows[key]
-            delete callWindows[key]
-            closed.hide()
-            closed.destroy()
-        }
-        for (const key of keys) {
-            if (callWindows[key]) continue
-            const created=callWindowComponent.createObject(win,{callKey:key})
-            if (created) {
-                callWindows[key]=created
-                showCallWindow(key)
-            }
+    // The chat a call is shown in: a conference has its own.
+    function callHome(call) { return call.chat || (call.awaitingRoom ? call.person : call.uri) || "" }
+    property var callHomes:({})
+    function followCalls() {
+        const homes={}
+        for (const call of primaryCalls) homes[call.key]=callHome(call)
+        const before=callHomes
+        callHomes=homes
+        // A call must not go on out of sight: neither a new one, nor one that has become a conference.
+        for (const key in homes) {
+            if (!(key in before)) { showCall(key); comeForward() }
+            else if (homes[key]!==before[key] && biz.selected===before[key]) showCall(key)
         }
     }
-    function showCallWindow(key) {
-        const callWindow=callWindows[key]
-        if (callWindow) {
-            callWindow.show()
-            callWindow.raise()
-            callWindow.requestActivate()
-        }
+    function comeForward() {
+        if (win.visibility===Window.Minimized) win.showNormal()
+        else win.show()
+        win.raise()
+        win.requestActivate()
     }
-    onPrimaryCallsChanged: Qt.callLater(syncCallWindows)
-    Component.onCompleted: Qt.callLater(syncCallWindows)
+    function showCall(key) {
+        const call=primaryCalls.find(item=>item.key===key)
+        if (call) { biz.select(callHome(call)); biz.showChat() }
+    }
+    onPrimaryCallsChanged: Qt.callLater(followCalls)
+    Component.onCompleted: Qt.callLater(followCalls)
     Loader {
         id:screenLoader
         anchors.fill: parent

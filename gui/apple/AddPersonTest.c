@@ -11,7 +11,8 @@ dispatch_queue_t sfb_queue(void);
 struct sfb_client { struct sipe_core_public *public; /* and more */ };
 
 static sfb_client *client;
-static gboolean refuse, leave;
+static gboolean refuse, leave, camera, follow, cross, theirs;
+static struct sipe_media_call *meeting;
 static void *direct;
 
 static void later(int ms, void (^block)(void))
@@ -29,6 +30,24 @@ static void finish(void)
 	later(500, ^{ printf("DONE\n"); fflush(stdout); exit(0); });
 }
 
+/* We are in the conference they made: the direct call goes on until it is ended. */
+static void followed(void)
+{
+	struct sipe_core_private *sipe_private = (struct sipe_core_private *) client->public;
+	GSList *entry;
+
+	if (g_hash_table_size(sipe_private->media_calls) > 1) {
+		later(50, ^{ followed(); });
+		return;
+	}
+	g_assert_cmpuint(g_hash_table_size(sipe_private->media_calls), ==, 1);
+	g_assert_null(g_hash_table_find(sipe_private->media_calls, (GHRFunc) is_call, direct));
+	for (entry = sipe_private->sessions; entry; entry = entry->next)
+		g_assert_null(((struct sip_session *) entry->data)->sfb_follows);
+	printf("REPLACED\n");
+	finish();
+}
+
 /* Waits for the answer to our INVITE, then goes on as if ICE had connected. */
 static void answered(struct sipe_media_call *call, gboolean conference)
 {
@@ -44,13 +63,45 @@ static void answered(struct sipe_media_call *call, gboolean conference)
 	if (conference) {
 		struct sipe_media_call_private *call_private = SIPE_MEDIA_CALL_PRIVATE;
 		g_assert_true(sfb_media_take_over(call_private));
+		if (follow) {
+			g_assert_nonnull(call_private->conference_session->sfb_follows);
+			g_assert_cmpuint(g_hash_table_size(sipe_private->media_calls), ==, 2);
+			followed();
+			return;
+		}
 		g_assert_null(call_private->conference_session->sfb_replaces);
+		g_assert_null(call_private->conference_session->sfb_follows);
 		g_assert_cmpuint(g_hash_table_size(sipe_private->media_calls), ==, 1);
 		printf("REPLACED\n");
+		if (camera) {   /* somebody there has a camera: we only look */
+			meeting = call;
+			sipe_private->server_av_encryption_policy = SIPE_ENCRYPTION_POLICY_REQUIRED;
+			sipe_backend_media_accept(call->backend_private, FALSE);
+			sfb_call_conference_video(client, call, false);
+			return;
+		}
 		finish();
 		return;
 	}
 	sipe_backend_media_accept(call->backend_private, FALSE);
+	if (follow) return;   /* the other side adds */
+	if (cross || theirs) {
+		struct sipe_media_stream *stream = sipe_core_media_get_stream_by_id(call, "audio");
+		SIPE_MEDIA_STREAM_PRIVATE->established = TRUE;   /* as if ICE had connected */
+		sipe_private->server_av_encryption_policy = SIPE_ENCRYPTION_POLICY_REQUIRED;
+		/* the camera of either side, or of both at the same time */
+		if (cross) sfb_call_add_video(client, call);
+		else sip_transport_info(sipe_private, "", "", dialog, NULL);   /* now it is their turn */
+		later(6000, ^{
+			struct sipe_media_stream *stream = sipe_core_media_get_stream_by_id(call, "video");
+			g_assert_true(g_hash_table_find(sipe_private->media_calls, (GHRFunc) is_call, call) != NULL);
+			g_assert_nonnull(stream);
+			g_assert_true(SIPE_MEDIA_STREAM_PRIVATE->remote_candidates_and_codecs_set);
+			printf("KEPT\n");
+			finish();
+		});
+		return;
+	}
 	sfb_call_add_person(client, call, "sip:boris@example.org");
 	sfb_call_add_person(client, call, "sip:boris@example.org"); /* twice is once */
 	sfb_call_add_person(client, call, "sip:anna@example.org");  /* already here */
@@ -85,6 +136,12 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 		}
 		break;
 	}
+	case SFB_EV_ASK:
+		sfb_ask_reply(client, ev->ptr, true);
+		break;
+	case SFB_EV_CALL_CAMERA:
+		printf("CAMERA %d\n", (int) ev->n1);
+		break;
 	case SFB_EV_CALL_ADDING:
 		printf("ADDING %d %s\n", (int) ev->n1, ev->a);
 		if (!ev->n1 && refuse)
@@ -96,6 +153,17 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 				printf("KEPT\n");
 				finish();
 			});
+		break;
+	case SFB_EV_CALL_VIDEO:
+		if (!camera || call != meeting) break;
+		printf("VIDEO %d %d\n", (int) ev->n1, (int) ev->n2);
+		if (!ev->n1) finish();
+		else later(100, ^{
+			struct sipe_media_stream *stream = sipe_core_media_get_stream_by_id(meeting, "video");
+			SIPE_MEDIA_STREAM_PRIVATE->established = TRUE;   /* as if ICE had connected */
+			sfb_call_conference_video(client, meeting, true);
+			later(1000, ^{ meeting = NULL; finish(); });
+		});
 		break;
 	case SFB_EV_NOTIFY_ERROR:
 		printf("ERROR %s: %s\n", ev->a, ev->b);
@@ -113,6 +181,10 @@ int main(int argc, char **argv)
 	g_assert_cmpint(argc, ==, 3);
 	refuse = g_str_equal(argv[2], "refuse");
 	leave = g_str_equal(argv[2], "leave");
+	follow = g_str_has_prefix(argv[2], "follow");
+	cross = g_str_has_prefix(argv[2], "cross");
+	theirs = g_str_equal(argv[2], "theirs");
+	camera = g_str_has_prefix(argv[2], "camera");
 	const sfb_config config = {
 		.signin = "test@example.org", .server = "127.0.0.1", .port = argv[1], .password = "smoke",
 		.transport = SFB_TRANSPORT_TCP, .auth = SFB_AUTH_NTLM,

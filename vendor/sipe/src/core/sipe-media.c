@@ -102,6 +102,10 @@ struct sipe_media_stream_private {
 
 	GSList *extra_sdp;
 
+	/* SfbMac: video we only look at (a=recvonly), and what our last offer said */
+	gboolean sfb_recvonly;
+	gboolean sfb_recvonly_told;
+
 	GQueue *write_queue;
 	GQueue *async_reads;
 	gssize read_pos;
@@ -541,6 +545,9 @@ media_stream_to_sdpmedia(struct sipe_media_call_private *call_private,
 
 	if (sipe_backend_stream_is_held(SIPE_MEDIA_STREAM))
 		attributes = sipe_utils_nameval_add(attributes, "inactive", "");
+	else if (stream_private->sfb_recvonly)
+		attributes = sipe_utils_nameval_add(attributes, "recvonly", "");
+	stream_private->sfb_recvonly_told = stream_private->sfb_recvonly;
 
 	if (rtcp_port) {
 		gchar *tmp = g_strdup_printf("%u", rtcp_port);
@@ -593,7 +600,10 @@ media_stream_to_sdpmedia(struct sipe_media_call_private *call_private,
 	if (!stream_private->remote_candidates_and_codecs_set &&
 	    stream_private->encryption_key &&
 	    encryption_policy == SIPE_ENCRYPTION_POLICY_REQUIRED &&
-	    sipe_strequal(SIPE_MEDIA_STREAM->id, "data")) {
+	    (sipe_strequal(SIPE_MEDIA_STREAM->id, "data") ||
+	     /* and so does its video offer to a conference */
+	     (sipe_strequal(SIPE_MEDIA_STREAM->id, "video") && SIPE_MEDIA_CALL->with &&
+	      strstr(SIPE_MEDIA_CALL->with, ";opaque=app:conf:audio-video:")))) {
 		sdpmedia->encryption_active = TRUE;
 	}
 
@@ -719,7 +729,22 @@ static void
 send_response_with_session_description(struct sipe_media_call_private *call_private, int code, const gchar *text)
 {
 	struct sdpmsg *msg = sipe_media_to_sdpmsg(call_private);
-	gchar *body = sdpmsg_to_string(msg);
+	gchar *body;
+	GSList *i;
+
+	/* SfbMac: an answer has no lines but those of the offer. A stream we are
+	 * about to offer ourselves is not among them: nothing is known of it yet. */
+	for (i = msg->media; i; ) {
+		struct sdpmedia *media = i->data;
+		struct sipe_media_stream *stream =
+			sipe_core_media_get_stream_by_id(SIPE_MEDIA_CALL, media->name);
+		i = i->next;
+		if (stream && !SIPE_MEDIA_STREAM_PRIVATE->remote_candidates_and_codecs_set) {
+			msg->media = g_slist_remove(msg->media, media);
+			sdpmedia_free(media);
+		}
+	}
+	body = sdpmsg_to_string(msg);
 	sdpmsg_free(msg);
 	sipmsg_add_header(call_private->invitation, "Content-Type", "application/sdp");
 	sip_transport_response(call_private->sipe_private, call_private->invitation, code, text, body);
@@ -769,6 +794,10 @@ update_call_from_remote_sdp(struct sipe_media_call_private* call_private,
 	} else if (sipe_backend_stream_is_held(stream)) {
 		sipe_backend_stream_unhold(SIPE_MEDIA_CALL, stream, FALSE);
 	}
+	/* SfbMac: Skype for Business keeps the video line when a camera is turned off */
+	sfb_backend_media_remote_sends(SIPE_MEDIA_CALL, stream,
+				       !sipe_utils_nameval_find(media->attributes, "inactive") &&
+				       !sipe_utils_nameval_find(media->attributes, "recvonly"));
 
 	if (SIPE_MEDIA_STREAM_PRIVATE->remote_candidates_and_codecs_set) {
 		return TRUE;
@@ -1046,6 +1075,26 @@ maybe_send_first_invite_response(struct sipe_media_call_private *call_private)
 	}
 }
 
+/* SfbMac: answers an offer with streams that are not connected yet, one of which
+ * we may have been about to offer ourselves. Whoever offers settles the streams. */
+static void
+sfb_answer_offer(struct sipe_media_call_private *call_private,
+		 struct sdpmsg *smsg)
+{
+	GSList *i;
+
+	for (i = smsg->media; i; i = i->next) {
+		struct sdpmedia *media = i->data;
+		struct sipe_media_stream *stream =
+			sipe_core_media_get_stream_by_id(SIPE_MEDIA_CALL, media->name);
+		if (media->port != 0 && stream &&
+		    !SIPE_MEDIA_STREAM_PRIVATE->remote_candidates_and_codecs_set)
+			sfb_backend_media_answers(SIPE_MEDIA_CALL, stream);
+	}
+	apply_remote_message(call_private, smsg);
+	maybe_send_first_invite_response(call_private);
+}
+
 static void
 stream_initialized_cb(struct sipe_media_call *call,
 		      struct sipe_media_stream *stream)
@@ -1053,16 +1102,17 @@ stream_initialized_cb(struct sipe_media_call *call,
 	if (call_initialized(call)) {
 		struct sipe_media_call_private *call_private = SIPE_MEDIA_CALL_PRIVATE;
 
-		if (sipe_backend_media_is_initiator(call, stream)) {
-			sipe_invite_call(call_private,
-					 process_invite_call_response);
-		} else if (call_private->smsg) {
+		/* SfbMac: an offer of theirs that waits is answered first, also in a
+		 * call we started: another offer would only cross it */
+		if (call_private->smsg) {
 			struct sdpmsg *smsg = call_private->smsg;
 			call_private->smsg = NULL;
 
-			apply_remote_message(call_private, smsg);
-			maybe_send_first_invite_response(call_private);
+			sfb_answer_offer(call_private, smsg);
 			sdpmsg_free(smsg);
+		} else if (sipe_backend_media_is_initiator(call, stream)) {
+			sipe_invite_call(call_private,
+					 process_invite_call_response);
 		}
 	}
 }
@@ -1145,6 +1195,9 @@ static gboolean
 sipe_media_send_ack(struct sipe_core_private *sipe_private, struct sipmsg *msg,
 					struct transaction *trans);
 
+static void
+sfb_invite_again(struct sipe_media_call_private *call_private, gboolean always, guint tries);
+
 static void call_hold_cb(struct sipe_media_call *call,
 			 gboolean local,
 			 SIPE_UNUSED_PARAMETER gboolean state)
@@ -1152,6 +1205,27 @@ static void call_hold_cb(struct sipe_media_call *call,
 	if (local) {
 		sipe_invite_call(SIPE_MEDIA_CALL_PRIVATE, sipe_media_send_ack);
 	}
+}
+
+/* SfbMac: the video of a conference is also received without a camera of ours, and
+ * then we must not look like somebody with a camera. TRUE: the server has been told. */
+gboolean
+sfb_core_media_video_direction(struct sipe_media_call *call, gboolean sends)
+{
+	struct sipe_media_stream *stream = sipe_core_media_get_stream_by_id(call, "video");
+	struct sip_dialog *dialog;
+
+	if (!stream) return TRUE;
+	SIPE_MEDIA_STREAM_PRIVATE->sfb_recvonly = !sends;
+	/* the first offer has not gone yet, or is not answered: it is too early for another */
+	if (!SIPE_MEDIA_STREAM_PRIVATE->remote_candidates_and_codecs_set ||
+	    !SIPE_MEDIA_STREAM_PRIVATE->established)
+		return FALSE;
+	if (SIPE_MEDIA_STREAM_PRIVATE->sfb_recvonly_told == !sends) return TRUE;
+	dialog = sipe_media_get_sip_dialog(call);
+	if (!dialog || dialog->outgoing_invite) return FALSE;
+	sipe_invite_call(SIPE_MEDIA_CALL_PRIVATE, sipe_media_send_ack);
+	return TRUE;
 }
 
 static void call_hangup_cb(struct sipe_media_call *call, gboolean local)
@@ -1318,6 +1392,24 @@ sfb_media_is_adding(struct sipe_core_private *sipe_private, const gchar *callid)
 	return call_private && call_private->sfb_adding;
 }
 
+gchar *
+sfb_media_direct_call_with(struct sipe_core_private *sipe_private, const gchar *who)
+{
+	GHashTableIter iter;
+	gpointer value;
+
+	g_hash_table_iter_init(&iter, sipe_private->media_calls);
+	while (g_hash_table_iter_next(&iter, NULL, &value)) {
+		struct sipe_media_call *call = value;
+		struct sip_dialog *dialog = sipe_media_get_sip_dialog(call);
+		if (dialog && !SIPE_MEDIA_CALL_PRIVATE->conference_session &&
+		    sipe_core_media_get_stream_by_id(call, "audio") &&
+		    sipe_strcase_equal(call->with, who))
+			return g_strdup(dialog->callid);
+	}
+	return NULL;
+}
+
 /* Give up: close what there is of the conference, keep the direct call. */
 static void
 sfb_media_add_stop(struct sipe_core_private *sipe_private, const gchar *callid_in,
@@ -1392,6 +1484,49 @@ sfb_media_add_timeout_cb(struct sipe_core_private *sipe_private, gpointer data)
 	sfb_media_add_stop(sipe_private, data, TRUE, NULL);
 }
 
+/* The direct call is over, the conference takes its place. */
+static void
+sfb_media_followed(struct sipe_core_private *sipe_private,
+		   struct sip_session *session,
+		   struct sipe_media_call_private *direct)
+{
+	GHashTableIter iter;
+	gpointer value;
+
+	g_free(session->sfb_follows);
+	session->sfb_follows = NULL;
+	g_hash_table_iter_init(&iter, sipe_private->media_calls);
+	while (g_hash_table_iter_next(&iter, NULL, &value)) {
+		struct sipe_media_call_private *call_private = value;
+		if (call_private->conference_session == session) {
+			SIPE_DEBUG_INFO("sfb_media_followed: the call with %s goes on in %s",
+					direct->public.with, SIPE_MEDIA_CALL->with);
+			sfb_backend_media_take_over(SIPE_MEDIA_CALL, &direct->public);
+			sfb_backend_media_wait(SIPE_MEDIA_CALL, FALSE);
+			break;
+		}
+	}
+}
+
+/* They have not ended the direct call: we do. */
+#define SFB_FOLLOW_SECONDS 5
+static void
+sfb_media_follow_timeout_cb(struct sipe_core_private *sipe_private, gpointer data)
+{
+	struct sipe_media_call_private *direct =
+		g_hash_table_lookup(sipe_private->media_calls, data);
+	GSList *entry;
+
+	for (entry = sipe_private->sessions; direct && entry; entry = entry->next) {
+		struct sip_session *session = entry->data;
+		if (sipe_strequal(session->sfb_follows, data)) {
+			SIPE_DEBUG_INFO_NOFORMAT("sfb_media_follow_timeout_cb: the direct call is still there, ending it");
+			sipe_backend_media_hangup(direct->public.backend_private, TRUE);
+			return;
+		}
+	}
+}
+
 /* A call is ending: either the direct one people were being added to (then
  * the conference is not needed) or the conference that was to replace it. */
 static void
@@ -1399,6 +1534,20 @@ sfb_media_add_ended(struct sipe_media_call_private *call_private)
 {
 	struct sipe_core_private *sipe_private = call_private->sipe_private;
 	struct sip_session *session = sfb_live_conference(call_private);
+	GSList *entry;
+
+	/* the conference that was to follow a direct call: that call goes on */
+	if (session) {
+		g_free(session->sfb_follows);
+		session->sfb_follows = NULL;
+	}
+	/* the direct call has ended: the conference that follows it is heard now */
+	for (entry = sipe_private->sessions; entry; entry = entry->next) {
+		struct sip_session *follower = entry->data;
+		if (follower->sfb_follows &&
+		    g_hash_table_lookup(sipe_private->media_calls, follower->sfb_follows) == call_private)
+			sfb_media_followed(sipe_private, follower, call_private);
+	}
 
 	if (session && session->sfb_replaces)
 		sfb_media_add_stop(sipe_private, session->sfb_replaces, TRUE, NULL);
@@ -1421,6 +1570,26 @@ sfb_media_take_over(struct sipe_media_call_private *call_private)
 	if (call_private->conference_session && !session) {
 		sipe_backend_media_hangup(call_private->public.backend_private, TRUE);
 		return FALSE;
+	}
+	if (session && session->sfb_follows) {
+		/* the others are invited by the person who called us */
+		direct = g_hash_table_lookup(sipe_private->media_calls, session->sfb_follows);
+		if (direct) {
+			/* Their client has its audio in the conference on hold and ends the
+			 * direct call once it sees us there. If we end it first, it waits
+			 * for 30 s and leaves. Until then the direct call is the one heard. */
+			SIPE_DEBUG_INFO("sfb_media_take_over: in %s, waiting for %s to end the direct call",
+					SIPE_MEDIA_CALL->with, direct->public.with);
+			sfb_backend_media_wait(SIPE_MEDIA_CALL, TRUE);
+			key = g_strdup_printf("<+sfb-follow><%s>", session->sfb_follows);
+			sipe_schedule_seconds(sipe_private, key, g_strdup(session->sfb_follows),
+					      SFB_FOLLOW_SECONDS, sfb_media_follow_timeout_cb, g_free);
+			g_free(key);
+		} else {
+			g_free(session->sfb_follows);
+			session->sfb_follows = NULL;
+		}
+		return TRUE;
 	}
 	if (!session || !session->sfb_replaces) return TRUE;
 
@@ -1848,7 +2017,11 @@ void sipe_core_media_connect_conference(struct sipe_core_public *sipe_public,
 	/* SfbMac: a conference that is to replace the direct call joins beside it */
 	if (sipe_core_media_get_call(sipe_public) &&
 	    !(session->sfb_replaces &&
-	      sfb_media_is_adding(sipe_private, session->sfb_replaces))) {
+	      sfb_media_is_adding(sipe_private, session->sfb_replaces)) &&
+	    !(session->sfb_follows &&
+	      g_hash_table_lookup(sipe_private->media_calls, session->sfb_follows))) {
+		SIPE_DEBUG_INFO("sipe_core_media_connect_conference: no audio for %s, there is a call already",
+				sipe_core_chat_id(sipe_public, chat_session));
 		return;
 	}
 
@@ -1991,10 +2164,16 @@ maybe_send_second_invite_response(struct sipe_media_call_private *call_private)
 	if (!call_private->invitation) {
 		return;
 	}
+	/* SfbMac: the offer waits for a stream of its own, see stream_initialized_cb() */
+	if (call_private->smsg) {
+		return;
+	}
 
 	for (it = call_private->streams; it; it = it->next) {
 		struct sipe_media_stream_private *stream_private = it->data;
-		if (!stream_private->established) {
+		/* SfbMac: one we are about to offer is not a part of their offer */
+		if (!stream_private->established &&
+		    stream_private->remote_candidates_and_codecs_set) {
 			return;
 		}
 	}
@@ -2031,6 +2210,7 @@ process_incoming_invite_call_parsed_sdp(struct sipe_core_private *sipe_private,
 {
 	struct sipe_media_call_private *call_private;
 	gboolean has_new_media = FALSE;
+	gboolean crossed = FALSE;
 	GSList *i;
 
 	// Don't allow two voice calls in parallel.
@@ -2094,6 +2274,18 @@ process_incoming_invite_call_parsed_sdp(struct sipe_core_private *sipe_private,
 
 	ssrc_range_update(&call_private->ssrc_ranges, smsg->media);
 
+	/* SfbMac: both sides turn the camera on at the same time. Our stream is there,
+	 * but they do not know it: their offer is answered with it. */
+	for (i = smsg->media; i; i = i->next) {
+		struct sdpmedia *media = i->data;
+		struct sipe_media_stream *stream =
+			sipe_core_media_get_stream_by_id(SIPE_MEDIA_CALL, media->name);
+		if (media->port != 0 && stream &&
+		    !SIPE_MEDIA_STREAM_PRIVATE->remote_candidates_and_codecs_set &&
+		    sipe_backend_media_accepted(SIPE_MEDIA_CALL->backend_private))
+			crossed = TRUE;
+	}
+
 	// Create any new media streams
 	for (i = smsg->media; i; i = i->next) {
 		struct sdpmedia *media = i->data;
@@ -2123,7 +2315,11 @@ process_incoming_invite_call_parsed_sdp(struct sipe_core_private *sipe_private,
 		}
 	}
 
-	if (has_new_media) {
+	if (crossed && !has_new_media && call_initialized(SIPE_MEDIA_CALL)) {
+		SIPE_DEBUG_INFO_NOFORMAT("process_incoming_invite_call: their offer has crossed ours, answering it");
+		sfb_answer_offer(call_private, smsg);
+		sdpmsg_free(smsg);
+	} else if (has_new_media || crossed) {
 		sdpmsg_free(call_private->smsg);
 		call_private->smsg = smsg;
 		sip_transport_response(sipe_private, call_private->invitation,
@@ -2181,7 +2377,73 @@ sipe_media_send_ack(struct sipe_core_private *sipe_private,
 
 	dialog->outgoing_invite = NULL;
 
+	/* SfbMac */
+	if (msg->response == 491)
+		sfb_invite_again(call_private, TRUE, 0);
+
 	return TRUE;
+}
+
+/* SfbMac: 491 Request Pending, our INVITE has crossed one of theirs. It is no
+ * failure: the call goes on, and what is still to be said is said a little later
+ * (RFC 3261, 14.1). */
+struct sfb_invite_again {
+	gchar *callid;
+	gboolean always;	/* else only for a stream they do not know yet */
+	guint tries;
+};
+
+static void
+sfb_invite_again_free(gpointer data)
+{
+	struct sfb_invite_again *again = data;
+	g_free(again->callid);
+	g_free(again);
+}
+
+static void
+sfb_invite_again_cb(struct sipe_core_private *sipe_private, gpointer data)
+{
+	struct sfb_invite_again *again = data;
+	struct sipe_media_call_private *call_private =
+		g_hash_table_lookup(sipe_private->media_calls, again->callid);
+	struct sip_dialog *dialog;
+	GSList *i;
+
+	if (!call_private) return;
+	dialog = sipe_media_get_sip_dialog(SIPE_MEDIA_CALL);
+	if (!dialog) return;
+	if (dialog->outgoing_invite || call_private->smsg || !call_initialized(SIPE_MEDIA_CALL)) {
+		if (again->tries < 10)
+			sfb_invite_again(call_private, again->always, again->tries + 1);
+		return;
+	}
+	for (i = call_private->streams; i; i = i->next) {
+		struct sipe_media_stream_private *stream_private = i->data;
+		if (!stream_private->remote_candidates_and_codecs_set) {
+			sipe_invite_call(call_private, process_invite_call_response);
+			return;
+		}
+	}
+	if (again->always)
+		sipe_invite_call(call_private, sipe_media_send_ack);
+}
+
+static void
+sfb_invite_again(struct sipe_media_call_private *call_private, gboolean always, guint tries)
+{
+	struct sfb_invite_again *again = g_new0(struct sfb_invite_again, 1);
+	gchar *key;
+
+	again->callid = g_strdup(sipe_media_get_sip_dialog(SIPE_MEDIA_CALL)->callid);
+	again->always = always;
+	again->tries = tries;
+	key = g_strdup_printf("<+sfb-invite-again><%s>", again->callid);
+	/* there is one of them for a call: a later one takes its place */
+	sipe_schedule_mseconds(call_private->sipe_private, key, again,
+			       2100 + g_random_int_range(0, 190) * 10,
+			       sfb_invite_again_cb, sfb_invite_again_free);
+	g_free(key);
 }
 
 static gboolean
@@ -2361,6 +2623,14 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 		sipe_media_send_ack(sipe_private, msg, trans);
 		sipe_backend_media_reject(SIPE_MEDIA_CALL->backend_private, FALSE);
 
+		return TRUE;
+	}
+
+	if (msg->response == 491 &&
+	    sipe_backend_media_accepted(SIPE_MEDIA_CALL->backend_private)) {
+		SIPE_DEBUG_INFO_NOFORMAT("process_invite_call_response: crossed an offer of theirs, the call goes on");
+		sipe_media_send_ack(sipe_private, msg, trans);
+		sfb_invite_again(call_private, FALSE, 0);
 		return TRUE;
 	}
 

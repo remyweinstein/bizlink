@@ -23,7 +23,7 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${CMAKE_CURRENT_
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/apple/Info.plist" info_plist)
 string(REGEX MATCH "<key>CFBundleShortVersionString</key>[ \t\r\n]*<string>([^<]+)</string>" _ "${info_plist}")
 set(BIZLINK_VERSION "${CMAKE_MATCH_1}")
-set(ui_files BizMenu.qml MenuCommand.qml Main.qml Login.qml Messenger.qml CallWindow.qml CallBar.qml Avatar.qml Presence.qml ContactCard.qml MeetingCard.qml Glyph.qml ClientBadge.qml IconButton.qml Chat.qml Emoji.js Links.js Themes.js Sidebar.qml Caption.qml Field.qml ActionButton.qml TransferRow.qml Wallpaper.qml SettingsDialog.qml ScreenPicker.qml PersonPicker.qml PrivacyMenu.qml)
+set(ui_files BizMenu.qml MenuCommand.qml Main.qml Login.qml Messenger.qml CallView.qml CallBar.qml OwnCamera.qml Avatar.qml Presence.qml ContactCard.qml MeetingCard.qml Glyph.qml ClientBadge.qml IconButton.qml Chat.qml Emoji.js Links.js Themes.js Sidebar.qml Caption.qml Field.qml ActionButton.qml TransferRow.qml Wallpaper.qml SettingsDialog.qml ScreenPicker.qml PersonPicker.qml PrivacyMenu.qml)
 set(i18n_files i18n/en.json i18n/de.json i18n/es.json i18n/fr.json i18n/pt_BR.json i18n/ru.json i18n/zh_CN.json)
 qt_add_executable(BizLink WIN32 MACOSX_BUNDLE main.cpp CallSounds.cpp CallSounds.h Client.cpp Client.h Features.cpp Media.cpp Calendar.cpp Power.cpp VideoSurface.cpp VideoSurface.h ThreadModel.h PresenceMark.h Updates.cpp Updates.h I18n.cpp I18n.h)
 target_compile_features(BizLink PRIVATE cxx_std_17)

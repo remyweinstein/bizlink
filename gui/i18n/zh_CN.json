@@ -1,4 +1,6 @@
 {
+ "Expand the list": "展开列表",
+ "Collapse the list": "收起列表",
  "\"%1\" is not a valid conference URI": "“%1”不是有效的会议地址",
  "%1 declined the invitation or is unavailable": "%1 拒绝了邀请或无法联系",
  "%1 does not want to be disturbed": "%1 已设为请勿打扰",
@@ -554,5 +556,7 @@
  "file": "文件",
  "main": "主屏幕",
  "microphone off": "麦克风已关闭",
+ "The other side did not accept the video. The call continues without it.": "对方未接受视频，通话将在无视频的情况下继续。",
+ "without sound": "无声音",
  "unofficial client for Skype for Business Server": "Skype for Business Server 的非官方客户端"
 }

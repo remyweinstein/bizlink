@@ -1,4 +1,6 @@
 {
+ "Expand the list": "Expandir la lista",
+ "Collapse the list": "Contraer la lista",
  "\"%1\" is not a valid conference URI": "«%1» no es un URI de conferencia válido",
  "%1 declined the invitation or is unavailable": "%1 rechazó la invitación o no está disponible",
  "%1 does not want to be disturbed": "%1 no quiere que le molesten",
@@ -558,5 +560,7 @@
  "file": "archivo",
  "main": "principal",
  "microphone off": "micrófono apagado",
+ "The other side did not accept the video. The call continues without it.": "La otra parte no aceptó el vídeo. La llamada continúa sin él.",
+ "without sound": "sin sonido",
  "unofficial client for Skype for Business Server": "cliente no oficial de Skype for Business Server"
 }
