@@ -303,6 +303,13 @@ public func mic(_ action: UnsafePointer<CChar>) {
     }
 }
 
+@_cdecl("apple_microphone") @MainActor
+public func microphoneAccess(_ answer: @escaping @convention(c) (Bool) -> Void) {
+    AVCaptureDevice.requestAccess(for: .audio) { ok in
+        Task { @MainActor in answer(ok) }
+    }
+}
+
 @_cdecl("apple_calendar") @MainActor
 public func loadCalendar(_ raw: UnsafePointer<CChar>, _ login: UnsafePointer<CChar>, _ password: UnsafePointer<CChar>) {
     if let url = URL(string: String(cString:raw)), url.scheme == "https" {

@@ -4,6 +4,8 @@
 extern "C" {
 #endif
 void gst_session(sfb_client *);
+// Only the microphone, for voice input; ended by sfb_audio_stop(). Without a working one no frames come.
+struct sfb_audio *gst_microphone_start(unsigned rate,void (*frame)(void *ctx,const int16_t *pcm,size_t samples),void *ctx);
 bool gst_video_control(void *call, int action);
 typedef void (*gst_frame_callback)(void *,const uint8_t *,int,int,int);
 // The newest picture, if there is one since the last time; again: also the last one of a screen

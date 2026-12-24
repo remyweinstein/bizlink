@@ -37,6 +37,6 @@
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>BizLink использует микрофон для аудиозвонков Skype for Business.</string>
+	<string>BizLink использует микрофон для аудиозвонков Skype for Business и голосового ввода текста.</string>
 </dict>
 </plist>

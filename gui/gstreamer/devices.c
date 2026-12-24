@@ -88,6 +88,7 @@ struct sfb_audio {
     sfb_audio_capture_cb send;
     void *ctx;
     gint muted;
+    gboolean alone;             // no call: whoever records sees that no sound comes
     gsize length,filled;
 #if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
     gboolean logged_capture;
@@ -232,7 +233,9 @@ static void wave_log(void *ctx,const char *text) { (void) ctx; SIPE_LOG_INFO("%s
 static gboolean wave_lost_idle(gpointer unused) { (void) unused; microphone_problem(); return G_SOURCE_REMOVE; }
 static void wave_lost(void *ctx)
 {
+    const struct sfb_audio *a=ctx;
     wave_log(ctx,"waveIn: the microphone is gone");
+    if (a->alone) return;
     g_idle_add(wave_lost_idle,NULL);
 }
 #endif
@@ -277,7 +280,7 @@ static void open_microphone(struct sfb_audio *a)
     if (a->wave) return;
 #endif
     // The call goes on: the other person is still heard.
-    microphone_problem();
+    if (!a->alone) microphone_problem();
 }
 
 static gboolean capture_message(GstBus *bus,GstMessage *message,gpointer ctx)
@@ -310,6 +313,17 @@ struct sfb_audio *sfb_audio_start(unsigned rate,sfb_audio_capture_cb cb,void *ct
         sfb_audio_stop(a);
         return NULL;
     }
+    open_microphone(a);
+    return a;
+}
+struct sfb_audio *gst_microphone_start(unsigned rate,sfb_audio_capture_cb cb,void *ctx)
+{
+    gst_init(NULL,NULL);
+    struct sfb_audio *a=g_new0(struct sfb_audio,1);
+    a->send=cb; a->ctx=ctx; a->length=rate/50*2; a->rate=rate; a->alone=TRUE;
+#if defined(_WIN32) && !defined(SFB_TEST_DEVICES)
+    log_devices();
+#endif
     open_microphone(a);
     return a;
 }

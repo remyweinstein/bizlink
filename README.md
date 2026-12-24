@@ -28,6 +28,7 @@ affiliated with Microsoft.
   official client a message counts as read once the person answers or types
 - Reactions to messages: on the message itself between BizLink users, others
   get a message with a quote and the emoji
+- Voice input: speech becomes text on your computer, without a cloud service
 - A folder of your choice for received files
 - Contacts, groups, address book search, contact cards with the manager and the
   employees (from Exchange)
@@ -187,3 +188,4 @@ Contacts, replies, calls and meetings are simulated on your computer.
 GPLv2+, see [LICENSE](LICENSE). The interface is built with Qt 6 and QML;
 signalling is based on [SIPE](https://sipe.sourceforge.net/) 1.25.0. Screens
 shared over RDP are shown with [FreeRDP](https://www.freerdp.com/) (Apache-2.0).
+Speech is recognized with [whisper.cpp](https://github.com/ggml-org/whisper.cpp) (MIT).

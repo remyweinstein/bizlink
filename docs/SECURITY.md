@@ -26,7 +26,7 @@ Checked against the source code of version 0.10.4.
 | Web services of Skype for Business and Exchange | HTTPS; HTTP is also tried while looking for them, without the password | Finding the server, address book, calendar |
 | The other person or your organization's Edge Server | UDP and TCP, ports chosen for each call | Calls, screen sharing, files |
 | `login.microsoftonline.com` and your ADFS | HTTPS, only if the web services ask for federated sign-in | Sign-in to those services, with the user name and password |
-| `api.github.com`, `github.com` | HTTPS | Checking for updates, and downloading one after you agree |
+| `api.github.com`, `github.com` | HTTPS | Checking for updates, and downloading one after you agree; the speech model for voice input, also after you agree |
 
 The update check can be turned off with "Check for updates automatically" in
 Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
@@ -56,6 +56,8 @@ Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
   pictures, sound and video; for anything else it shows the folder.
 - Another person can control your screen only while you share it over RDP and after you
   press "Allow". You can take the control back at any time. The clipboard and disks are not shared.
+- Voice input is recognized on the computer. The recording stays in memory until it is
+  recognized, is not written to disk and is not sent anywhere.
 - Links open in your browser, and only when you click them.
 
 ## What stays on the computer
@@ -65,6 +67,7 @@ Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
 | Last 200 messages of each chat, 500 calls | `History` in the data folder | Not encrypted; the file is readable by its owner only (macOS, Linux) |
 | Pictures you pasted into chats | `Sent` in the data folder | Not encrypted, not deleted automatically |
 | Received files | The folder you chose, or Downloads | Ordinary files |
+| Speech model, if you downloaded it | `Speech` in the data folder | An ordinary file without your data |
 | Photos of contacts | The cache folder of the system | Not encrypted |
 | Protocol log, on by default on macOS and Windows | `~/Library/Logs/BizLink`, `%LOCALAPPDATA%\BizLink\Logs` | Not encrypted; the password and the NTLM session key are not written |
 
