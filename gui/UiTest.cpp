@@ -3717,6 +3717,21 @@ private Q_SLOTS:
             item("tab3")->setProperty("checked",true);
             QMetaObject::invokeMethod(item("tab3"),"clicked");
             QTRY_VERIFY(item("detailsCard") && item("detailsCard")->isVisible());
+            {
+                // The gap right of the list is the one left of it, and the list is resized by it.
+                const auto list=item("listPanel"), card=item("detailsCard");
+                const auto edge=[list]{ return list->mapToScene(QPointF(list->width(),0)).x(); };
+                QTRY_COMPARE(card->mapToScene(QPointF()).x()-edge(),list->mapToScene(QPointF()).x()-84);
+                const auto width=list->width();
+                const QPoint grip(qRound(edge())+5,300);
+                for (const int by:{-40,40}) {
+                    const auto from=by<0?grip:grip-QPoint(40,0);
+                    QTest::mousePress(window,Qt::LeftButton,{},from);
+                    for (int step=1;step<=4;++step) QTest::mouseMove(window,from+QPoint(by*step/4,0),20);
+                    QTest::mouseRelease(window,Qt::LeftButton,{},from+QPoint(by,0));
+                    QTRY_COMPARE(list->width(),by<0?width-40:width);
+                }
+            }
             capture("glass-contacts");
             QMetaObject::invokeMethod(item("tab0"),"clicked");
             QTRY_VERIFY(!item("detailsCard")->isVisible());

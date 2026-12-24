@@ -14,7 +14,7 @@ Item {
     readonly property bool inCall:win.primaryCalls.some(call=>call.state!==1)
     onInCallChanged:foldedForCall=inCall
     onFoldedChanged:if (folded) filter.clear()   // nothing would tell why people are missing
-    readonly property int foldedWidth:listPanel.x+60+4
+    readonly property int foldedWidth:listPanel.x+60
     function fold(yes) {
         if (inCall) foldedForCall=yes
         if (!inCall || !yes && foldedByHand) biz.setting("chatList",yes?"folded":"open")
@@ -195,7 +195,7 @@ Item {
     Rectangle {
         id:listPanel; objectName:"listPanel"
         readonly property int inset:10
-        x:84+inset; y:inset; width:parent.width-84-inset-4; height:parent.height-2*inset
+        x:84+inset; y:inset; width:parent.width-x; height:parent.height-2*inset
         radius:16
         color:win.glass
         border.width:1; border.color:win.glassEdge

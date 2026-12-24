@@ -42,7 +42,7 @@ Item {
     readonly property int ownIndex:inConference && !screenShown ? mainBar.attendees.findIndex(p=>p.me) : -1
     function isSpeaking(person) { return !!person?.audioId && person.audioId===call.speaker }
     // Too narrow for both: the chat takes the place of the picture.
-    readonly property bool cramped:width<600
+    readonly property bool cramped:width<610
     // On macOS a picture lies above everything in the window: it makes way for a dialog or a menu over it.
     readonly property bool covered: {
         const place=[width,height,visible], from=callStage.mapToItem(null,0,0)

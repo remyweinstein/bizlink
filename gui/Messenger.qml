@@ -66,7 +66,12 @@ Item {
     Wallpaper { anchors.fill:parent }
     SplitView {
         anchors.fill:parent
-        handle:Rectangle { objectName:"paneDivider"; implicitWidth:6; color:"transparent" }
+        // The gap between the cards is the right card's own inset, the same as left of the list.
+        // The divider takes no room, it is grabbed anywhere in that gap.
+        handle:Item {
+            id:divider; objectName:"paneDivider"; implicitWidth:0
+            containmentMask:Item { width:10; height:divider.height }
+        }
         Sidebar { id:sidebar; SplitView.minimumWidth:folded?foldedWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:folded?foldedWidth:page.width-390 }
         Rectangle {
             SplitView.fillWidth:true; color:"transparent"
