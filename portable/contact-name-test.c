@@ -4,6 +4,7 @@
 #include "sfb-private.h"
 
 /* contact-name-answer.c */
+struct sipe_core_private;
 void address_book_answers(struct sipe_core_private *sipe_private, const gchar *uri, const gchar *found);
 
 static int failures;
