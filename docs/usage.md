@@ -92,6 +92,9 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   of audio conferences in the call log and chats against the calendar for the
   previous seven days. The EWS address must use HTTPS and match the SIP domain
   or a subdomain of it. Links in invitation text depend on the platform.
+- A meeting or a group chat you have left stays in the list. "Return to the meeting" in
+  its header joins it again, and people can be added there as before. The server
+  keeps such meetings for a limited time; if it is gone, BizLink says so.
 - Contacts tell their status as it changes. For people outside the contact list
   (conversations, search results) BizLink asks the server when you open or find
   them and then once a minute.

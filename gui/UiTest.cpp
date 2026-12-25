@@ -542,6 +542,73 @@ private Q_SLOTS:
 #endif
     }
 
+    // A meeting of the history is joined again: the same row, with its messages.
+    void returningToAMeeting()
+    {
+        Client client;
+        client.mode="online";
+        auto *first=reinterpret_cast<void *>(7), *second=reinterpret_cast<void *>(8);
+        const char *focus="conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:BACK1";
+        const char *other="conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:OTHER";
+        const auto open=[&](const char *address,void *chat) {
+            client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #2",nullptr,address,nullptr,2,0,chat});
+        };
+        const auto row=[&](const char *id) { return client.personFor(id); };
+        open(focus,first);
+        client.handleExtra({SFB_EV_CHAT_MEMBER,"sip:anna@example.org",nullptr,nullptr,nullptr,1,0,first});
+        client.append("chat:7","Привет",false);
+        QVERIFY(!row("chat:7")["canReturn"].toBool());      // still there
+        client.returnTo("chat:7");
+        QVERIFY(client.returning.isEmpty());
+        client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,first});
+        QVERIFY(row("chat:7")["canReturn"].toBool());
+        QCOMPARE(client.peers["chat:7"].focus,QString::fromUtf8(focus));
+
+        // Refused: said so, and it can be tried again.
+        client.returnTo("chat:7");
+        QVERIFY(row("chat:7")["returning"].toBool());
+        client.handleExtra({SFB_EV_NOTIFY_ERROR,"Failed to join the conference","no reason given",nullptr,nullptr,0,0,nullptr});
+        QVERIFY(client.error().startsWith("Не удалось вернуться"));
+        QVERIFY(!row("chat:7")["returning"].toBool() && row("chat:7")["canReturn"].toBool());
+        // No answer at all.
+        client.dismiss();
+        client.returnWait.setInterval(20);
+        client.returnTo("chat:7");
+        QTRY_VERIFY(!client.error().isEmpty());
+        QVERIFY(client.returning.isEmpty());
+        client.returnWait.setInterval(20000);
+
+        // Another meeting that opens meanwhile, even with the handle of this one, is not it.
+        client.returnTo("chat:7");
+        open(other,first);
+        QVERIFY(client.returning.startsWith("past:"));
+        QCOMPARE(client.messagesFor("chat:7").size(),0);
+        QCOMPARE(client.people().size(),2);
+        client.select(client.returning);
+        open(focus,second);
+        QVERIFY(client.returning.isEmpty() && !client.returnWait.isActive());
+        QCOMPARE(client.people().size(),2);
+        QCOMPARE(client.selected(),QString("chat:8"));
+        QCOMPARE(client.messagesFor("chat:8").size(),1);
+        QVERIFY(row("chat:8")["live"].toBool() && !row("chat:8")["canReturn"].toBool());
+        QVERIFY(client.peers["chat:8"].members.isEmpty());
+        QCOMPARE(row("chat:8")["title"].toString(),QString("anna@example.org"));   // who was there
+
+        // History of older builds has the key only; a chat without an address cannot be joined.
+        Client::Person old;
+        old.multi=true;
+        QVERIFY(!Client::canReturn(old));
+        old.conferenceKey="owner/abc";
+        QVERIFY(!Client::canReturn(old));
+        old.conferenceKey="owner@example.org/abc";
+        QVERIFY(Client::canReturn(old));
+        client.peers["past:old"]=old;
+        client.returnTo("past:old");
+        open("conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:ABC",reinterpret_cast<void *>(9));
+        QVERIFY(!client.peers.contains("past:old"));
+        QVERIFY(client.peers["chat:9"].multi && !client.peers["chat:9"].meeting);   // a group chat stays one
+    }
+
     void meetingRowIsNamedAfterPeople()
     {
         Client client;
@@ -914,6 +981,7 @@ private Q_SLOTS:
                 QVERIFY(it->members.contains("anna@example.org"));
                 QCOMPARE(next.memberTitles(*it),QStringList{"Анна Белова"});
                 QCOMPARE(it->conferenceKey,QString("rooms@example.org/one"));
+                QCOMPARE(it->focus,QString::fromUtf8(focus));
             }
         }
         names.sort();
@@ -2498,6 +2566,98 @@ private Q_SLOTS:
             if (*marks[i]) QCOMPARE(mark->property("name").toString(),QString(marks[i]));
         }
         capture("chats");
+        {
+            // The size of the window and the width of the list are kept for the next run.
+            const auto drag=[&](int by) {
+                const auto *divider=item("paneDivider");
+                QVERIFY(divider);
+                const auto from=divider->mapToScene(divider->boundingRect().center()).toPoint();
+                QTest::mousePress(window,Qt::LeftButton,Qt::NoModifier,from);
+                for (int i=1;i<=5;++i) QTest::mouseMove(window,from+QPoint(by*i/5,0));
+                QTest::mouseRelease(window,Qt::LeftButton,Qt::NoModifier,from+QPoint(by,0));
+            };
+            const auto *list=item("sidebar");
+            QVERIFY(list);
+            const int usual=qRound(list->width());
+            drag(-60);
+            const int width=qRound(list->width());
+            QVERIFY(width<usual-30);
+            QCOMPARE(QSettings().value("chatListWidth").toInt(),width);
+            window->resize(1200,800);
+            QTRY_COMPARE(QSettings().value("windowWidth").toInt(),1200);
+            QCOMPARE(QSettings().value("windowHeight").toInt(),800);
+            QCOMPARE(qRound(list->width()),width);
+            // Folded, the divider does not touch the width it unfolds to.
+            client.setting("chatList","folded");
+            QTRY_VERIFY(list->width()<200);
+            drag(40);
+            client.setting("chatList","open");
+            QTRY_COMPARE(qRound(list->width()),width);
+            // Maximized is kept too, and the size to go back to with it.
+            window->showMaximized();
+            QTRY_VERIFY(QSettings().value("windowMaximized").toBool());
+            QCOMPARE(QSettings().value("windowWidth").toInt(),1200);
+            QCOMPARE(QSettings().value("windowHeight").toInt(),800);
+            const auto nextRun=[&](QWindow::Visibility visibility) {
+                QQmlApplicationEngine next;
+                next.addImageProvider("glyphs", new GlyphImageProvider);
+                next.rootContext()->setContextProperty("biz", &client);
+                next.rootContext()->setContextProperty("updates", &updates);
+                next.rootContext()->setContextProperty("dictation", &dictation);
+                next.rootContext()->setContextProperty("languages", &languages);
+                next.load(QUrl("qrc:/Main.qml"));
+                QVERIFY(!next.rootObjects().isEmpty());
+                auto *again=qobject_cast<QQuickWindow*>(next.rootObjects().first());
+                QVERIFY(again);
+                QCOMPARE(again->visibility(),visibility);
+                const auto room=again->screen()->availableVirtualSize();
+                if (visibility==QWindow::Windowed)
+                    QCOMPARE(again->size(),QSize(qMin(1200,room.width()),qMax(560,qMin(800,room.height()))));
+                QTRY_VERIFY(findItem(again->contentItem(),"sidebar"));
+                // A window too narrow for it leaves the chat its room.
+                QTRY_COMPARE(qRound(findItem(again->contentItem(),"sidebar")->width()),qMin(width,again->width()-390));
+            };
+            nextRun(QWindow::Maximized);
+            window->showNormal();
+            window->resize(1200,800);
+            QTRY_VERIFY(!QSettings().value("windowMaximized").toBool());
+            QTRY_COMPARE(QSettings().value("windowWidth").toInt(),1200);
+            nextRun(QWindow::Windowed);
+            // The other window took the focus along.
+            window->requestActivate();
+            QTRY_VERIFY(window->isActive());
+            QSettings().remove("chatListWidth");
+            Q_EMIT client.settingsChanged();
+            window->resize(1348,848);
+            QTRY_COMPARE(qRound(list->width()),usual);
+        }
+        {
+            // A meeting that is over has a button to join it again; people are added once it is live.
+            const auto before=client.selected();
+            auto &past=client.peers["past:ui"];
+            past.multi=past.meeting=true; past.name="Собрание";
+            past.conferenceKey="owner@example.org/ui1";
+            past.members={"anna@example.org"};
+            past.items={QVariantMap{{"text","Call ended"},{"notice",true},{"date",1}}};
+            client.offlineDemo=false;
+            client.select("past:ui");
+            QTRY_VERIFY(item("returnToMeeting")->isVisible());
+            QVERIFY(!item("addPerson")->isVisible());
+            QCOMPARE(item("returnToMeeting")->property("text").toString(),QString("Вернуться в собрание"));
+            capture("meeting-return");
+            click(item("returnToMeeting"));
+            QTRY_VERIFY(!item("returnToMeeting")->isEnabled());
+            capture("meeting-returning");
+            client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #1",nullptr,"conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:UI1",
+                                nullptr,2,0,reinterpret_cast<void *>(0x77)});
+            QTRY_VERIFY(!item("returnToMeeting")->isVisible() && item("addPerson")->isVisible());
+            QCOMPARE(client.selected(),QString("chat:77"));
+            client.offlineDemo=true;
+            client.select(before);
+            client.peers.remove("chat:77");
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!item("returnToMeeting")->isVisible());
+        }
         {
             // Important: for one message, then the button is off again. The echo is ordinary.
             const auto id=client.selected();

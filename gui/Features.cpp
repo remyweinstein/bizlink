@@ -623,6 +623,7 @@ void Client::handleExtra(const sfb_event &e)
     const auto id=normalized(a), key=token(e.ptr), room="chat:"+key;
     switch (e.kind) {
     case SFB_EV_NOTIFY_ERROR:
+        if (!returning.isEmpty() && a=="Failed to join the conference") { returnFailed(b); return; }
         // The text says the same as this title, and with the name.
         warn(a=="User unavailable" && !b.isEmpty() ? withNames(b) : withNames(a)+" · "+withNames(b));
         if (e.n1==SFB_HELP_MICROPHONE) {
@@ -688,12 +689,27 @@ void Client::handleExtra(const sfb_event &e)
         // A new conversation (it has an address, a rejoined one does not) may get
         // the handle of a finished one.
         if (!c.isEmpty() && peers.contains(room) && !peers[room].chat && !peers[room].items.isEmpty()) archiveRoom(room);
+        // Returned to a conversation of the history: it goes on in the same row.
+        const bool back=e.n1==2 && peers.contains(returning) && peers[returning].conferenceKey==Calendar::conferenceKey(c);
+        if (back) {
+            auto thread=peers.take(returning);
+            thread.members.clear();   // the server tells who is there now
+            thread.order=++sequence;
+            peers[room]=thread;
+            for (auto &call:calls) if (call.value("chat").toString()==returning) call["chat"]=room;
+            for (auto &chat:callRooms) if (chat==returning) chat=room;
+            if (active==returning) { active=room; Q_EMIT selectedChanged(); Q_EMIT messagesChanged(); }
+            returning.clear();
+            returnWait.stop();
+            saveSoon();
+        }
         auto &p=peers[room];
-        bool fresh=!p.chat;
+        bool fresh=!p.chat && !back;
         p.multi=true; p.chat=e.ptr;
         if (e.n1==2) {
-            p.meeting=true;
+            if (!back) p.meeting=true;
             p.conferenceKey=Calendar::conferenceKey(c);
+            p.focus=c;
         }
         p.name=chatName(a,p.name);
         // The conversation made for a call is named after the person called.
@@ -799,6 +815,36 @@ void Client::archiveRoom(const QString &room)
     for (auto &call:calls) if (call.value("chat").toString()==room) call["chat"]=past;
     for (auto &chat:callRooms) if (chat==room) chat=past;
     if (active==room) { active=past; Q_EMIT selectedChanged(); }
+    if (returning==room) returning=past;
+}
+
+bool Client::canReturn(const Person &p)
+{
+    return p.multi && !p.chat && (!p.focus.isEmpty() || p.conferenceKey.contains('@'));
+}
+
+void Client::returnTo(QString id)
+{
+    if (mode!="online" || !returning.isEmpty() || !peers.contains(id) || !canReturn(peers[id])) return;
+    const auto &p=peers[id];
+    for (auto it=peers.cbegin();it!=peers.cend();++it)
+        if (it->chat && it->conferenceKey==p.conferenceKey) { select(it.key()); return; }   // already there
+    // The key is in lower case, the server makes the identifiers in upper case.
+    const auto focus=!p.focus.isEmpty() ? p.focus
+        : "sip:"+p.conferenceKey.section('/',0,0)+";gruu;opaque=app:conf:focus:id:"+p.conferenceKey.section('/',1).toUpper();
+    returning=id;
+    returnWait.start();
+    if (client) sfb_conf_join(client,focus.toUtf8(),false);
+    Q_EMIT peopleChanged();
+}
+
+void Client::returnFailed(const QString &reason)
+{
+    returning.clear();
+    returnWait.stop();
+    const auto text=tr("Could not return: the server may have removed this meeting. Start a new one.");
+    warn(reason.isEmpty() || reason=="no reason given" ? text : text+" · "+withNames(reason));
+    Q_EMIT peopleChanged();
 }
 
 void Client::saveHistory()
@@ -821,6 +867,7 @@ void Client::saveHistory()
             row["multi"]=true;
             row["meeting"]=it->meeting;
             row["conference"]=it->conferenceKey;
+            row["focus"]=it->focus;
             row["members"]=QStringList(it->members.values());
             row["memberNames"]=it->memberNames;
         }
@@ -929,6 +976,7 @@ void Client::loadHistory()
         p.multi=multi;
         p.meeting=row["meeting"].toBool();
         p.conferenceKey=row["conference"].toString();
+        p.focus=row["focus"].toString();
         const auto members=row["members"].toStringList();
         p.members=QSet<QString>(members.cbegin(),members.cend());
         p.memberNames=row["memberNames"].toMap();

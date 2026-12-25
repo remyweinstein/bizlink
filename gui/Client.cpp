@@ -59,6 +59,9 @@ Client::Client()
     connect(&asking, &QTimer::timeout, this, &Client::askStrangers);
     noticeTime.setSingleShot(true);
     noticeTime.setInterval(20000);
+    returnWait.setSingleShot(true);
+    returnWait.setInterval(20000);
+    connect(&returnWait, &QTimer::timeout, this, [this]{ returnFailed(); });
     connect(&noticeTime, &QTimer::timeout, this, [this] {
         // Why the sign-in failed stays on the sign-in page.
         if (mode != "login") dismiss();
@@ -150,6 +153,8 @@ void Client::reset(bool keepLog)
     asking.stop();
     callChats.clear();
     callRooms.clear();
+    returning.clear();
+    returnWait.stop();
     addingRoom.clear();
     ownStatus = 0;
     resumeStatus = 0;
@@ -329,7 +334,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
         : (said.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(said.value("text").toString()));
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
-            {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
+            {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"canReturn",!offlineDemo && canReturn(p)}, {"returning",!returning.isEmpty() && returning==id}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"access",id==user?0:p.access}, {"accessAuto",p.accessAuto}, {"hasDraft", !p.draft.isEmpty()},
             {"preview", p.draft.isEmpty() ? preview : tr("Draft · %1").arg(p.draft)},
             {"time", last.value("time").toString()}, {"order", p.order}};

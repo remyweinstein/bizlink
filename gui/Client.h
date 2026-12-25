@@ -73,14 +73,16 @@ public:
     // chat, and the reaction shows on the message all the same.
     Q_INVOKABLE void react(QString id, qint64 date, QString emoji, QString text = {});
     Q_INVOKABLE void setDraft(QString id, QString text);
+    // Back into a meeting or a group chat of the history, while the server still has it.
+    Q_INVOKABLE void returnTo(QString id);
     Q_INVOKABLE QString draft(QString id) const;
     Q_INVOKABLE void dismiss();
     QVariantMap data() const;
     QVariantMap settings() const;
-    QStringList log() const { return journal; }
-    Recordings *recordings() { return &recorded; }
     // For a value read once: a binding on it does not follow the setting.
     Q_INVOKABLE QVariant savedSetting(QString key) const { return settings().value(key); }
+    QStringList log() const { return journal; }
+    Recordings *recordings() { return &recorded; }
     Q_INVOKABLE void deleteRecording(QString file);
     Q_INVOKABLE void setting(QString key, QVariant value);
     Q_INVOKABLE void status(int activity, QString note);
@@ -191,6 +193,7 @@ private:
     void attachment(QString id, bool incoming, QString name, QString path, qint64 size);
     struct Person {
         QString name, draft, photo, conferenceKey, receiptSent;
+        QString focus;             // the address to join it at; older history has only the key
         QVariantMap fields;
         QSet<QString> members;
         QVariantMap memberNames;   // as the meeting told them: most are not contacts
@@ -233,6 +236,11 @@ private:
     // The conversation made for a call with a person: person -> room.
     QMap<QString, QString> callRooms;
     QString callRoomFor(const QString &id) const;
+    // The conversation of the history the user is returning to, until it opens or fails.
+    QString returning;
+    QTimer returnWait;
+    static bool canReturn(const Person &p);
+    void returnFailed(const QString &reason = {});
     QString meetingRoomFor(const QString &id) const;
     void meetingOpened(const QString &room);
     // The conversation of the conference that is to replace a direct call.

@@ -340,7 +340,7 @@ ApplicationWindow {
                 if (position.y<0 || position.y>=windowHeader.height) return false
                 let item=screenLoader
                 while (item) {
-                    if (item instanceof AbstractButton || item instanceof TextInput ||
+                    if (item instanceof AbstractButton || item instanceof Button || item instanceof TextInput ||
                         item instanceof TextEdit || item instanceof ComboBox ||
                         item.objectName==="paneDivider") return false
                     const pos=item.mapFromItem(windowHeader,position.x,position.y)
