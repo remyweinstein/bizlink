@@ -2110,6 +2110,25 @@ void sipe_buddy_update_photo(struct sipe_core_private *sipe_private,
 	}
 }
 
+/*
+ * A disabled account has no contact card, and the contact list may have only
+ * an address for it. A name that is already there is left alone.
+ */
+static void buddy_name_from_address_book(struct sipe_core_private *sipe_private,
+					 const gchar *uri,
+					 gchar *name)
+{
+	sipe_backend_buddy bb = sipe_backend_buddy_find(SIPE_CORE_PUBLIC, uri, NULL);
+	gchar *alias = bb ? sipe_backend_buddy_get_alias(SIPE_CORE_PUBLIC, bb) : NULL;
+
+	if (bb && sipe_is_bad_alias(uri, alias))
+		sipe_buddy_update_property(sipe_private,
+					   uri,
+					   SIPE_BUDDY_INFO_DISPLAY_NAME,
+					   name);
+	g_free(alias);
+}
+
 static void get_photo_ab_entry_response(struct sipe_core_private *sipe_private,
 					const gchar *uri,
 					SIPE_UNUSED_PARAMETER const gchar *raw,
@@ -2141,6 +2160,10 @@ static void get_photo_ab_entry_response(struct sipe_core_private *sipe_private,
 					g_free(photo_hash);
 					photo_hash = value;
 					value = NULL;
+				} else if (sipe_strcase_equal(name, "DisplayName")) {
+					buddy_name_from_address_book(sipe_private,
+								     mdd->other,
+								     value);
 				}
 			}
 
