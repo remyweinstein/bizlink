@@ -238,8 +238,24 @@ ApplicationWindow {
             }
         }
     }
-    width: Math.min(1348,Screen.desktopAvailableWidth)
-    height: Math.min(848,Screen.desktopAvailableHeight)
+    // The window opens the way it was left.
+    width: Math.max(minimumWidth, Math.min(Number(biz.savedSetting("windowWidth")) || 1348, Screen.desktopAvailableWidth))
+    height: Math.max(minimumHeight, Math.min(Number(biz.savedSetting("windowHeight")) || 848, Screen.desktopAvailableHeight))
+    visibility: String(biz.savedSetting("windowMaximized")) === "true" ? Window.Maximized : Window.Windowed
+    onWidthChanged: sizeSaver.restart()
+    onHeightChanged: sizeSaver.restart()
+    onVisibilityChanged: sizeSaver.restart()
+    // Once the size has settled: by then it is known whether the window was dragged or maximized.
+    Timer { id: sizeSaver; interval: 400; onTriggered: win.saveSize() }
+    function saveSize() {
+        sizeSaver.stop()
+        const maximized = visibility === Window.Maximized
+        // Minimized and full screen say nothing about the size to open with.
+        if (!maximized && visibility !== Window.Windowed) return
+        const save = (key, value) => { if (String(biz.savedSetting(key)) !== String(value)) biz.setting(key, value) }
+        save("windowMaximized", maximized)
+        if (!maximized) { save("windowWidth", width); save("windowHeight", height) }
+    }
     function statusText(p) {
         if (p.fields?.disabled) return qsTr("Account disabled")
         let title=activity(p.status)
@@ -257,6 +273,7 @@ ApplicationWindow {
     // Set when the application quits (menu, tray, system logout), not by the close button.
     property bool quitting: false
     onClosing: function(close) {
+        if (sizeSaver.running) saveSize()
         // The close button keeps BizLink running, minimized, unless the settings say to quit.
         if (!quitting && !exitAfterLogout && biz.settings.closeAction !== "quit") {
             close.accepted = false
@@ -303,7 +320,10 @@ ApplicationWindow {
         if (call) { biz.select(callHome(call)); biz.showChat() }
     }
     onPrimaryCallsChanged: Qt.callLater(followCalls)
-    Component.onCompleted: Qt.callLater(followCalls)
+    Component.onCompleted: {
+        width = width; height = height   // from here on another screen does not bring the first size back
+        Qt.callLater(followCalls)
+    }
     Loader {
         id:screenLoader
         anchors.fill: parent

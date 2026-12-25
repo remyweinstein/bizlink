@@ -79,6 +79,8 @@ public:
     QVariantMap settings() const;
     QStringList log() const { return journal; }
     Recordings *recordings() { return &recorded; }
+    // For a value read once: a binding on it does not follow the setting.
+    Q_INVOKABLE QVariant savedSetting(QString key) const { return settings().value(key); }
     Q_INVOKABLE void deleteRecording(QString file);
     Q_INVOKABLE void setting(QString key, QVariant value);
     Q_INVOKABLE void status(int activity, QString note);

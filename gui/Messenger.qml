@@ -65,12 +65,22 @@ Item {
     // Behind the list and the chat alike (the rail stays on top of it).
     Wallpaper { anchors.fill:parent }
     SplitView {
+        id:panes
         anchors.fill:parent
+        // The list keeps the width it was dragged to, also in the next run.
+        function listWidth() { return Number(biz.settings.chatListWidth) || Math.min(470,page.width*.45) }
+        property real widthBefore:0
+        onResizingChanged:{
+            if (resizing) { widthBefore=sidebar.width; return }
+            if (!sidebar.folded && sidebar.width!==widthBefore) biz.setting("chatListWidth",Math.round(sidebar.width))
+            // The drag has put its own number there, for a folded list the width of the avatars.
+            sidebar.SplitView.preferredWidth=Qt.binding(listWidth)
+        }
         // The gap between the cards is the right card's own inset, the same as left of the list.
         // The divider lies over that inset and is grabbed anywhere in it. It is as wide as it
         // looks: Qt 6.12 does not let one without a width be dragged by a containmentMask.
         handle:Item { objectName:"paneDivider"; implicitWidth:10 }
-        Sidebar { id:sidebar; SplitView.minimumWidth:folded?foldedWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:folded?foldedWidth:page.width-390 }
+        Sidebar { id:sidebar; objectName:"sidebar"; SplitView.minimumWidth:folded?foldedWidth:360; SplitView.preferredWidth:panes.listWidth(); SplitView.maximumWidth:folded?foldedWidth:page.width-390 }
         Rectangle {
             SplitView.fillWidth:true; color:"transparent"
             ColumnLayout {
