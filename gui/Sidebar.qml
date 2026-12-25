@@ -52,6 +52,7 @@ Item {
     // Contacts by privacy level instead of groups, if the server told the levels.
     readonly property bool levelsKnown:biz.people.some(p=>p.access>0)
     readonly property bool byLevel:levelsKnown && biz.settings.contactsView==="levels"
+    property string callFilter:""   // a kind of calls, all of them if empty
     function rows() {
         let q=filter.text.trim().toLowerCase()
         let result=[]
@@ -62,6 +63,8 @@ Item {
             result=biz.data.meetings.map(m=>Object.assign({},m,{category:day(m.start)}))
         } else if (page.tab===2) {
             result=biz.callHistory
+            // Nothing would tell why calls are missing in the folded list.
+            if (callFilter && !folded) result=result.filter(p=>win.callKindId(p.kind)===callFilter)
         } else if (byStatus) {
             for (const section of win.statusSections)
                 result=result.concat(people.filter(p=>!p.multi && p.contact && win.statusSection(p)===section)
@@ -126,6 +129,46 @@ Item {
         MenuCommand { text:qsTr("Like the system"); symbol:themeOptions.look==="system"?"✓":" "; onTriggered:biz.setting("look","system") }
         MenuCommand { text:qsTr("Light"); symbol:themeOptions.look==="light"?"✓":" "; onTriggered:biz.setting("look","light") }
         MenuCommand { text:qsTr("Dark"); symbol:themeOptions.look==="dark"?"✓":" "; onTriggered:biz.setting("look","dark") }
+    }
+    component ViewButton:AbstractButton {
+        id:viewButton
+        property bool current:false
+        hoverEnabled:true
+        Accessible.checked:current
+        contentItem:Caption {
+            text:viewButton.text; font.pixelSize:12; font.weight:viewButton.current?Font.DemiBold:Font.Normal
+            color:viewButton.current || viewButton.hovered || viewButton.visualFocus?win.blue:win.sub
+        }
+        background:Rectangle { visible:viewButton.current; y:parent.height+1; width:parent.width; height:2; radius:1; color:win.blue }
+    }
+    // A soft button under the list, filled like the search field.
+    component FooterButton:AbstractButton {
+        id:footerButton
+        required property string glyph
+        property color hoverInk:win.blue
+        readonly property bool lit:hovered || visualFocus
+        readonly property color ink:lit?hoverInk:win.ink
+        Layout.fillWidth:true; Layout.minimumWidth:0
+        implicitWidth:footerRow.implicitWidth+20; implicitHeight:32
+        hoverEnabled:true
+        Accessible.name:text
+        contentItem:Item {
+            RowLayout {
+                id:footerRow
+                anchors.centerIn:parent; width:Math.min(implicitWidth,parent.width-16); spacing:7
+                Glyph { name:footerButton.glyph; tint:footerButton.lit?footerButton.hoverInk:win.sub; Layout.preferredWidth:15; Layout.preferredHeight:15 }
+                Caption { text:footerButton.text; color:footerButton.ink; font.pixelSize:12; font.weight:Font.Medium; elide:Text.ElideRight; Layout.fillWidth:true; Layout.minimumWidth:0 }
+            }
+        }
+        background:Rectangle {
+            radius:9; color:win.dark?(win.wallpaperOn?"#7a39393d":"#1affffff"):"#8cdedede"
+            border.color:footerButton.visualFocus?win.blue:"transparent"
+            Rectangle {
+                anchors.fill:parent; radius:parent.radius; color:footerButton.hoverInk
+                opacity:footerButton.down?.2:footerButton.hovered?.1:0
+                Behavior on opacity { NumberAnimation { duration:120 } }
+            }
+        }
     }
     component RailButton:AbstractButton {
         id:button
@@ -272,18 +315,25 @@ Item {
             Layout.leftMargin:14; Layout.rightMargin:12; Layout.bottomMargin:8
             Repeater {
                 model:[["groups",qsTr("Groups")],["status",qsTr("Status")],["levels",qsTr("Relationships")]]
-                AbstractButton {
-                    id:viewButton
-                    readonly property bool current:modelData[0]===(sidebar.byStatus?"status":sidebar.byLevel?"levels":"groups")
+                ViewButton {
+                    current:modelData[0]===(sidebar.byStatus?"status":sidebar.byLevel?"levels":"groups")
                     visible:modelData[0]!=="levels" || sidebar.levelsKnown
-                    objectName:"view_"+modelData[0]; text:modelData[1]; hoverEnabled:true
-                    Accessible.checked:current
-                    contentItem:Caption {
-                        text:viewButton.text; font.pixelSize:12; font.weight:viewButton.current?Font.DemiBold:Font.Normal
-                        color:viewButton.current || viewButton.hovered || viewButton.visualFocus?win.blue:win.sub
-                    }
-                    background:Rectangle { visible:viewButton.current; y:parent.height+1; width:parent.width; height:2; radius:1; color:win.blue }
+                    objectName:"view_"+modelData[0]; text:modelData[1]
                     onClicked:{ sidebar.selectedGroup=""; biz.setting("contactsView",modelData[0]) }
+                }
+            }
+        }
+        // A narrow list has the last of them on the second line.
+        Flow {
+            objectName:"callFilters"
+            visible:page.tab===2 && !sidebar.folded; spacing:14
+            Layout.fillWidth:true; Layout.leftMargin:14; Layout.rightMargin:12; Layout.bottomMargin:8
+            Repeater {
+                model:[["",qsTr("All")],["incoming",qsTr("Incoming calls")],["outgoing",qsTr("Outgoing calls")],["missed",qsTr("Missed calls")]]
+                ViewButton {
+                    objectName:"calls_"+(modelData[0]||"all"); text:modelData[1]
+                    current:sidebar.callFilter===modelData[0]
+                    onClicked:sidebar.callFilter=modelData[0]
                 }
             }
         }
@@ -413,7 +463,7 @@ Item {
                     }
                 }
             }
-            Caption { visible:!list.count && !sidebar.folded; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings this week")):filter.text?qsTr("Nothing found"):qsTr("The list is empty") }
+            Caption { visible:!list.count && !sidebar.folded; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings this week")):filter.text?qsTr("Nothing found"):page.tab===2 && sidebar.callFilter?(sidebar.callFilter==="missed"?qsTr("No missed calls"):sidebar.callFilter==="incoming"?qsTr("No incoming calls"):qsTr("No outgoing calls")):qsTr("The list is empty") }
         }
         RowLayout {
             visible:page.tab===1; Layout.leftMargin:12; Layout.rightMargin:8; spacing:1
@@ -422,9 +472,12 @@ Item {
             IconButton { glyph:"reload"; tip:qsTr("Refresh"); onClicked:biz.refreshCalendar() }
         }
         RowLayout {
-            visible:page.tab===2 && !sidebar.folded; Layout.margins:10; spacing:8
-            ActionButton { text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"") }
-            ActionButton { objectName:"openRecordings"; text:qsTr("Recordings"); onClicked:win.openRecordings() }
+            visible:page.tab===2 && !sidebar.folded; Layout.margins:12; spacing:8
+            FooterButton {
+                objectName:"clearCalls"; glyph:"trash"; hoverInk:"#ec4646"
+                text:qsTr("Clear the call log"); onClicked:page.prompt("clear",qsTr("Clear the call log?"),"")
+            }
+            FooterButton { objectName:"openRecordings"; glyph:"record"; text:qsTr("Recordings"); onClicked:win.openRecordings() }
         }
         // No room for the words here: they are a click away.
         IconButton {

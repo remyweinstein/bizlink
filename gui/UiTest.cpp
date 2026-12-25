@@ -2850,10 +2850,45 @@ private Q_SLOTS:
                 client.recentCalls.append(QVariantMap{{"uri","owner@example.org;gruu;opaque=app:conf:audio-video:id:abc"},{"start",40},{"kind","Исходящий"}});
                 Q_EMIT client.peopleChanged();
                 capture("calls");
+                {
+                    auto *clear=item("clearCalls");
+                    QTest::mouseMove(window,clear->mapToScene(QPointF(clear->width()/2,clear->height()/2)).toPoint());
+                    QTRY_VERIFY(clear->property("hovered").toBool());
+                    client.setting("look","dark");
+                    QTest::qWait(200);
+                    capture("calls-dark");
+                    client.setting("look","light");
+                }
                 client.recentCalls.removeLast();
                 Q_EMIT client.peopleChanged();
                 QTRY_COMPARE(item("people")->property("count").toInt(), 4);
             }
+            // Only the missed ones, the old Russian kind included.
+            click(item("calls_missed"));
+            QTRY_COMPARE(item("people")->property("count").toInt(), 1);
+            capture("calls-missed");
+            click(item("calls_incoming"));
+            QTRY_COMPARE(item("people")->property("count").toInt(), 1);
+            QCOMPARE(engine.toScriptValue(item("people")->property("model")).property(0).property("start").toInt(),200);
+            click(item("calls_outgoing"));
+            QTRY_COMPARE(item("people")->property("count").toInt(), 2);
+            {
+                // Every filter is in sight in the narrowest list too.
+                const auto size=window->size();
+                window->resize(800,size.height());
+                auto *filters=item("callFilters");
+                QTRY_VERIFY(filters->width()<=250);
+                QTest::qWait(100);
+                capture("calls-narrow");
+                for (const char *name:{"calls_all","calls_incoming","calls_outgoing","calls_missed"}) {
+                    auto *button=item(name);
+                    QVERIFY2(button->x()+button->width()<=filters->width() && button->y()+button->height()<=filters->height(),name);
+                }
+                window->resize(size);
+                QTRY_VERIFY(filters->width()>300);
+            }
+            click(item("calls_all"));
+            QTRY_COMPARE(item("people")->property("count").toInt(), 4);
             {
                 // The buttons of the chosen call are in the middle of the card, under the name.
                 auto *page=item("cardActions");
