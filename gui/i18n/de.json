@@ -219,6 +219,7 @@
  "Could not open the history.": "Der Verlauf konnte nicht geöffnet werden.",
  "Could not open the wallpaper picture.": "Das Hintergrundbild konnte nicht geöffnet werden.",
  "Could not prepare the installation.": "Die Installation konnte nicht vorbereitet werden.",
+ "The update was not installed. Details: %1": "Das Update wurde nicht installiert. Details: %1",
  "Could not open the screen shared over RDP": "Der über RDP geteilte Bildschirm konnte nicht geöffnet werden",
  "Could not prepare the media streams": "Die Medienströme konnten nicht vorbereitet werden",
  "Could not read the Exchange answer": "Die Antwort von Exchange konnte nicht gelesen werden",

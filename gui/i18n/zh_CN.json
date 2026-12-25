@@ -215,6 +215,7 @@
  "Could not open the history.": "无法打开历史记录。",
  "Could not open the wallpaper picture.": "无法打开壁纸图片。",
  "Could not prepare the installation.": "无法准备安装。",
+ "The update was not installed. Details: %1": "更新未安装。详情：%1",
  "Could not open the screen shared over RDP": "无法打开通过 RDP 共享的屏幕",
  "Could not prepare the media streams": "无法准备媒体流",
  "Could not read the Exchange answer": "无法解析 Exchange 的响应",

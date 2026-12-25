@@ -223,6 +223,7 @@
  "Could not open the history.": "Не удалось открыть историю.",
  "Could not open the wallpaper picture.": "Не удалось открыть изображение для обоев.",
  "Could not prepare the installation.": "Не удалось подготовить установку.",
+ "The update was not installed. Details: %1": "Обновление не установилось. Подробности: %1",
  "Could not open the screen shared over RDP": "Не удалось открыть экран, показанный по RDP",
  "Could not prepare the media streams": "Не удалось подготовить медиапотоки",
  "Could not read the Exchange answer": "Не удалось разобрать ответ Exchange",

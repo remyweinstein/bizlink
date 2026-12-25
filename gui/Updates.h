@@ -55,6 +55,10 @@ public:
     static QString appImage();
     static QString debSuffix(const QString &architecture, const QString &osRelease);
     void apply(const QJsonObject &release);
+#ifdef Q_OS_WIN
+    // Replaces the folder app with staged once the process pid has ended, then starts it.
+    static bool startWindowsHelper(qint64 pid, const QString &staged, const QString &app, const QString &work, const QString &log);
+#endif
 Q_SIGNALS:
     void changed();
     // The new version waits for this process to end: close the window and quit.
@@ -65,6 +69,7 @@ private:
     void unpack(const QString &file);
     void replace(const QString &staged);
     QString target() const;
+    static QString notInstalledText();
     QNetworkAccessManager *net = nullptr;
     class QNetworkReply *transfer = nullptr;
     QFile *output = nullptr;

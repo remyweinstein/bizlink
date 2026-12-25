@@ -54,26 +54,61 @@ rm -rf "$work"
 open "$app"
 )sh";
 
-const char *windowsHelper = R"ps(param($procId, $new, $app, $work)
+#ifdef Q_OS_WIN
+// Must not run with the application folder as its working directory: Windows does
+// not rename a folder that is the working directory of a process.
+const char *windowsHelper = R"ps(param($procId, $new, $app, $work, $log)
+function Say($text) {
+    Add-Content -LiteralPath $log -Encoding UTF8 -ErrorAction SilentlyContinue -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' ' + $text)
+}
+Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+Say "Updating $app"
 try { Wait-Process -Id $procId -Timeout 120 -ErrorAction Stop } catch {}
+if (Get-Process -Id $procId -ErrorAction SilentlyContinue) { Say "Process $procId is still running" }
 $old = "$app.old"
 Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
 $moved = $false
+$problem = ''
 for ($i = 0; $i -lt 40 -and -not $moved; $i++) {
     try { Rename-Item -LiteralPath $app -NewName (Split-Path $old -Leaf) -ErrorAction Stop; $moved = $true }
-    catch { Start-Sleep -Milliseconds 500 }
+    catch { $problem = "$_"; Start-Sleep -Milliseconds 500 }
 }
 if ($moved) {
-    try { Move-Item -LiteralPath $new -Destination $app -ErrorAction Stop; Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue }
-    catch { Rename-Item -LiteralPath $old -NewName (Split-Path $app -Leaf) }
-}
-Start-Process -FilePath (Join-Path $app 'BizLink.exe')
+    try {
+        Move-Item -LiteralPath $new -Destination $app -ErrorAction Stop
+        Say 'Installed'
+        Remove-Item -LiteralPath $old -Recurse -Force -ErrorAction SilentlyContinue
+    } catch {
+        Say "Could not move the new version in: $_"
+        try { Rename-Item -LiteralPath $old -NewName (Split-Path $app -Leaf) -ErrorAction Stop }
+        catch { Say "Could not put the old version back: $_" }
+    }
+} else { Say "Could not rename the old version, a program may be using the folder: $problem" }
+try { Start-Process -FilePath (Join-Path $app 'BizLink.exe') -ErrorAction Stop }
+catch { Say "Could not start BizLink: $_" }
 Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
 )ps";
+#endif
+
+QString logFile()
+{
+    return QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + "/update.log";
+}
+
+// The version handed to the installer, while this process is still an older one.
+bool notInstalled()
+{
+    const auto version = QSettings().value("updates/installing").toString();
+    return !version.isEmpty() && Updates::compare(version, QStringLiteral(BIZLINK_VERSION)) > 0;
+}
 }
 
 Updates::Updates(QObject *parent) : QObject(parent)
 {
+    if (notInstalled()) {
+        status = "error";
+        problem = notInstalledText();
+    }
     // First check soon after start, then twice a day while the app runs.
     timer.setSingleShot(true);
     connect(&timer, &QTimer::timeout, this, [this] {
@@ -249,7 +284,13 @@ void Updates::apply(const QJsonObject &release)
             break;
         }
     }
-    finish(compare(version, current()) > 0 ? "available" : "latest");
+    if (compare(version, current()) > 0) finish("available", notInstalled() ? notInstalledText() : QString());
+    else finish("latest");
+}
+
+QString Updates::notInstalledText()
+{
+    return tr("The update was not installed. Details: %1").arg(QDir::toNativeSeparators(logFile()));
 }
 
 void Updates::finish(QString state, QString error)
@@ -387,9 +428,27 @@ void Updates::unpack(const QString &file)
     process->start();
 }
 
+#ifdef Q_OS_WIN
+bool Updates::startWindowsHelper(qint64 pid, const QString &staged, const QString &app, const QString &work, const QString &log)
+{
+    QFile file(work + "/install.ps1");
+    if (!file.open(QIODevice::WriteOnly) || file.write(windowsHelper) < 0) return false;
+    file.close();
+    QDir().mkpath(QFileInfo(log).absolutePath());
+    // Without a working directory of its own the helper would get ours, usually the
+    // application folder, and could not rename it.
+    return QProcess::startDetached("powershell", {"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                                                  "-WindowStyle", "Hidden", "-File", QDir::toNativeSeparators(file.fileName()),
+                                                  QString::number(pid), QDir::toNativeSeparators(staged),
+                                                  QDir::toNativeSeparators(app), QDir::toNativeSeparators(work),
+                                                  QDir::toNativeSeparators(log)},
+                                   QFileInfo(app).absolutePath());
+}
+#endif
+
 void Updates::replace(const QString &staged)
 {
-    const auto pid = QString::number(QCoreApplication::applicationPid());
+    [[maybe_unused]] const auto pid = QString::number(QCoreApplication::applicationPid());
     const auto app = target();
     bool started = false;
 #if defined(Q_OS_LINUX)
@@ -406,25 +465,16 @@ void Updates::replace(const QString &staged)
     QDir(workDir).removeRecursively();
     started = QProcess::startDetached("/bin/sh", {"-c", "while kill -0 \"$1\" 2>/dev/null; do sleep 0.3; done; exec \"$2\"",
                                                   "sh", pid, app});
+#elif defined(Q_OS_WIN)
+    started = startWindowsHelper(QCoreApplication::applicationPid(), staged, app, workDir, logFile());
+    // If the older version starts again, it tells about the failure.
+    if (started) QSettings().setValue("updates/installing", version);
 #else
-#if defined(Q_OS_MACOS)
     const auto script = workDir + "/install.sh";
-    const char *text = macHelper;
-#else
-    const auto script = workDir + "/install.ps1";
-    const char *text = windowsHelper;
-#endif
     QFile file(script);
-    if (!file.open(QIODevice::WriteOnly) || file.write(text) < 0) { fail(tr("Could not prepare the installation.")); return; }
+    if (!file.open(QIODevice::WriteOnly) || file.write(macHelper) < 0) { fail(tr("Could not prepare the installation.")); return; }
     file.close();
-#if defined(Q_OS_MACOS)
     started = QProcess::startDetached("/bin/sh", {script, pid, QDir::toNativeSeparators(staged), app, workDir});
-#else
-    started = QProcess::startDetached("powershell", {"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                                                     "-WindowStyle", "Hidden", "-File", QDir::toNativeSeparators(script),
-                                                     pid, QDir::toNativeSeparators(staged), QDir::toNativeSeparators(app),
-                                                     QDir::toNativeSeparators(workDir)});
-#endif
 #endif
     if (!started) { fail(tr("Could not start the installation.")); return; }
     QSettings().remove("updates/dismissed");

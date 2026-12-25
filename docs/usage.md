@@ -146,3 +146,8 @@ installs the package with `pkexec apt-get` (the system asks for your password).
 An AppImage replaces its own file, which keeps its name, and asks for no password.
 Without write access to the application folder, it offers to download the
 file instead. Version 0.6.5 and earlier cannot update themselves.
+
+If an update on Windows was not installed, BizLink says so after the restart; the
+reason is in `update.log` in its data folder. Versions up to 0.11.2 could not
+replace their folder when started from it and opened the old version again: unpack
+the new one from the zip by hand once.

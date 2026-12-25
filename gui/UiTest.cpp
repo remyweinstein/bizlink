@@ -1989,7 +1989,62 @@ private Q_SLOTS:
         QVERIFY(updates.asset().isEmpty());
         updates.setAutomatic(false);
         QVERIFY(!updates.automatic());
+
+        // The installer was started, but the older version runs again: say so.
+        QSettings().setValue("updates/installing","99.0.0");
+        Updates again;
+        QCOMPARE(again.state(),QString("error"));
+        QVERIFY(again.error().contains("update.log"));
+        again.apply(release("v99.0.0"));
+        QCOMPARE(again.state(),QString("available"));
+        QVERIFY(again.error().contains("update.log"));
+        QSettings().setValue("updates/installing",again.current());
+        Updates installed;
+        QCOMPARE(installed.state(),QString("idle"));
+        QVERIFY(installed.error().isEmpty());
     }
+
+#ifdef Q_OS_WIN
+    // The installer replaces the folder even when BizLink was started from it, that is,
+    // with the application folder as its working directory.
+    void updateWindowsHelper()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto app=root.path()+"/My Apps/BizLink", work=root.path()+"/My Apps/.BizLink-update";
+        const auto staged=work+"/new/BizLink", log=root.path()+"/data/update.log";
+        const auto program=qEnvironmentVariable("SystemRoot")+"/System32/whoami.exe";
+        for (auto dir:{app,staged}) {
+            QVERIFY(QDir().mkpath(dir));
+            QVERIFY(QFile::copy(program,dir+"/BizLink.exe"));
+            QFile mark(dir+"/mark");
+            QVERIFY(mark.open(QIODevice::WriteOnly));
+            mark.write(dir==app?"old":"new");
+        }
+        auto read=[](QString name){ QFile f(name); return f.open(QIODevice::ReadOnly)?f.readAll():QByteArray(); };
+
+        QProcess running; // stands for the BizLink that is about to end
+        running.setWorkingDirectory(app);
+        running.start("cmd",{"/c","pause"});
+        QVERIFY(running.waitForStarted());
+        const auto before=QDir::currentPath();
+        QVERIFY(QDir::setCurrent(app));
+        const bool started=Updates::startWindowsHelper(running.processId(),staged,app,work,log);
+        QVERIFY(QDir::setCurrent(before));
+        QVERIFY(started);
+        QTRY_VERIFY_WITH_TIMEOUT(read(log).contains("Updating"),30000);
+        QCOMPARE(read(app+"/mark"),QByteArray("old")); // it waits for the process
+        running.write("\n");
+        running.closeWriteChannel();
+        QVERIFY(running.waitForFinished());
+
+        QTRY_VERIFY2_WITH_TIMEOUT(!QFileInfo::exists(work),read(log).constData(),60000);
+        QCOMPARE(read(app+"/mark"),QByteArray("new"));
+        QVERIFY2(read(log).contains("Installed"),read(log).constData());
+        QVERIFY(!read(log).contains("Could not"));
+        QVERIFY(!QFileInfo::exists(app+".old"));
+    }
+#endif
 
 #ifdef Q_OS_LINUX
     // An AppImage is one file: the new one takes its place, and only after the checksum.
