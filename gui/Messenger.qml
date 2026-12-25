@@ -67,16 +67,14 @@ Item {
     SplitView {
         anchors.fill:parent
         // The gap between the cards is the right card's own inset, the same as left of the list.
-        // The divider takes no room, it is grabbed anywhere in that gap.
-        handle:Item {
-            id:divider; objectName:"paneDivider"; implicitWidth:0
-            containmentMask:Item { width:10; height:divider.height }
-        }
+        // The divider lies over that inset and is grabbed anywhere in it. It is as wide as it
+        // looks: Qt 6.12 does not let one without a width be dragged by a containmentMask.
+        handle:Item { objectName:"paneDivider"; implicitWidth:10 }
         Sidebar { id:sidebar; SplitView.minimumWidth:folded?foldedWidth:360; SplitView.preferredWidth:Math.min(470,page.width*.45); SplitView.maximumWidth:folded?foldedWidth:page.width-390 }
         Rectangle {
             SplitView.fillWidth:true; color:"transparent"
             ColumnLayout {
-                anchors.fill:parent; spacing:0
+                anchors.fill:parent; anchors.leftMargin:-10; spacing:0   // from under the divider
                 RowLayout {
                     visible:biz.state==="retry"; Layout.margins:10
                     Caption { text:qsTr("Reconnecting…"); Layout.fillWidth:true }
