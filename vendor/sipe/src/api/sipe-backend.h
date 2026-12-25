@@ -463,6 +463,10 @@ void sfb_backend_media_remote_sends(struct sipe_media_call *call,
 				    gboolean sends);
 void sfb_backend_media_take_over(struct sipe_media_call *conference,
 				 struct sipe_media_call *direct);
+/* SfbMac: our microphone. It is turned off from the outside when a presenter has done
+ * so, or when the server has refused to turn it on. */
+gboolean sfb_backend_media_muted(struct sipe_media_call *call);
+void sfb_backend_media_mute(struct sipe_media_call *call, gboolean refused);
 gboolean sipe_backend_media_accepted(struct sipe_backend_media *media);
 gboolean sipe_backend_stream_initialized(struct sipe_media_call *media,
 					 struct sipe_media_stream *stream);

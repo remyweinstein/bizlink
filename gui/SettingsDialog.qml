@@ -362,13 +362,13 @@ Popup {
             Heading { text:qsTr("Close button") }
             Section {
                 Repeater {
-                    model:[{id:"quit",title:qsTr("Quit BizLink")},
-                           {id:"minimize",title:qsTr("Minimize the window, stay online")}]
+                    model:[{id:"minimize",title:qsTr("Minimize the window, stay online")},
+                           {id:"quit",title:qsTr("Quit BizLink")}]
                     Option {
                         required property var modelData
                         objectName:"closeAction_"+modelData.id
                         text:modelData.title
-                        checked:(biz.settings.closeAction||"quit")===modelData.id
+                        checked:(biz.settings.closeAction||"minimize")===modelData.id
                         onClicked:biz.setting("closeAction",modelData.id)
                     }
                 }

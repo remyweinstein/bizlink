@@ -45,7 +45,7 @@ if(BUILD_TESTING)
         ../vendor/sipe/src/api ../vendor/sipe/src/core)
     target_link_libraries(AddPersonTest PRIVATE qt_sipe)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record)
+    foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record microphone)
         add_test(NAME add-person-${scenario} COMMAND ${Python3_EXECUTABLE}
             "${PROJECT_SOURCE_DIR}/scripts/test_add_person.py" $<TARGET_FILE:AddPersonTest> ${scenario})
         set_tests_properties(add-person-${scenario} PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")

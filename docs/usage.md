@@ -46,7 +46,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - A call, a conference and a screen shown to you open in place of the chat, not in
   a window of their own; the button in the call opens the chat beside it. In a
   conference everybody has a tile of the same size, with the photo or the camera,
-  and whoever speaks has an orange frame. Your own camera is shown in a corner.
+  and whoever speaks has an orange frame. A crossed-out microphone beside the name
+  means that it is off; the others see yours too. Your own camera is shown in a corner.
 - The round button beside the microphone records the call, a second click ends the
   recording. If another person is added, the conference is recorded too, into a file of its
   own. The recordings are listed under "Recordings" in the call log and in the "View" menu:
@@ -98,9 +99,11 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   last message or call came from BizLink; an orange bubble marks SkyWork Business,
   a light blue "S" the Microsoft client. Skype for Business on a computer is
   recognised by its status or by a message or a call.
-  A grey "?" means the client is not known yet. Contacts online whose client is not
-  known yet are asked with a silent SIP OPTIONS request, one every 2.5 seconds and
-  once per session; opening a contact asks at once.
+  A grey "?" means the client is not known yet. Contacts online are asked
+  with a silent SIP OPTIONS request, one every 2.5 seconds and once per session,
+  the unknown first; opening a contact asks at once. Whoever does not answer and has
+  the status of Skype for Business on a computer is shown with it. Each of your
+  computers finds this out by itself, so for a person with several clients they may differ.
 - Important messages: press "!" next to the send button before sending. It applies to
   one message and only in one-to-one chats. BizLink on the other side shows
   "Important" on the message and "❗" in the notification.

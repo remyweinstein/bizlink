@@ -23,7 +23,25 @@ VIDEO = "\r\n".join(["m=video 50002 RTP/SAVP 122", "a=ice-ufrag:efgh", "a=ice-pw
                      "a=rtpmap:122 X-H264UC/90000", "a=fmtp:122 packetization-mode=1;mst-mode=NI-TC", "a=sendonly", ""])
 CONFERENCE = (f'<Conferencing version="2.0"><focus-uri>{FOCUS}</focus-uri><subject/><im available="true"/>'
               '<audio available="true"/></Conferencing>')
-seen, videos, answers, direct = [], [], [], {}
+seen, videos, answers, direct, focus, microphone = [], [], [], {}, {}, []
+
+
+def tell_microphone(conn, state):
+    """The roster of the meeting: the user is there with this device and with another one."""
+    def device(entity, epid, media, filter_):
+        return (f'<endpoint entity="{{{entity}}}" p7:session-type="audio-video" p7:endpoint-uri="sip:test@example.org;opaque=user:epid:{epid};gruu">'
+                f'<status>connected</status><media id="{media}"><type>audio</type><status>sendrecv</status>'
+                f'<p7:media-ingress-filter>\n{filter_}\n</p7:media-ingress-filter></media></endpoint>')
+    info = ('<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" '
+            'xmlns:p7="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" '
+            f'entity="{FOCUS}" state="partial"><users><user entity="sip:test@example.org" state="full">'
+            f'{device("OURS", "OursAA", 3, state)}{device("OTHER", "OtherAA", 9, "unblock")}</user></users></conference-info>')
+    focus["cseq"] = str(int(focus["cseq"].split()[0]) + 1)
+    conn.sendall(("NOTIFY sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-mic\r\n"
+                  f"From: {focus['to']}\r\nTo: {focus['from']}\r\nCall-ID: {focus['call-id']}\r\nCSeq: {focus['cseq']} NOTIFY\r\n"
+                  "Event: conference\r\nsubscription-state: active;expires=3600\r\n"
+                  "Content-Type: application/conference-info+xml\r\n"
+                  f"Content-Length: {len(info)}\r\n\r\n{info}").encode())
 
 
 def serve(conn):
@@ -71,7 +89,23 @@ def answer(conn, first, fields, body):
                       "Content-Type: application/ms-conf-invite+xml\r\n"
                       f"Content-Length: {len(CONFERENCE)}\r\n\r\n{CONFERENCE}").encode())
         return
+    if method == "ACK" and scenario == "microphone" and "app:conf:audio-video" in uri:
+        tell_microphone(conn, "unblock")
+        return
     code, extra, reply = "200 OK", "", ""
+    if "<modifyEndpointMedia" in body:
+        keys = re.search(r'endpointEntity="{(\w+)}" mediaId="(\d+)"', body).groups()
+        state = re.search(r"<media-ingress-filter[^>]*>(\w+)<", body)[1]
+        microphone.append((*keys, state))
+        turn = len(microphone)
+        # the fourth is refused, as in a meeting where the attendees may not speak
+        extra = "Content-Type: application/cccp+xml\r\n"
+        reply = f'<response xmlns="urn:ietf:params:xml:ns:cccp" code="{"unauthorized" if turn == 4 else "success"}"/>'
+        if turn < 4:
+            threading.Timer(.2, tell_microphone, [conn, state]).start()
+        if turn == 2:   # a presenter turns it off, and on again
+            threading.Timer(.9, tell_microphone, [conn, "block"]).start()
+            threading.Timer(1.3, tell_microphone, [conn, "unblock"]).start()
     # Their client offers something in the middle of the call; "cross" is while an offer of ours is on its way.
     crossing = scenario.startswith("cross") and method == "INVITE" and "m=video" in body and "theirs" not in seen
     if crossing or scenario == "theirs" and method == "INFO":
@@ -115,10 +149,13 @@ def answer(conn, first, fields, body):
         seen.append("bye " + ("focus" if "focus" in uri else "conference" if "audio-video" in uri else "direct"))
     elif method == "SUBSCRIBE" and "app:conf:focus:" in uri and fields.get("expires") != "0":
         seen.append("subscribe")
+        focus.update(fields)
     elif method not in ("SUBSCRIBE", "INFO"):
         return
     if "tag=" not in fields["to"]:
         fields["to"] += ";tag=server"
+        if focus.get("call-id") == fields["call-id"]:
+            focus["to"] = fields["to"]
     keep = "".join(f"{k}: {fields[k.lower()]}\r\n" for k in ("Via", "From", "To", "Call-ID", "CSeq"))
     conn.sendall((f"SIP/2.0 {code}\r\n{keep}Contact: <{uri}>\r\n{extra}Content-Length: {len(reply)}\r\n\r\n{reply}").encode())
     if seen and seen[-1] == "subscribe" and method == "SUBSCRIBE":
@@ -172,6 +209,10 @@ elif scenario == "record":
     # The end of the call ends the recording, and the file is whole before the call is gone.
     told = [line for line in lines if line.startswith("RECORDING") or line.endswith(" 5")]
     ok = ok and told == ["RECORDING 0 failed", "RECORDING 1 well", "RECORDING 0 well", "CALL sip:anna@example.org 5"]
+elif scenario == "microphone":
+    # Muted before the conference; on, off and on at once; off again after a presenter had it off and on; refused.
+    ok = ok and microphone == [("OURS", "3", state) for state in ("block", "unblock", "block", "unblock")]
+    ok = ok and [line for line in lines if line.startswith("MUTED")] == ["MUTED 0", "MUTED 1"]
 elif scenario.startswith("camera"):
     # Offered to the conference as Skype for Business does it; while we only look, the others see no camera of ours.
     taken = scenario != "camera-refused"
@@ -186,4 +227,4 @@ else:
     ok = ok and "bye direct" in seen and not errors_shown and not any(s.startswith("invite") for s in seen)
     ok = ok and "CALL conference 3" not in lines
 if not ok:
-    sys.exit(f"Unexpected exchange ({run.returncode})\n{seen}\n{videos}\n{answers}\n{output}\n{errors[-6000:]}")
+    sys.exit(f"Unexpected exchange ({run.returncode})\n{seen}\n{microphone}\n{videos}\n{answers}\n{output}\n{errors[-6000:]}")

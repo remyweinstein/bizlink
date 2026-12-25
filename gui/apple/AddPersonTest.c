@@ -11,7 +11,7 @@ dispatch_queue_t sfb_queue(void);
 struct sfb_client { struct sipe_core_public *public; /* and more */ };
 
 static sfb_client *client;
-static gboolean refuse, leave, camera, follow, cross, theirs;
+static gboolean refuse, leave, camera, follow, cross, theirs, microphone;
 static gchar *recording;
 static struct sipe_media_call *meeting;
 static void *direct;
@@ -74,6 +74,17 @@ static void answered(struct sipe_media_call *call, gboolean conference)
 		g_assert_null(call_private->conference_session->sfb_follows);
 		g_assert_cmpuint(g_hash_table_size(sipe_private->media_calls), ==, 1);
 		printf("REPLACED\n");
+		if (microphone) {   /* muted in the direct call, and so it stays */
+			sipe_backend_media_accept(call->backend_private, FALSE);
+			g_assert_true(sfb_backend_media_muted(call));
+			later(700, ^{
+				/* faster than the server: only what is left in the end counts */
+				sfb_call_mute(client, call, false);
+				sfb_call_mute(client, call, true);
+				sfb_call_mute(client, call, false);
+			});
+			return;
+		}
 		if (camera) {   /* somebody there has a camera: we only look */
 			meeting = call;
 			sipe_private->server_av_encryption_policy = SIPE_ENCRYPTION_POLICY_REQUIRED;
@@ -110,6 +121,7 @@ static void answered(struct sipe_media_call *call, gboolean conference)
 		});
 		return;
 	}
+	if (microphone) sfb_call_mute(client, call, true);
 	sfb_call_add_person(client, call, "sip:boris@example.org");
 	sfb_call_add_person(client, call, "sip:boris@example.org"); /* twice is once */
 	sfb_call_add_person(client, call, "sip:anna@example.org");  /* already here */
@@ -129,6 +141,10 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 			SIPE_CORE_PRIVATE_FLAG_SET(OCS2007);
 			SIPE_CORE_PRIVATE_FLAG_SET(LYNC2013);
 			SIPE_CORE_PRIVATE_FLAG_SET(SFB);
+			if (microphone) {   /* the user is in the meeting with another device too */
+				g_free(sipe_private->contact);
+				sipe_private->contact = g_strdup("<sip:test@example.org;opaque=user:epid:OursAA;gruu>");
+			}
 			g_free(sipe_private->focus_factory_uri);
 			sipe_private->focus_factory_uri = g_strdup("sip:test@example.org;gruu;opaque=app:conf:focusfactory");
 			sipe_private->conf_mcu_types = g_slist_append(sipe_private->conf_mcu_types, g_strdup("audio-video"));
@@ -159,6 +175,15 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 			g_free(wav);
 			remove(recording);
 		}
+		break;
+	case SFB_EV_CALL_MUTED:
+		printf("MUTED %d\n", (int) ev->n1);
+		later(0, ^{ g_assert_true(sfb_backend_media_muted(call)); });
+		if (ev->n1) finish();
+		else later(1500, ^{
+			g_assert_true(sfb_backend_media_muted(call));   /* whatever a presenter does */
+			sfb_call_mute(client, call, false);
+		});
 		break;
 	case SFB_EV_CALL_CAMERA:
 		printf("CAMERA %d\n", (int) ev->n1);
@@ -206,6 +231,7 @@ int main(int argc, char **argv)
 	cross = g_str_has_prefix(argv[2], "cross");
 	theirs = g_str_equal(argv[2], "theirs");
 	camera = g_str_has_prefix(argv[2], "camera");
+	microphone = g_str_equal(argv[2], "microphone");
 	if (g_str_equal(argv[2], "record"))
 		recording = g_strdup_printf("%s/bizlink-call-%u.wav", g_get_tmp_dir(), g_random_int());
 	const sfb_config config = {

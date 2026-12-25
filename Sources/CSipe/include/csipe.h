@@ -89,6 +89,8 @@ typedef enum {
 	                          * n1 = 1: n2 = video source of whose camera the server shows */
 	SFB_EV_CALL_RECORDING,   /* ptr = call, a = the file, n1 = 1 it is being recorded / 0 no more,
 	                          * then b = why it could not go on, NULL if it was ended */
+	SFB_EV_CALL_MUTED,       /* ptr = call of a conference: our microphone is off now, not by sfb_call_mute.
+	                          * n1 = 0 somebody in the meeting did it / 1 the server refused to turn it on */
 #endif
 } sfb_event_kind;
 
@@ -96,6 +98,7 @@ typedef enum {               /* of a person in a meeting, together */
 	SFB_ATTENDEE_THERE = 1,
 	SFB_ATTENDEE_AUDIO = 2,
 	SFB_ATTENDEE_CAMERA = 4,
+	SFB_ATTENDEE_MUTED = 8,  /* with audio, the microphone is off */
 } sfb_attendee;
 
 typedef enum {
@@ -266,6 +269,7 @@ void sfb_call_conference_video(sfb_client *c, void *call, bool camera);
  * until a new conference has our audio, then both people are invited there. */
 void sfb_call_add_person(sfb_client *c, void *call, const char *uri);
 void sfb_call_hangup(sfb_client *c, void *call);
+/* In a conference the others see it too. */
 void sfb_call_mute(sfb_client *c, void *call, bool muted);
 /* Records an active call into a new WAV file: 16 kHz, we on the left, the others on the
  * right. NULL ends it; the end of the call does too. SFB_EV_CALL_RECORDING tells.

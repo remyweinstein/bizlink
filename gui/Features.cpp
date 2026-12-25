@@ -637,16 +637,15 @@ void Client::handleExtra(const sfb_event &e)
         return;
     case SFB_EV_REACTION: reactionEvent(id,b,c,e.n1); return;
     case SFB_EV_CLIENT:
-        if (id==user || (bizlinkUsers.contains(id)==(e.n1==1) && skyworkUsers.contains(id)==(e.n1==2)
-                         && skypeUsers.contains(id)==(e.n1==3))) return;
-        // The status is of the computer in use now; what a client said itself weighs more.
-        if (e.n2 && (bizlinkUsers.contains(id) || skyworkUsers.contains(id))) return;
-        bizlinkUsers.remove(id); skyworkUsers.remove(id); skypeUsers.remove(id);
-        if (e.n1==1) bizlinkUsers.insert(id);
-        else if (e.n1==2) skyworkUsers.insert(id);
-        else if (e.n1==3) skypeUsers.insert(id);
-        saveSoon();
-        break;
+        if (id==user) return;
+        // The status is of the computer in use now; what a client said itself weighs
+        // more, unless it does not answer any longer.
+        if (e.n2) {
+            skypeStatus.insert(id);
+            if ((bizlinkUsers.contains(id) || skyworkUsers.contains(id)) && !silent.contains(id)) return;
+        } else { silent.remove(id); answered.insert(id); }
+        setClientOf(id,int(e.n1));
+        return;
     case SFB_EV_TYPING:
         peers[id].typing=e.n1;
         if (e.n1) markRead(id);
@@ -736,13 +735,18 @@ void Client::handleExtra(const sfb_event &e)
         break;
     }
     case SFB_EV_CHAT_MEMBER:
-        if (e.n1) peers[room].members.insert(id); else peers[room].members.remove(id);
+        if (e.n1) {
+            const auto name=peers.value(id).name;
+            auto &p=peers[room];
+            p.members.insert(id);
+            if (!p.memberNames.contains(id)) p.memberNames[id]=name;   // the chat goes by them after they leave
+        } else peers[room].members.remove(id);
         break;
     case SFB_EV_CHAT_ATTENDEE:
         if (!peers.contains(room)) return;
         if (a.isEmpty()) peers[room].attendees.clear();
         else if (e.n1) peers[room].attendees[id]={b.simplified(),(e.n1&SFB_ATTENDEE_AUDIO)!=0,(e.n1&SFB_ATTENDEE_CAMERA)!=0,
-                                                  quint32(quint64(e.n2)>>32),quint32(e.n2)};
+                                                  quint32(quint64(e.n2)>>32),quint32(e.n2),(e.n1&SFB_ATTENDEE_MUTED)!=0};
         else peers[room].attendees.remove(id);
         if (!b.simplified().isEmpty() && !id.isEmpty()) peers[room].memberNames[id]=b.simplified();
         watchCameras();
@@ -777,7 +781,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     }
     case SFB_EV_CALL: case SFB_EV_CALL_ADDING: case SFB_EV_CALL_VIDEO: case SFB_EV_FT: handleMedia(e); break;
-    case SFB_EV_CALL_CONTROL: case SFB_EV_CALL_SPEAKER: case SFB_EV_CALL_CAMERA: case SFB_EV_CALL_RECORDING: handleMedia(e); break;
+    case SFB_EV_CALL_CONTROL: case SFB_EV_CALL_SPEAKER: case SFB_EV_CALL_CAMERA: case SFB_EV_CALL_RECORDING: case SFB_EV_CALL_MUTED: handleMedia(e); break;
     default: return;
     }
     if (!refresh.isActive()) refresh.start(50);

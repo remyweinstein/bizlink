@@ -107,13 +107,15 @@ sipe_conf_delete_user(struct sipe_core_private *sipe_private,
 		      struct sip_session *session,
 		      const gchar* who);
 
-/**
- * Notifies conference call participants of our microphone mute state.
- */
+/* SfbMac: our microphone was turned on or off: the server is told, once it can be */
 void
-sipe_conf_announce_audio_mute_state(struct sipe_core_private *sipe_private,
-				    struct sip_session *session,
-				    gboolean is_muted);
+sfb_conf_mic_changed(struct sipe_core_private *sipe_private,
+		     struct sip_session *session);
+
+/* SfbMac: a new audio call to the conference: nothing is known of our microphone there */
+void
+sfb_conf_mic_reset(struct sipe_core_private *sipe_private,
+		   struct sip_session *session);
 
 /**
  * Invokes when we are ejected from conference

@@ -967,6 +967,14 @@ void Client::handleMedia(const sfb_event &e)
         else if (client) sfb_video_request_keyframe(client,e.ptr);
         return;
     }
+    if (e.kind==SFB_EV_CALL_MUTED) {
+        if (!calls.contains(key)) return;
+        calls[key]["muted"]=true;
+        warn(e.n1?tr("The meeting does not allow you to turn the microphone on.")
+                 :tr("Your microphone was turned off in the meeting."));
+        Q_EMIT peopleChanged();
+        return;
+    }
     if (e.kind==SFB_EV_CALL_SPEAKER) {
         if (calls.contains(key)) {
             calls[key][e.n1?"videoSource":"speaker"]=quint32(e.n2);
@@ -1071,7 +1079,7 @@ void Client::handleMedia(const sfb_event &e)
         const bool conferenceAudio=c["uri"].toString().contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
         if (!conferenceAudio)   // the call that replaces this one keeps its muted microphone
             for (auto &call:calls) if (call.value("joining").toBool()) {
-                call["muted"]=c.value("muted");
+                if (c.value("muted").toBool()) call["muted"]=true;
                 if (c.value("recordOn").toBool()) call["recordOn"]=true;   // and is recorded, if this one was
             }
         if ((!room.isEmpty() || c.value("awaitingRoom").toBool() || c.value("joining").toBool()) && !c.value("inMeeting").toBool()

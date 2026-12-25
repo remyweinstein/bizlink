@@ -143,6 +143,9 @@ void Client::reset(bool keepLog)
     skyworkUsers.clear();
     skypeUsers.clear();
     probed.clear();
+    answered.clear();
+    silent.clear();
+    skypeStatus.clear();
     probing.stop();
     asking.stop();
     callChats.clear();
@@ -250,6 +253,7 @@ QVariantList Client::attendees(const Person &meeting) const
         if (!title.isEmpty()) row["title"]=title;
         row["audio"]=it->audio;
         row["camera"]=it->camera;
+        row["muted"]=it->muted;
         row["audioId"]=it->audioId;
         row["videoId"]=it->videoId;
         row["me"]=it.key()==user;
@@ -278,6 +282,26 @@ QStringList Client::memberTitles(const Person &room) const
     return titles;
 }
 
+// A meeting or a group chat without a subject goes by the other people in it: those there now,
+// else those who were.
+QString Client::othersTitle(const Person &room) const
+{
+    QSet<QString> others=room.members;
+    for (auto it=room.attendees.cbegin();it!=room.attendees.cend();++it) others.insert(it.key());
+    others.remove(user);
+    if (others.isEmpty())
+        for (auto it=room.memberNames.cbegin();it!=room.memberNames.cend();++it)
+            if (it.key()!=user) others.insert(it.key());
+    QStringList titles;
+    for (const auto &id:others) {
+        auto title=peers.value(id).name;
+        if (title.isEmpty()) title=room.memberNames.value(id).toString();
+        titles.append(title.isEmpty()?id:title);
+    }
+    std::sort(titles.begin(),titles.end(),[](const QString &a,const QString &b) { return a.localeAwareCompare(b)<0; });
+    return titles.isEmpty() ? tr("No other participants") : titles.join(", ");
+}
+
 QVariantMap Client::info(const QString &id, const Person &p) const
 {
     QVariantMap last;
@@ -287,12 +311,27 @@ QVariantMap Client::info(const QString &id, const Person &p) const
     const auto key=audioConference ? Calendar::conferenceKey(id) : p.conferenceKey;
     auto title=conferenceTitle(key);
     if (title.isEmpty())
-        title=audioConference ? tr("Audio conference") : (p.name.isEmpty() ? id : p.name);
+        title=audioConference ? tr("Meeting") : (p.name.isEmpty() ? id : p.name);
+    if (audioConference && !key.isEmpty() && conferenceTitle(key).isEmpty()) {
+        // The audio of a meeting has an address of its own, but goes by the meeting's name.
+        auto room=peers.cend();
+        for (auto it=peers.cbegin();it!=peers.cend();++it)
+            if (it->multi && it->conferenceKey==key && (room==peers.cend() || it->order>room->order)) room=it;
+        if (room!=peers.cend()) title=info(room.key(),*room).value("title").toString();
+    }
+    if (p.multi && title==(p.meeting ? tr("Meeting") : tr("Group chat"))) title=othersTitle(p);
+    // A meeting nobody wrote in is told to be one: its calls are not a message.
+    auto said=last;
+    if (p.meeting)
+        for (auto i=p.items.size()-1; i>=0 && (said.isEmpty() || said.value("notice").toBool()); --i)
+            said=p.items.at(i).toMap().contains("reactionFor") ? QVariantMap{} : p.items.at(i).toMap();
+    const auto preview=p.meeting && (said.isEmpty() || said.value("notice").toBool()) ? tr("Meeting")
+        : (said.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(said.value("text").toString()));
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
             {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"access",id==user?0:p.access}, {"accessAuto",p.accessAuto}, {"hasDraft", !p.draft.isEmpty()},
-            {"preview", p.draft.isEmpty() ? (last.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(last.value("text").toString())) : tr("Draft · %1").arg(p.draft)},
+            {"preview", p.draft.isEmpty() ? preview : tr("Draft · %1").arg(p.draft)},
             {"time", last.value("time").toString()}, {"order", p.order}};
 }
 
@@ -380,30 +419,58 @@ void Client::select(QString id)
     Q_EMIT messagesChanged();
 }
 
-// The badge of people we have not talked to yet: their client is asked for its
-// name, once a session. Nothing shows on their side; Skype for Business on a
+// The badge of people we have not talked to yet, or who have changed the client
+// since: it is asked for its name, once a session. Nothing shows on their side; Skype for Business on a
 // desktop does not answer, its status gives it away.
 bool Client::canProbe(const QString &id) const
 {
     const auto p=peers.constFind(id);
     if (p==peers.cend() || p->multi || id==user || !id.contains('@') || id.contains(';')) return false;
     if (p->status==0 || p->status==10 || p->status==11) return false;   // unknown, invisible, offline
-    return !bizlinkUsers.contains(id) && !skyworkUsers.contains(id) && !probed.contains(id);
+    return !probed.contains(id);
 }
 
 void Client::probe(const QString &id)
 {
     if (!client || mode!="online" || !canProbe(id)) return;
     probed.insert(id);
+    answered.remove(id);
     sfb_buddy_probe(client,id.toUtf8().constData());
+    // The core waits for 10 seconds; a later answer is still taken.
+    QTimer::singleShot(12000,this,[this,id] { probeUnanswered(id); });
 }
 
-// The next contact to ask, or an empty string. Others are asked when opened.
+void Client::probeUnanswered(const QString &id)
+{
+    if (!probed.contains(id) || answered.contains(id)) return;
+    if (mode!="online") { probed.remove(id); return; }   // the connection was lost: ask again
+    silent.insert(id);
+    if (skypeStatus.contains(id) && (bizlinkUsers.contains(id) || skyworkUsers.contains(id))) setClientOf(id,3);
+}
+
+// 1 BizLink, 2 SkyWork Business, 3 Skype for Business, 0 another.
+void Client::setClientOf(const QString &id, int kind)
+{
+    if (bizlinkUsers.contains(id)==(kind==1) && skyworkUsers.contains(id)==(kind==2) && skypeUsers.contains(id)==(kind==3)) return;
+    bizlinkUsers.remove(id); skyworkUsers.remove(id); skypeUsers.remove(id);
+    if (kind==1) bizlinkUsers.insert(id);
+    else if (kind==2) skyworkUsers.insert(id);
+    else if (kind==3) skypeUsers.insert(id);
+    saveSoon();
+    if (!refresh.isActive()) refresh.start(50);
+}
+
+// The next contact to ask, or an empty string: the unknown first, then those who
+// may have changed the client. Others are asked when opened.
 QString Client::nextProbe() const
 {
-    for (auto it=peers.cbegin();it!=peers.cend();++it)
-        if (!it->groups.isEmpty() && canProbe(it.key())) return it.key();
-    return {};
+    QString known;
+    for (auto it=peers.cbegin();it!=peers.cend();++it) {
+        if (it->groups.isEmpty() || !canProbe(it.key())) continue;
+        if (unknownClient(it.key(),*it)) return it.key();
+        if (known.isEmpty()) known=it.key();
+    }
+    return known;
 }
 
 // The open conversation and the people found come first: a request takes 100.
@@ -881,6 +948,7 @@ void Client::handle(const sfb_event &e)
     case SFB_EV_BUDDY_STATUS: {
         const auto gone=[](int status){ return status==0 || status==10 || status==11; };
         const bool back=gone(peers[id].status) && !gone(int(e.n1));
+        if (gone(int(e.n1))) skypeStatus.remove(id);
         peers[id].status = int(e.n1); peers[id].lastActive=e.n2;
         if (back) resendReactions(id);
         peers[id].fields.remove("disabled");   // said again right after, if it still is

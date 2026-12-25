@@ -1484,6 +1484,24 @@ sfb_media_add_timeout_cb(struct sipe_core_private *sipe_private, gpointer data)
 	sfb_media_add_stop(sipe_private, data, TRUE, NULL);
 }
 
+struct sipe_media_call *
+sfb_media_conference_call(struct sipe_core_private *sipe_private,
+			  struct sip_session *session)
+{
+	GHashTableIter iter;
+	gpointer value;
+
+	if (!sipe_private->media_calls) return NULL;
+	g_hash_table_iter_init(&iter, sipe_private->media_calls);
+	while (g_hash_table_iter_next(&iter, NULL, &value)) {
+		struct sipe_media_call_private *call_private = value;
+		if (call_private->conference_session == session &&
+		    sipe_core_media_get_stream_by_id(SIPE_MEDIA_CALL, "audio"))
+			return SIPE_MEDIA_CALL;
+	}
+	return NULL;
+}
+
 /* The direct call is over, the conference takes its place. */
 static void
 sfb_media_followed(struct sipe_core_private *sipe_private,
@@ -1502,6 +1520,7 @@ sfb_media_followed(struct sipe_core_private *sipe_private,
 			SIPE_DEBUG_INFO("sfb_media_followed: the call with %s goes on in %s",
 					direct->public.with, SIPE_MEDIA_CALL->with);
 			sfb_backend_media_take_over(SIPE_MEDIA_CALL, &direct->public);
+			sfb_conf_mic_changed(sipe_private, session);
 			sfb_backend_media_wait(SIPE_MEDIA_CALL, FALSE);
 			break;
 		}
@@ -1609,6 +1628,7 @@ sfb_media_take_over(struct sipe_media_call_private *call_private)
 	/* First end the direct call: a client that is still in it would turn
 	 * the conference audio down as a second call. */
 	sfb_backend_media_take_over(SIPE_MEDIA_CALL, &direct->public);
+	sfb_conf_mic_changed(sipe_private, session);
 	sipe_backend_media_hangup(direct->public.backend_private, TRUE);
 
 	for (entry = people; entry; entry = entry->next)
@@ -1980,17 +2000,14 @@ sipe_core_media_initiate_call(struct sipe_core_public *sipe_public,
 }
 
 static void
-conference_audio_muted_cb(struct sipe_media_stream *stream, gboolean is_muted)
+conference_audio_muted_cb(struct sipe_media_stream *stream,
+			  SIPE_UNUSED_PARAMETER gboolean is_muted)
 {
 	struct sipe_media_call *call = stream->call;
+	struct sip_session *session = sfb_live_conference(SIPE_MEDIA_CALL_PRIVATE);
 
-	if (!SIPE_MEDIA_CALL_PRIVATE->conference_session) {
-		return;
-	}
-
-	sipe_conf_announce_audio_mute_state(SIPE_MEDIA_CALL_PRIVATE->sipe_private,
-					    SIPE_MEDIA_CALL_PRIVATE->conference_session,
-					    is_muted);
+	if (session)
+		sfb_conf_mic_changed(SIPE_MEDIA_CALL_PRIVATE->sipe_private, session);
 }
 
 void sipe_core_media_connect_conference(struct sipe_core_public *sipe_public,
@@ -2040,6 +2057,7 @@ void sipe_core_media_connect_conference(struct sipe_core_public *sipe_public,
 				sipe_media_call_new(sipe_private, av_uri, NULL,
 						    ice_version, 0);
 	call_private->conference_session = session;
+	sfb_conf_mic_reset(sipe_private, session);
 	SIPE_MEDIA_CALL->call_reject_cb = av_call_reject_cb;
 
 	stream = sipe_media_stream_add(SIPE_MEDIA_CALL, "audio",

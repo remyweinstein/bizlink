@@ -257,8 +257,8 @@ ApplicationWindow {
     // Set when the application quits (menu, tray, system logout), not by the close button.
     property bool quitting: false
     onClosing: function(close) {
-        // Settings → Window: the close button can keep BizLink running, minimized.
-        if (!quitting && !exitAfterLogout && biz.settings.closeAction === "minimize") {
+        // The close button keeps BizLink running, minimized, unless the settings say to quit.
+        if (!quitting && !exitAfterLogout && biz.settings.closeAction !== "quit") {
             close.accepted = false
             win.showMinimized()
             return

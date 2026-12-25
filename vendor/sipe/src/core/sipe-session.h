@@ -70,6 +70,13 @@ struct sip_session {
 	GHashTable *conf_unconfirmed_messages;
 	gchar *audio_video_entity;
 	guint audio_media_id;
+	/* SfbMac: our microphone as the server has it (see sfb_conf_mic_changed) */
+	gboolean sfb_mic_known;    /* we are in the roster with audio */
+	gboolean sfb_mic_told;     /* the roster has filters */
+	gboolean sfb_mic_blocked;  /* the last filter */
+	gboolean sfb_mic_pending;  /* asked to change, no answer yet... */
+	gboolean sfb_mic_sent;     /* ...to this */
+	gboolean sfb_mic_asked;    /* pressed again meanwhile */
 
 	/*
 	 * Media call related fields

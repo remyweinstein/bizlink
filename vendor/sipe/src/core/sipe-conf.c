@@ -56,6 +56,7 @@
 #include "sipe-im.h"
 #include "sipe-media.h"
 #include "sipe-nls.h"
+#include "sipe-schedule.h"
 #include "sipe-session.h"
 #include "sipe-subscriptions.h"
 #include "sipe-user.h"
@@ -731,10 +732,87 @@ sipe_conf_delete_user(struct sipe_core_private *sipe_private,
 		     session->focus_dialog->with, who);
 }
 
-void
-sipe_conf_announce_audio_mute_state(struct sipe_core_private *sipe_private,
-				    struct sip_session *session,
-				    gboolean is_muted)
+#ifdef HAVE_VV
+/*
+ * SfbMac: our microphone in the roster of a conference ([MS-CONFAV] 3.2.5.4, 4.3).
+ *
+ * The server keeps a filter for it: "block" is what the others see as a muted
+ * microphone, and nothing of ours is heard. We set it when the user presses the
+ * button; a presenter, or the rules of the meeting, may set it too, and then our
+ * microphone goes off here as well. It never goes on without the user.
+ *
+ * One request at a time: the roster repeats every change, and an echo of an older
+ * request is not to be taken for somebody else's.
+ */
+#define SFB_MIC_SECONDS 5
+
+static struct sip_session *
+sfb_mic_session(struct sipe_core_private *sipe_private, const gchar *callid)
+{
+	GSList *entry;
+	for (entry = sipe_private->sessions; callid && entry; entry = entry->next) {
+		struct sip_session *session = entry->data;
+		if (session->focus_dialog &&
+		    sipe_strequal(session->focus_dialog->callid, callid))
+			return session;
+	}
+	return NULL;
+}
+
+/* The request is answered. failed: the filter is still as it was. */
+static void
+sfb_mic_settled(struct sipe_core_private *sipe_private,
+		struct sip_session *session,
+		gboolean failed)
+{
+	struct sipe_media_call *call = sfb_media_conference_call(sipe_private, session);
+	gboolean asked = session->sfb_mic_asked;
+
+	session->sfb_mic_pending = session->sfb_mic_asked = FALSE;
+	if (!failed) session->sfb_mic_blocked = session->sfb_mic_sent;
+	SIPE_DEBUG_INFO("sfb_mic_settled: microphone %s%s",
+			session->sfb_mic_blocked ? "blocked" : "open",
+			failed ? ", the request has failed" : "");
+	if (asked)
+		sfb_conf_mic_changed(sipe_private, session);   /* pressed again meanwhile */
+	else if (call && session->sfb_mic_blocked && !sfb_backend_media_muted(call))
+		sfb_backend_media_mute(call, TRUE);   /* we may not speak: the button says so */
+}
+
+static void
+sfb_mic_timeout_cb(struct sipe_core_private *sipe_private, gpointer data)
+{
+	struct sip_session *session = sfb_mic_session(sipe_private, data);
+	/* a server that tells of no filters has done it, as far as we know */
+	if (session && session->sfb_mic_pending)
+		sfb_mic_settled(sipe_private, session, session->sfb_mic_told);
+}
+
+static gboolean
+sfb_mic_response(struct sipe_core_private *sipe_private,
+		 struct sipmsg *msg,
+		 SIPE_UNUSED_PARAMETER struct transaction *trans)
+{
+	struct sip_session *session = sfb_mic_session(sipe_private,
+						      sipmsg_find_call_id_header(msg));
+	gboolean failed = msg->response >= 300;
+
+	if (!failed && msg->bodylen) {
+		sipe_xml *xml = sipe_xml_parse(msg->body, msg->bodylen);
+		const gchar *code = sipe_xml_attribute(xml, "code");
+		failed = code && !sipe_strequal(code, "success") && !sipe_strequal(code, "pending");
+		sipe_xml_free(xml);
+	}
+	/* a success is seen in the roster */
+	if (failed && session && session->sfb_mic_pending)
+		sfb_mic_settled(sipe_private, session, TRUE);
+	return TRUE;
+}
+
+static void
+sfb_mic_send(struct sipe_core_private *sipe_private,
+	     struct sip_session *session,
+	     gboolean is_muted)
 {
 	// See [MS-CONFAV] 3.2.5.4 and 4.3
 	static const gchar CCCP_MODIFY_ENDPOINT_MEDIA[] =
@@ -752,13 +830,21 @@ sipe_conf_announce_audio_mute_state(struct sipe_core_private *sipe_private,
 				"</media-ingress-filter>"
 			"</ci:media>"
 		"</modifyEndpointMedia>";
+	gchar *mcu_uri, *self, *key;
 
-	gchar *mcu_uri = sipe_conf_build_uri(session->focus_dialog->with,
-					     "audio-video");
-	gchar *self = sip_uri_self(sipe_private);
+	if (!session->focus_dialog || !session->focus_dialog->is_established) return;
+
+	mcu_uri = sipe_conf_build_uri(session->focus_dialog->with, "audio-video");
+	self = sip_uri_self(sipe_private);
+	session->sfb_mic_pending = TRUE;
+	session->sfb_mic_sent = is_muted;
+	key = g_strdup_printf("<+sfb-mic><%s>", session->focus_dialog->callid);
+	sipe_schedule_seconds(sipe_private, key, g_strdup(session->focus_dialog->callid),
+			      SFB_MIC_SECONDS, sfb_mic_timeout_cb, g_free);
+	g_free(key);
 
 	cccp_request(sipe_private, "INFO", session->focus_dialog->with,
-		     session->focus_dialog, NULL,
+		     session->focus_dialog, sfb_mic_response,
 		     CCCP_MODIFY_ENDPOINT_MEDIA,
 		     mcu_uri, session->focus_dialog->with, self,
 		     session->audio_video_entity,
@@ -769,6 +855,38 @@ sipe_conf_announce_audio_mute_state(struct sipe_core_private *sipe_private,
 	g_free(mcu_uri);
 	g_free(self);
 }
+
+void
+sfb_conf_mic_changed(struct sipe_core_private *sipe_private,
+		     struct sip_session *session)
+{
+	struct sipe_media_call *call = sfb_media_conference_call(sipe_private, session);
+	gboolean muted;
+
+	/* before we are in the roster nothing can be said: see sfb_mic_of_roster() */
+	if (!call || !session->sfb_mic_known) return;
+	if (session->sfb_mic_pending) {
+		session->sfb_mic_asked = TRUE;
+		return;
+	}
+	muted = sfb_backend_media_muted(call);
+	if (muted != session->sfb_mic_blocked)
+		sfb_mic_send(sipe_private, session, muted);
+}
+
+void
+sfb_conf_mic_reset(struct sipe_core_private *sipe_private,
+		   struct sip_session *session)
+{
+	if (session->focus_dialog) {
+		gchar *key = g_strdup_printf("<+sfb-mic><%s>", session->focus_dialog->callid);
+		sipe_schedule_cancel(sipe_private, key);
+		g_free(key);
+	}
+	session->sfb_mic_known = session->sfb_mic_told = session->sfb_mic_blocked =
+		session->sfb_mic_pending = session->sfb_mic_asked = FALSE;
+}
+#endif
 
 /** Invite counterparty to join conference callback */
 static gboolean
@@ -1352,42 +1470,97 @@ process_incoming_invite_conf(struct sipe_core_private *sipe_private,
 
 #ifdef HAVE_VV
 
-static void
-process_conference_av_endpoint(const sipe_xml *endpoint,
-			       const gchar *user_uri,
-			       const gchar *self_uri,
-			       struct sip_session *session)
+/* SfbMac: "block" (with white space around it) or nothing; told: there is a filter */
+static gboolean
+sfb_media_is_blocked(const sipe_xml *media, gboolean *told)
 {
-	const sipe_xml *media;
-	const gchar *new_entity;
+	gchar *filter = sipe_xml_data(sipe_xml_child(media, "media-ingress-filter"));
+	gboolean blocked = filter && sipe_strequal(g_strstrip(filter), "block");
+	if (told) *told = filter != NULL;
+	g_free(filter);
+	return blocked;
+}
 
-	if (!sipe_strequal(user_uri, self_uri)) {
-		/* We are interested only in our own endpoint data. */
-		return;
-	}
+/* SfbMac: the device of an address, "epid:..." up to the next parameter, or NULL */
+static gchar *
+sfb_device_of(const gchar *uri)
+{
+	const gchar *epid = uri ? strstr(uri, "epid:") : NULL;
+	return epid ? g_strndup(epid, strcspn(epid, ";>")) : NULL;
+}
 
-	new_entity = sipe_xml_attribute(endpoint, "entity");
-	if (!sipe_strequal(session->audio_video_entity, new_entity)) {
-		g_free(session->audio_video_entity);
-		session->audio_video_entity = g_strdup(new_entity);
-	}
+/* SfbMac: ourselves in the roster: what the server knows of our microphone. The
+ * user may be there with another device too: that one is not ours to change. */
+static void
+sfb_mic_of_roster(struct sipe_core_private *sipe_private,
+		  struct sip_session *session,
+		  const sipe_xml *user)
+{
+	struct sipe_media_call *call = sfb_media_conference_call(sipe_private, session);
+	const sipe_xml *endpoint, *media, *ours = NULL, *audio = NULL;
+	const gchar *entity;
+	gchar *device;
+	gboolean blocked, told, changed;
+	guint found = 0, id;
 
-	session->audio_media_id = 0;
+	if (!call) return;
+	device = sfb_device_of(sipe_private->contact);
+	for (endpoint = sipe_xml_child(user, "endpoint"); endpoint; endpoint = sipe_xml_twin(endpoint)) {
+		gchar *status, *other;
+		gboolean connected;
 
-	media = sipe_xml_child(endpoint, "media");
-	for (; media; media = sipe_xml_twin(media)) {
-		gchar *type = sipe_xml_data(sipe_xml_child(media, "type"));
-
-		if (sipe_strequal(type, "audio")) {
-			session->audio_media_id =
-					sipe_xml_int_attribute(media, "id", 0);
-		}
-
-		g_free(type);
-
-		if (session->audio_media_id != 0) {
+		if (!sipe_strequal(sipe_xml_attribute(endpoint, "session-type"), "audio-video"))
+			continue;
+		status = sipe_xml_data(sipe_xml_child(endpoint, "status"));
+		connected = sipe_strequal(status, "connected");
+		g_free(status);
+		if (!connected) continue;
+		other = sfb_device_of(sipe_xml_attribute(endpoint, "endpoint-uri"));
+		if (!device || !other) {
+			ours = endpoint;
+			found++;
+		} else if (!g_ascii_strcasecmp(device, other)) {
+			ours = endpoint;
+			found = 1;
+			g_free(other);
 			break;
 		}
+		g_free(other);
+	}
+	g_free(device);
+	if (found != 1) return;
+
+	for (media = sipe_xml_child(ours, "media"); media && !audio; media = sipe_xml_twin(media)) {
+		gchar *type = sipe_xml_data(sipe_xml_child(media, "type"));
+		if (sipe_strequal(type, "audio")) audio = media;
+		g_free(type);
+	}
+	entity = sipe_xml_attribute(ours, "entity");
+	id = audio ? sipe_xml_int_attribute(audio, "id", 0) : 0;
+	if (!entity || !id) return;
+
+	if (!sipe_strequal(session->audio_video_entity, entity)) {
+		sfb_conf_mic_reset(sipe_private, session);
+		g_free(session->audio_video_entity);
+		session->audio_video_entity = g_strdup(entity);
+	}
+	session->audio_media_id = id;
+
+	blocked = sfb_media_is_blocked(audio, &told);
+	if (!told && session->sfb_mic_known) return;
+	changed = !session->sfb_mic_known || blocked != session->sfb_mic_blocked;
+	session->sfb_mic_known = TRUE;
+	session->sfb_mic_told = session->sfb_mic_told || told;
+	session->sfb_mic_blocked = blocked;
+
+	if (session->sfb_mic_pending) {
+		if (blocked == session->sfb_mic_sent) sfb_mic_settled(sipe_private, session, FALSE);
+	} else if (changed && blocked && !sfb_backend_media_muted(call)) {
+		SIPE_DEBUG_INFO_NOFORMAT("sfb_mic_of_roster: our microphone was turned off in the meeting");
+		sfb_backend_media_mute(call, FALSE);
+	} else if (changed) {
+		/* turned off before we were there, or turned on by somebody else: it stays off */
+		sfb_conf_mic_changed(sipe_private, session);
 	}
 }
 
@@ -1506,11 +1679,13 @@ sfb_conf_screen_of_user(struct sipe_backend_chat_session *bs,
 /* SfbMac: everybody in the meeting; the chat's list has only those with the chat.
  * The ids are the media sources ([MS-RTP]: the CSRCs of what the server sends), 0 = none. */
 void sfb_conf_attendee(struct sipe_backend_chat_session *bs, const gchar *who, const gchar *name,
-		       gboolean present, gboolean audio, gboolean camera,
+		       gboolean present, gboolean audio, gboolean camera, gboolean muted,
 		       guint32 audio_id, guint32 video_id);
 
+/* speaks: a microphone that is not turned off. The filter comes first, the status
+ * follows when the call is negotiated again ([MS-CONFAV] 4.3). */
 static void
-sfb_conf_media_of_endpoint(const sipe_xml *endpoint, gboolean *camera,
+sfb_conf_media_of_endpoint(const sipe_xml *endpoint, gboolean *camera, gboolean *speaks,
 			   guint32 *audio_id, guint32 *video_id)
 {
 	const sipe_xml *media;
@@ -1523,6 +1698,12 @@ sfb_conf_media_of_endpoint(const sipe_xml *endpoint, gboolean *camera,
 
 		if (sipe_strequal(type, "audio")) {
 			*audio_id = id;
+#ifdef HAVE_VV
+			if (!sfb_media_is_blocked(media, NULL) && !sipe_strequal(status, "recvonly"))
+				*speaks = TRUE;
+#else
+			*speaks = TRUE;
+#endif
 		} else if (sipe_strequal(type, "video")) {
 			*video_id = id;
 			*camera = sipe_strequal(status, "sendrecv") || sipe_strequal(status, "sendonly");
@@ -1539,7 +1720,7 @@ sfb_conf_attendee_of_user(struct sipe_backend_chat_session *bs, const sipe_xml *
 	const gchar *uri = sipe_xml_attribute(user, "entity");
 	const gchar *state = sipe_xml_attribute(user, "state");
 	const sipe_xml *endpoint;
-	gboolean present = FALSE, audio = FALSE, audio_told = FALSE, camera = FALSE;
+	gboolean present = FALSE, audio = FALSE, audio_told = FALSE, camera = FALSE, speaks = FALSE;
 	guint32 audio_id = 0, video_id = 0;
 	gchar *name;
 
@@ -1555,7 +1736,7 @@ sfb_conf_attendee_of_user(struct sipe_backend_chat_session *bs, const sipe_xml *
 		if (sipe_strequal(sipe_xml_attribute(endpoint, "session-type"), "audio-video")) {
 			audio_told = TRUE;
 			audio = audio || connected;
-			if (connected) sfb_conf_media_of_endpoint(endpoint, &camera, &audio_id, &video_id);
+			if (connected) sfb_conf_media_of_endpoint(endpoint, &camera, &speaks, &audio_id, &video_id);
 		}
 		present = present || connected;
 	}
@@ -1563,7 +1744,8 @@ sfb_conf_attendee_of_user(struct sipe_backend_chat_session *bs, const sipe_xml *
 	if (sipe_strequal(state, "partial") && !(audio_told && present)) return;
 
 	name = sipe_xml_data(sipe_xml_child(user, "display-text"));
-	sfb_conf_attendee(bs, uri, name, present, audio, camera, audio_id, video_id);
+	sfb_conf_attendee(bs, uri, name, present, audio, camera,
+			  audio_id && !speaks, audio_id, video_id);
 	g_free(name);
 }
 
@@ -1670,7 +1852,7 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 #endif
 	if (sipe_strequal(sipe_xml_attribute(xn_conference_info, "state"), "full"))
 		sfb_conf_attendee(session->chat_session->backend, NULL, NULL,
-				  FALSE, FALSE, FALSE, 0, 0);
+				  FALSE, FALSE, FALSE, FALSE, 0, 0);
 	/* users */
 	for (node = sipe_xml_child(xn_conference_info, "users/user"); node; node = sipe_xml_twin(node)) {
 		const gchar *user_uri = sipe_xml_attribute(node, "entity");
@@ -1718,10 +1900,6 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 #ifdef HAVE_VV
 					if (!session->is_call)
 						audio_was_added = TRUE;
-					process_conference_av_endpoint(endpoint,
-								       user_uri,
-								       self,
-								       session);
 #endif
 				} else if (sipe_strequal("applicationsharing", session_type)) {
 #ifdef HAVE_APPSHARE
@@ -1733,6 +1911,10 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 #endif
 				}
 			}
+#ifdef HAVE_VV
+			if (user_uri && !g_ascii_strcasecmp(user_uri, self))
+				sfb_mic_of_roster(sipe_private, session, node);
+#endif
 			if (!is_in_im_mcu) {
 				if (sipe_backend_chat_find(session->chat_session->backend, user_uri)) {
 					sipe_backend_chat_remove(session->chat_session->backend,

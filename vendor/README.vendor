@@ -140,6 +140,12 @@ Qt desktop:
   the client, not only those with the chat, whether they have the audio and a camera, and their
   media-source-id: the server puts it into the CSRC list of its RTP ([MS-RTP] 2.2.1), the first one is the
   dominant speaker (sfb-media.c).
+- src/core/sipe-conf.c (SfbMac): microphones in a conference ([MS-CONFAV] 3.2.5.4, 4.3). media-ingress-filter
+  "block" in the roster is a muted one, a=recvonly in its status too. Ours is told with modifyEndpointMedia,
+  one request at a time (sfb_conf_mic_changed()), and only when it differs from the filter; a filter set by
+  somebody else, or a refusal to unblock, turns our microphone off here, and nobody but the user turns it on.
+  Only our own device is changed, by the epid of its endpoint-uri. This replaces
+  sipe_conf_announce_audio_mute_state(). Checked with a fake server only (scripts/test_add_person.py microphone).
 - src/core/sipe-media.c (SfbMac): video offered to a conference is RTP/SAVP at once when the policy requires
   encryption, with mst-mode=NI-TC, as Skype for Business offers it: the A/V MCU answered the former offer with
   port 0. Not checked with a real MCU yet. sfb_core_media_video_direction(): a=recvonly while our camera is off.

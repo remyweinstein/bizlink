@@ -193,7 +193,7 @@ private:
         QSet<QString> members;
         QVariantMap memberNames;   // as the meeting told them: most are not contacts
         // Who is in the meeting now: more than its chat has, some come by phone.
-        struct Attendee { QString name; bool audio = false, camera = false; quint32 audioId = 0, videoId = 0; };
+        struct Attendee { QString name; bool audio = false, camera = false; quint32 audioId = 0, videoId = 0; bool muted = false; };
         QMap<QString, Attendee> attendees;
         void *chat = nullptr;
         bool multi = false, meeting = false, typing = false;
@@ -209,11 +209,17 @@ private:
     QSet<QString> bizlinkUsers;
     // The same for SkyWork Business, another client with its own badge.
     QSet<QString> skyworkUsers;
-    // And for the Microsoft client. They are still asked: people do move to BizLink.
+    // And for the Microsoft client.
     QSet<QString> skypeUsers;
     bool unknownClient(const QString &id, const Person &p) const;
     // Asked for their client in this session (once each).
     QSet<QString> probed;
+    // Those whose client named itself since they were asked, those who did not answer, and those
+    // whose status looks like Skype on a computer, which never answers: the last two
+    // together outweigh the client seen before.
+    QSet<QString> answered, silent, skypeStatus;
+    void setClientOf(const QString &id, int kind);
+    void probeUnanswered(const QString &id);
     bool canProbe(const QString &id) const;
     void probe(const QString &id);
     QString nextProbe() const;
@@ -335,6 +341,7 @@ private:
     void append(const QString &id, QString text, bool mine, QString time = {}, QString receipt = {}, QVariantMap fields = {});
     QVariantMap info(const QString &id, const Person &p) const;
     QVariantList attendees(const Person &p) const;
+    QString othersTitle(const Person &room) const;
     QStringList memberTitles(const Person &room) const;
     static void event(void *, const sfb_event *);
     void handle(const sfb_event &);

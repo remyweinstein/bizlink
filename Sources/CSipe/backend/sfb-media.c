@@ -2906,10 +2906,40 @@ void sfb_backend_media_adding(struct sipe_media_call *call, gboolean adding)
 #endif
 }
 
-/* the conference takes the direct call over: a muted microphone stays muted */
+static void set_muted(struct sipe_backend_media *m, gboolean muted)
+{
+	m->muted = muted;
+	for (GList *l = m->streams; l; l = l->next) {
+		struct sipe_backend_media_stream *s = l->data;
+		if (s->rtp) {
+			g_mutex_lock(&s->rtp->lock);
+			sfb_audio_set_muted(s->rtp->audio, muted);
+			g_mutex_unlock(&s->rtp->lock);
+		}
+	}
+}
+
+gboolean sfb_backend_media_muted(struct sipe_media_call *call)
+{
+	return call->backend_private && call->backend_private->muted;
+}
+
+void sfb_backend_media_mute(struct sipe_media_call *call, gboolean refused)
+{
+	struct sipe_backend_media *m = call->backend_private;
+	if (!m || m->ending) return;
+	set_muted(m, TRUE);
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(m->client, SFB_EV_CALL_MUTED, m->with, NULL, NULL, NULL, refused, 0, call);
+#else
+	(void) refused;
+#endif
+}
+
+/* the conference takes the direct call over: a microphone muted in either stays muted */
 void sfb_backend_media_take_over(struct sipe_media_call *conference, struct sipe_media_call *direct)
 {
-	conference->backend_private->muted = direct->backend_private->muted;
+	if (direct->backend_private->muted) set_muted(conference->backend_private, TRUE);
 }
 
 void sfb_backend_media_wait(struct sipe_media_call *call, gboolean waits)
@@ -3002,16 +3032,10 @@ void sfb_call_mute(sfb_client *c, void *call, bool muted)
 	dispatch_async(sfb_queue(), ^{
 		struct sipe_media_call *mc = call;
 		if (!c->valid || !media_alive(c, mc)) return;
-		struct sipe_backend_media *m = mc->backend_private;
-		m->muted = muted;
-		for (GList *l = m->streams; l; l = l->next) {
-			struct sipe_backend_media_stream *s = l->data;
-			if (s->rtp) {
-				g_mutex_lock(&s->rtp->lock);
-				sfb_audio_set_muted(s->rtp->audio, muted);
-				g_mutex_unlock(&s->rtp->lock);
-			}
-		}
+		set_muted(mc->backend_private, muted);
+		/* the others in a conference see it */
+		struct sipe_media_stream *stream = sipe_core_media_get_stream_by_id(mc, "audio");
+		if (stream && stream->mute_cb) stream->mute_cb(stream, muted);
 	});
 }
 

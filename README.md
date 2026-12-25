@@ -46,7 +46,7 @@ affiliated with Microsoft.
 - Notifications, unread count on the Dock icon and a mark on it while the
   connection is lost (macOS); a grey tray icon on Windows and Linux
 - Your own sounds for new messages and incoming calls
-- The close button quits or keeps BizLink running, minimized
+- The close button keeps BizLink running, minimized, or quits it if set so
 - Light and dark appearance, colour themes and wallpapers behind the whole
   window, with see-through panels over them
 - Checking for and installing updates from GitHub releases

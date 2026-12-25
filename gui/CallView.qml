@@ -178,6 +178,8 @@ Item {
                                 readonly property bool speaking:callView.isSpeaking(modelData)
                                 readonly property bool filmed:callView.cameraShown && modelData.uri===callView.cameraUri
                                                                || callView.ownShown && index===callView.ownIndex
+                                // our own button is quicker than the server
+                                readonly property bool muted:!!modelData.audio && !!(modelData.me?callView.call.muted:modelData.muted)
                                 objectName:"tile:"+modelData.uri
                                 x:conference.tileX(index); y:conference.tileY(index)
                                 width:conference.tileWidth; height:conference.tileHeight
@@ -202,11 +204,17 @@ Item {
                                 }
                                 Rectangle {
                                     x:6; y:6
-                                    width:Math.min(tileName.implicitWidth+14,tile.width-12); height:20
+                                    width:Math.min(tileName.implicitWidth+tileName.anchors.leftMargin+7,tile.width-12); height:20
                                     radius:5; color:"#99303030"
+                                    Glyph {
+                                        objectName:"muted:"+tile.modelData.uri
+                                        x:5; width:14; anchors.verticalCenter:parent.verticalCenter
+                                        visible:tile.muted
+                                        name:"muted"; tint:"white"
+                                    }
                                     Caption {
                                         id:tileName
-                                        anchors.fill:parent; anchors.leftMargin:7; anchors.rightMargin:7
+                                        anchors.fill:parent; anchors.leftMargin:tile.muted?23:7; anchors.rightMargin:7
                                         verticalAlignment:Text.AlignVCenter
                                         font.pixelSize:12; color:"white"
                                         text:(tile.modelData.title || "")+(tile.modelData.audio?"":" · "+qsTr("without sound"))

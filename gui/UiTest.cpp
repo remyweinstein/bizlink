@@ -454,7 +454,7 @@ private Q_SLOTS:
         const auto rows=client.callHistory();
         QCOMPARE(rows.size(),2);
         const auto first=rows.at(0).toMap();
-        QCOMPARE(first.value("title").toString(),QString("Аудиоконференция"));
+        QCOMPARE(first.value("title").toString(),QString("Собрание"));
         QVERIFY(first.value("audioConference").toBool());
         QCOMPARE(first.value("uri").toString(),conference);
         QCOMPARE(first.value("start").toInt(),123);
@@ -463,7 +463,7 @@ private Q_SLOTS:
         QVERIFY(!second.value("audioConference").toBool());
 
         client.append(conference,"Исходящий звонок",false,{},"notice");
-        QCOMPARE(client.personFor(conference).value("title").toString(),QString("Аудиоконференция"));
+        QCOMPARE(client.personFor(conference).value("title").toString(),QString("Собрание"));
         const auto focus=("conf:sip:"+user+";gruu;opaque=app:conf:focus:id:ABC").toUtf8();
         auto *room=reinterpret_cast<void *>(1);
         client.handleExtra({SFB_EV_CHAT_OPEN,"Собрание",nullptr,focus.constData(),nullptr,2,0,room});
@@ -520,19 +520,77 @@ private Q_SLOTS:
             client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #2",nullptr,focus.constData(),nullptr,2,0,chat});
             if (!audioFirst) call(SFB_CALL_OUTGOING);
             QCOMPARE(client.people().size(),1);
-            QCOMPARE(client.people().first().toMap().value("title").toString(),QString("Собрание"));
+            QCOMPARE(client.people().first().toMap().value("title").toString(),QString("Нет других участников"));
+            QCOMPARE(client.people().first().toMap().value("preview").toString(),QString("Собрание"));
             QCOMPARE(client.selected(),QString("chat:7"));
             QCOMPARE(client.messagesFor("chat:7").size(),1);
             QCOMPARE(client.calls.first().value("chat").toString(),QString("chat:7"));
+            const auto audioTitle=[&] { return client.personFor(QString::fromUtf8(audio.mid(4))).value("title").toString(); };
+            QCOMPARE(audioTitle(),QString("Нет других участников"));   // the call goes by the meeting's name
+            client.peers["anna@example.org"].name="Анна Белова";
+            client.handleExtra({SFB_EV_CHAT_MEMBER,"sip:anna@example.org",nullptr,nullptr,nullptr,1,0,chat});
+            QCOMPARE(audioTitle(),QString("Анна Белова"));
             if (answered) call(SFB_CALL_ACTIVE);
             call(SFB_CALL_ENDED);
             QCOMPARE(client.people().size(),1);
+            QCOMPARE(client.callHistory().first().toMap().value("title").toString(),QString("Анна Белова"));
             QVERIFY(client.messagesFor("chat:7").last().toMap()["text"].toString()
                     .startsWith(answered?"Call ended":"The call did not take place"));
             QCOMPARE(client.recentCalls.size(),1);
             QCOMPARE(client.recentCalls.first().toMap().value("uri").toString(),QString::fromUtf8(audio.mid(4)).toLower());
         }
 #endif
+    }
+
+    void meetingRowIsNamedAfterPeople()
+    {
+        Client client;
+        client.user="me@example.org";
+        client.peers["anna@example.org"].name="Анна Белова";
+        auto *chat=reinterpret_cast<void *>(7);
+        const auto row=[&](const char *key) { return client.personFor("chat:7").value(key).toString(); };
+        const auto there=[&](const char *uri,const char *name,int in) {
+            client.handleExtra({SFB_EV_CHAT_ATTENDEE,uri,name,nullptr,nullptr,in,0,chat});
+        };
+        client.handleExtra({SFB_EV_CHAT_OPEN,"",nullptr,"sip:owner@example.org;gruu;opaque=app:conf:focus:id:ROW2",nullptr,2,0,chat});
+        there("sip:me@example.org","Я",1);
+        QCOMPARE(row("title"),QString("Нет других участников"));
+        QCOMPARE(row("preview"),QString("Собрание"));
+        there("sip:oleg@example.org","Олег Громов",1);
+        there("sip:anna@example.org","A. Belova",1);
+        QCOMPARE(row("title"),QString("Анна Белова, Олег Громов"));
+        client.append("chat:7","Всем привет",false,{},"ok");
+        client.append("chat:7","Call ended",false,{},"notice");
+        QCOMPARE(row("preview"),QString("Всем привет"));
+        client.handleExtra({SFB_EV_CHAT_CLOSED,nullptr,nullptr,nullptr,nullptr,0,0,chat});
+        QCOMPARE(row("title"),QString("Анна Белова, Олег Громов"));   // who was there is remembered
+        client.handleExtra({SFB_EV_CHAT_TOPIC,"Планёрка",nullptr,nullptr,nullptr,0,0,chat});
+        QCOMPARE(row("title"),QString("Планёрка"));
+    }
+
+    void groupChatIsNamedAfterPeople()
+    {
+        Client client;
+        client.user="me@example.org";
+        client.peers["anna@example.org"].name="Анна Белова";
+        client.peers["oleg@example.org"].name="Олег Громов";
+        auto *chat=reinterpret_cast<void *>(7);
+        const auto title=[&] { return client.personFor("chat:7").value("title").toString(); };
+        const auto member=[&](const char *uri,int in) {
+            client.handleExtra({SFB_EV_CHAT_MEMBER,uri,nullptr,nullptr,nullptr,in,0,chat});
+        };
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #3",nullptr,"id",nullptr,1,0,chat});
+        member("sip:me@example.org",1);
+        QCOMPARE(title(),QString("Нет других участников"));
+        member("sip:anna@example.org",1);
+        member("sip:oleg@example.org",1);
+        QCOMPARE(title(),QString("Анна Белова, Олег Громов"));
+        member("sip:oleg@example.org",0);
+        QCOMPARE(title(),QString("Анна Белова"));
+        member("sip:anna@example.org",0);
+        QCOMPARE(title(),QString("Анна Белова, Олег Громов"));   // all left: those who were there
+        client.handleExtra({SFB_EV_CHAT_TOPIC,"Отдел продаж",nullptr,nullptr,nullptr,0,0,chat});
+        QCOMPARE(title(),QString("Отдел продаж"));
     }
 
     void meetingTellsWhoIsThere()
@@ -561,8 +619,11 @@ private Q_SLOTS:
                             SFB_ATTENDEE_THERE|SFB_ATTENDEE_AUDIO|SFB_ATTENDEE_CAMERA,(qint64(5)<<32)|6,chat});
         const auto anna=client.personFor("chat:7").value("attendees").toList().first().toMap();
         QVERIFY(anna["audio"].toBool() && anna["camera"].toBool());
+        QVERIFY(!anna["muted"].toBool());
         QCOMPARE(anna["audioId"].toUInt(),5u);
         QCOMPARE(anna["videoId"].toUInt(),6u);
+        told("sip:anna@example.org","A. Belova",SFB_ATTENDEE_THERE|SFB_ATTENDEE_AUDIO|SFB_ATTENDEE_MUTED,0);
+        QVERIFY(client.personFor("chat:7").value("attendees").toList().first().toMap()["muted"].toBool());
         told("sip:anna@example.org",nullptr,0,0);
         QCOMPARE(titles(),QStringList({"Телефон","Аааа"}));
         told(nullptr,nullptr,0,0);
@@ -622,7 +683,7 @@ private Q_SLOTS:
         QCOMPARE(client.recentCalls.at(0).toMap().value("uri").toString(),person);
         // The next call is not tied to that conversation any more.
         QVERIFY(client.callRooms.isEmpty());
-        // Only one new row in the chats: the conversation, no "Аудиоконференция" thread.
+        // Only one new row in the chats: the conversation, no thread of its audio.
         const QString audioThread=QString::fromUtf8(audio).mid(4).toLower();
         QVERIFY(!client.peers.contains(audioThread) || client.peers[audioThread].items.isEmpty());
         int rows=0;
@@ -1196,17 +1257,61 @@ private Q_SLOTS:
         client.handle(status);
         QVERIFY(client.probing.isActive());
         QCOMPARE(client.nextProbe(),id);
-        client.bizlinkUsers={id};
-        QCOMPARE(client.nextProbe(),QString());
-        client.bizlinkUsers.clear();
-        client.skyworkUsers={id};
-        QCOMPARE(client.nextProbe(),QString());
-        client.skyworkUsers.clear();
-        client.skypeUsers={id};                   // may have moved to BizLink since
-        QCOMPARE(client.nextProbe(),id);
-        client.skypeUsers.clear();
+        for (auto *known:{&client.bizlinkUsers,&client.skyworkUsers,&client.skypeUsers}) {
+            *known={id};                          // may have changed it since
+            QCOMPARE(client.nextProbe(),id);
+            client.peers["yan@example.org"].status=1;
+            client.peers["yan@example.org"].groups={"Team"};
+            QCOMPARE(client.nextProbe(),QString("yan@example.org"));   // the unknown go first
+            client.peers.remove("yan@example.org");
+            known->clear();
+        }
         client.probed.insert(id);
         QCOMPARE(client.nextProbe(),QString());
+        // BizLink is silent now, and the status is of Skype on a computer: moved to Skype.
+        const auto mode=client.mode;
+        client.mode="online";
+        const auto says=[&](int kind,int guess) { agent.n1=kind; agent.n2=guess; client.handle(agent); };
+        says(1,0);
+        client.answered.clear();                  // as probe() does
+        says(3,1);
+        QVERIFY(badge());                         // no answer yet, but there may be one
+        client.probeUnanswered(id);
+        QVERIFY(skype() && !badge());
+        says(1,0);                                // a late answer
+        QVERIFY(badge());
+        client.probeUnanswered(id);               // it did answer
+        QVERIFY(badge());
+        client.answered.clear();
+        status.n1=11;                             // the status of Skype is gone with it
+        client.handle(status);
+        status.n1=1;
+        client.handle(status);
+        client.probeUnanswered(id);
+        QVERIFY(badge());                         // silence alone tells nothing
+        says(3,1);
+        QVERIFY(skype());                         // the status came after the silence
+        client.probeUnanswered(id);
+        client.mode="retry";
+        client.probeUnanswered(id);
+        QVERIFY(!client.probed.contains(id));     // asked again when the connection is back
+        client.mode=mode;
+        client.probed.insert(id);
+        says(0,0);
+        // The search for the next one is quick in a long list.
+        const auto before=client.peers;
+        for (int i=0;i<5000;++i) {
+            const auto who=QString("p%1@example.org").arg(i);
+            client.peers[who].status=1;
+            client.peers[who].groups={"Team"};
+            client.probed.insert(who);
+        }
+        QElapsedTimer spent;
+        spent.start();
+        for (int i=0;i<10;++i) QCOMPARE(client.nextProbe(),QString());
+        qInfo("nextProbe, 5000 contacts: %.2f ms",spent.nsecsElapsed()/1e7);
+        QVERIFY(spent.elapsed()<1000);
+        client.peers=before;
         // People outside the contact list are asked for their status; contacts tell it themselves.
         QVERIFY(!client.strangers().contains(id));
         client.peers["zoe@example.org"].status=0;
@@ -1505,6 +1610,10 @@ private Q_SLOTS:
         QVERIFY(wav.open(QIODevice::WriteOnly) && wav.write(QByteArray(64044,'\0'))==64044);
         wav.close();
         told(file,1,nullptr,mcu);
+        // Turned off by somebody in the meeting.
+        client.calls["2"].remove("muted");
+        client.handleMedia({SFB_EV_CALL_MUTED,audio.constData(),nullptr,nullptr,nullptr,0,0,mcu});
+        QVERIFY(client.calls["2"]["muted"].toBool());
         const auto speaks=[&](int source) { client.handleMedia({SFB_EV_CALL_SPEAKER,audio.constData(),nullptr,nullptr,nullptr,0,source,mcu}); };
         speaks(7); speaks(0); speaks(9);
         QCOMPARE(client.calls["2"]["voices"].toList().size(),3);
@@ -2952,7 +3061,7 @@ private Q_SLOTS:
         client.calls["held"]["uri"]=conference;
         client.peers[conference].order=1;
         Q_EMIT client.peopleChanged();
-        QTRY_VERIFY(barTitle().startsWith("Аудиоконференция"));
+        QTRY_VERIFY(barTitle().startsWith("Собрание"));
         client.calls["demo"]["person"]="anna@example.org";
         Q_EMIT client.peopleChanged();
         QTRY_VERIFY(barTitle().startsWith(client.peers["anna@example.org"].name));
@@ -2986,6 +3095,18 @@ private Q_SLOTS:
             const auto framed=[&](const QString &who) { return callItem("speaking:"+who)->isVisible(); };
             QCOMPARE(callItem("tile:"+anna)->size(),callItem("tile:"+guest)->size());
             QVERIFY(!framed(anna) && !framed(guest) && !framed(client.user));
+            // A microphone that is off is seen; ours by our own button.
+            const auto off=[&](const QString &who) { return callItem("muted:"+who)->isVisible(); };
+            QVERIFY(!off(anna) && !off(guest) && !off(client.user));
+            room.attendees["anna@example.org"].muted=true;
+            client.calls["demo"]["muted"]=true;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(off(anna) && !off(guest) && off(client.user));
+            shot("call-attendees-muted.png");
+            room.attendees["anna@example.org"].muted=false;
+            client.calls["demo"].remove("muted");
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!off(anna) && !off(client.user));
             speaks(4);
             QTRY_VERIFY(framed(guest) && !framed(anna));
             shot("call-attendees.png");
@@ -3645,8 +3766,10 @@ private Q_SLOTS:
             QVERIFY(item("downloadFolder")->property("text").toString().endsWith("/BizLink"));
             QCOMPARE(item("notifySoundChoice")->property("text").toString(),QString("Системный звук  ▾"));
             QCOMPARE(item("ringtoneChoice")->property("text").toString(),QString("Классический  ▾"));
-            QVERIFY(item("closeAction_quit")->property("checked").toBool());
-            client.setting("closeAction","minimize");
+            QVERIFY(item("closeAction_minimize")->property("checked").toBool());
+            client.setting("closeAction","quit");
+            QTRY_VERIFY(item("closeAction_quit")->property("checked").toBool());
+            client.setting("closeAction","");
             QTRY_VERIFY(item("closeAction_minimize")->property("checked").toBool());
             // The protocol log is switched here, not on the sign-in screen.
             auto protocolLog=item("protocolLog");
