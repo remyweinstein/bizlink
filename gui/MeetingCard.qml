@@ -1,13 +1,17 @@
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Layouts
 
-ColumnLayout {
+Flickable {
     id:meeting
     objectName:"meetingCard"
     readonly property var event:page.eventInfo
     readonly property var details:biz.data.invitation||({})
-    spacing:0
+    readonly property int inset:width<550?18:32
+    // As on the contact card: the header stays in place, a long title folds into one line.
+    readonly property real whole:header.full+body.height+48
+    clip:true; contentWidth:width; contentHeight:!title.foldable || whole<=height?whole:Math.max(whole,height+title.foldable)
+    ScrollBar.vertical:ScrollBar { topPadding:header.full-title.foldable }
+    Connections { target:page; function onMeetingIdChanged(){ meeting.contentY=0 } }
     function timeLabel() {
         if (!event.start) return ""
         let d=new Date(event.start*1000)
@@ -15,62 +19,92 @@ ColumnLayout {
         if (event.allDay) return qsTr("%1, all day").arg(day)
         return (d.toDateString()===new Date().toDateString()?"":day+", ")+Qt.formatTime(d,"hh:mm")+" – "+Qt.formatTime(new Date(event.end*1000),"hh:mm")
     }
-    Rectangle {
-        Layout.fillWidth:true; implicitHeight:header.y+header.height+24
-        color:"transparent"
+    property int ticks:0
+    Timer { interval:5000; repeat:true; running:meeting.visible; onTriggered:++meeting.ticks }
+    // What goes on with the meeting now: the text and the colour of its mark.
+    function stage() {
+        ticks   // read, so the text goes on by itself
+        if (!event.start) return ["","transparent"]
+        const now=Date.now()/1000, left=event.start-now
+        if (event.cancelled) return [qsTr("The meeting is cancelled"),"#ff6b6b"]
+        if (now>=event.end) return [qsTr("The meeting has ended"),"#a8a8ad"]
+        if (left<=0) return [qsTr("The meeting is in progress"),"#34c759"]
+        const midnight=time=>{ let d=new Date(time*1000); return Date.UTC(d.getFullYear(),d.getMonth(),d.getDate()) }
+        const min=Math.ceil(left/60), days=Math.round((midnight(event.start)-midnight(now))/86400000)
+        const soon=min<=15?"#ffb800":"#5aa9ff"
+        if (days>0 && (event.allDay || min>=1440)) return [qsTr("Starts in %n day(s)","",days),soon]
+        return [min<60?qsTr("Starts in %n minute(s)","",min):qsTr("Starts in %n hour(s)","",Math.floor(min/60)),soon]
+    }
+    Item {
+        id:header; objectName:"meetingHeader"; y:meeting.contentY; width:meeting.width; height:full-title.folded
+        readonly property real full:title.y+title.full+6+info.height+(buttons.visible?18+buttons.height:0)+24
+        CardBand { anchors.fill:parent }
+        FoldingText {
+            id:title; name:"meetingTitle"; x:meeting.inset; y:24; width:parent.width-2*x
+            text:meeting.event.title||""; pixelSize:28; strikeout:!!meeting.event.cancelled; scrolled:meeting.contentY
+        }
         Column {
-            id:header; x:24; y:24; width:parent.width-48; spacing:6
-            Caption { text:meeting.timeLabel(); font.bold:true }
-            Caption { text:meeting.event.title||""; width:parent.width; font.pixelSize:26; font.strikeout:!!meeting.event.cancelled; wrapMode:Text.Wrap; maximumLineCount:3 }
-            Caption { text:qsTr("The meeting is cancelled"); color:"#e64444"; visible:!!meeting.event.cancelled }
-            Caption { text:meeting.event.location||""; color:win.sub; width:parent.width; visible:!!text }
-            Caption { text:qsTr("Organizer: %1").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:win.sub; width:parent.width }
+            id:info; x:title.x; y:title.y+title.height+6; width:title.width; spacing:6
+            Caption { text:meeting.timeLabel(); color:"white"; width:parent.width; font.pixelSize:14; font.weight:Font.Medium }
             Row {
-                visible:!!meeting.event.link && !meeting.event.cancelled
-                topPadding:6; spacing:10
-                ActionButton { primary:true; text:qsTr("Join"); onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
-                ActionButton { text:qsTr("Without audio"); visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
-                ActionButton { objectName:"copyEventLink"; text:page.copiedLink===meeting.event.link?qsTr("Copied"):qsTr("Copy the link"); onClicked:page.copyLink(meeting.event.link) }
+                spacing:8
+                readonly property var now:meeting.stage()
+                Rectangle { width:10; height:10; radius:5; color:parent.now[1]; anchors.verticalCenter:parent.verticalCenter }
+                Caption { objectName:"meetingStatus"; text:parent.now[0]; color:"white"; font.weight:Font.Medium }
+            }
+            Caption { text:meeting.event.location||""; color:"#bfffffff"; width:parent.width; visible:!!text }
+            Caption { text:qsTr("Organizer: %1").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:"#bfffffff"; width:parent.width }
+        }
+        Flow {
+            id:buttons; x:title.x; y:info.y+info.height+18; width:title.width; spacing:10
+            visible:!!meeting.event.link && !meeting.event.cancelled
+            HeaderButton { objectName:"joinEvent"; primary:true; glyph:biz.data.media?"call":"chat"; text:qsTr("Join"); onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
+            HeaderButton { glyph:"muted"; text:qsTr("Without audio"); visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
+            HeaderButton {
+                objectName:"copyEventLink"
+                readonly property bool copied:page.copiedLink===meeting.event.link
+                glyph:copied?"tick":"link"; text:copied?qsTr("Copied"):qsTr("Copy the link"); onClicked:page.copyLink(meeting.event.link)
             }
         }
     }
-    Rectangle { Layout.fillWidth:true; Layout.leftMargin:16; Layout.rightMargin:Layout.leftMargin; height:1; color:win.line }
-    Flickable {
-        id:view; Layout.fillWidth:true; Layout.fillHeight:true; clip:true; contentWidth:width; contentHeight:body.height+48
-        ScrollBar.vertical:ScrollBar {}
-        Connections { target:page; function onMeetingIdChanged(){ view.contentY=0 } }
-        Column {
-            id:body; x:24; y:24; width:Math.min(720,parent.width-48); spacing:18
-            BusyIndicator { width:20; height:20; visible:running; running:!!meeting.details.loading }
-            TextEdit {
-                font.letterSpacing: win.font.letterSpacing
-                visible:!meeting.details.loading && (!!text || !biz.invitationPictures.length); width:parent.width; font.pixelSize:13
-                text:meeting.details.error||meeting.details.description||(biz.invitationPictures.length?"":qsTr("No description"))
-                readOnly:true; textFormat:TextEdit.PlainText; selectByMouse:true; wrapMode:TextEdit.Wrap
-                color:meeting.details.error?win.sub:win.ink
-            }
-            Repeater {
-                model:biz.invitationPictures
-                Image {
-                    objectName:"invitationPicture"+index
-                    source:modelData; width:Math.min(implicitWidth,body.width)
-                    height:implicitWidth?width*implicitHeight/implicitWidth:0
-                    smooth:true; mipmap:true
-                }
-            }
+    // What scrolls is cut at the edge of the header, which is see-through.
+    Item {
+        id:below; y:header.y+header.height; width:meeting.width; height:Math.max(0,meeting.height-header.height); clip:true
+        Item {
+            y:-below.y; width:meeting.width; height:meeting.contentHeight
             Column {
-                width:parent.width; spacing:6
-                visible:!!meeting.details.required?.length || !!meeting.details.optional?.length
-                Caption { text:qsTr("Participants"); font.bold:true }
-                Caption { text:qsTr("%1 — organizer").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; width:body.width; wrapMode:Text.Wrap }
-                Repeater {
-                    model:meeting.details.required||[]
-                    Caption { text:modelData; width:body.width; wrapMode:Text.Wrap }
+                id:body; x:meeting.inset; y:header.full+24; width:Math.min(720,parent.width-2*x); spacing:18
+                BusyIndicator { width:20; height:20; visible:running; running:!!meeting.details.loading }
+                TextEdit {
+                    font.letterSpacing: win.font.letterSpacing
+                    visible:!meeting.details.loading && (!!text || !biz.invitationPictures.length); width:parent.width; font.pixelSize:13
+                    text:meeting.details.error||meeting.details.description||(biz.invitationPictures.length?"":qsTr("No description"))
+                    readOnly:true; textFormat:TextEdit.PlainText; selectByMouse:true; wrapMode:TextEdit.Wrap
+                    color:meeting.details.error?win.sub:win.ink
                 }
-                Caption { text:qsTr("Optional"); visible:!!meeting.details.optional?.length; topPadding:4; font.bold:true }
                 Repeater {
-                    model:meeting.details.optional||[]
-                    Caption { text:modelData; width:body.width; color:win.sub; wrapMode:Text.Wrap }
+                    model:biz.invitationPictures
+                    Image {
+                        objectName:"invitationPicture"+index
+                        source:modelData; width:Math.min(implicitWidth,body.width)
+                        height:implicitWidth?width*implicitHeight/implicitWidth:0
+                        smooth:true; mipmap:true
+                    }
+                }
+                Column {
+                    width:parent.width; spacing:6
+                    visible:!!meeting.details.required?.length || !!meeting.details.optional?.length
+                    Caption { text:qsTr("Participants"); font.bold:true }
+                    Caption { text:qsTr("%1 — organizer").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; width:body.width; wrapMode:Text.Wrap }
+                    Repeater {
+                        model:meeting.details.required||[]
+                        Caption { text:modelData; width:body.width; wrapMode:Text.Wrap }
+                    }
+                    Caption { text:qsTr("Optional"); visible:!!meeting.details.optional?.length; topPadding:4; font.bold:true }
+                    Repeater {
+                        model:meeting.details.optional||[]
+                        Caption { text:modelData; width:body.width; color:win.sub; wrapMode:Text.Wrap }
+                    }
                 }
             }
         }

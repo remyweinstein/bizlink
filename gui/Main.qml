@@ -258,6 +258,18 @@ ApplicationWindow {
     }
     property int minutes:0
     Timer { interval:60000; repeat:true; running:true; onTriggered:++win.minutes }
+    // What an entry of the calendar is: its name, icon and colour in the list of meetings.
+    function meetingKind(m) {
+        const kind=m.link?[qsTr("Skype meeting"),"skype",win.blue]
+            :m.isMeeting?[qsTr("Meeting"),"team",dark?"#c58af9":"#8e44c9"]
+            :[qsTr("Reminder"),"clock",dark?"#ffb340":"#b86a00"]   // nobody is invited
+        return m.cancelled?[kind[0],kind[1],win.muted]:kind
+    }
+    // My answer to an invitation, while it is not a plain yes.
+    function meetingAnswer(m) {
+        if (!m.isMeeting || m.cancelled) return ""
+        return m.response==="noResponseReceived"?qsTr("no answer"):m.response==="tentative"?qsTr("tentative"):m.response==="decline"?qsTr("declined"):""
+    }
     function statusText(p) {
         if (p.fields?.disabled) return qsTr("Account disabled")
         minutes   // read, so the time shown goes on by itself

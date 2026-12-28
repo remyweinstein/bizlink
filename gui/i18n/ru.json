@@ -696,5 +696,26 @@
  "microphone off": "микрофон выключен",
  "The other side did not accept the video. The call continues without it.": "Другая сторона не приняла видео. Звонок продолжается без него.",
  "without sound": "без звука",
- "unofficial client for Skype for Business Server": "неофициальный клиент для Skype for Business Server"
+ "unofficial client for Skype for Business Server": "неофициальный клиент для Skype for Business Server",
+ "The meeting is in progress": "Встреча идёт",
+ "The meeting has ended": "Встреча завершена",
+ "Starts in %n minute(s)": [
+  "Начнётся через %n минуту",
+  "Начнётся через %n минуты",
+  "Начнётся через %n минут"
+ ],
+ "Starts in %n hour(s)": [
+  "Начнётся через %n час",
+  "Начнётся через %n часа",
+  "Начнётся через %n часов"
+ ],
+ "Starts in %n day(s)": [
+  "Начнётся через %n день",
+  "Начнётся через %n дня",
+  "Начнётся через %n дней"
+ ],
+ "Reminder": "Уведомление",
+ "no answer": "нет ответа",
+ "tentative": "под вопросом",
+ "declined": "отклонено"
 }

@@ -311,6 +311,8 @@ Item {
             delegate: Column {
                 width:list.width
                 property var p:modelData
+                readonly property string answer:page.tab===1?win.meetingAnswer(p):""
+                readonly property var kind:page.tab===1?win.meetingKind(p):["","","transparent"]
                 property bool chosen:page.tab===1 ? page.eventInfo.id===p.id : page.tab===2?page.recent.start===p.start:biz.selected===p.uri && (page.tab!==3 || sidebar.byStatus || sidebar.byLevel || (sidebar.selectedGroup || list.model.find(item=>item.uri===p.uri)?.category)===p.category)
                 Caption {
                     visible:!sidebar.folded && (page.tab===3 || page.tab===1) && (index===0 || list.model[index-1]?.category!==p.category)
@@ -321,24 +323,26 @@ Item {
                 }
                 Rectangle {
                     visible:!p.empty
-                    x:sidebar.folded?5:10; width:parent.width-2*x; height:sidebar.folded?48:page.tab===3?(p.fields?.note?47:44):page.tab===1?45:50; radius:5
+                    x:sidebar.folded?5:10; width:parent.width-2*x; height:sidebar.folded?48:page.tab===3?(p.fields?.note?47:44):page.tab===1?64:50; radius:5
                     color:chosen?win.selected:mouse.containsMouse?"#18888888":"transparent"
                     RowLayout {
-                        opacity:page.tab===1 && p.end*1000<Date.now() && !chosen ? 0.55 : 1
+                        opacity:page.tab===1 && (p.end*1000<Date.now() || p.response==="decline" && !!answer) && !chosen ? 0.55 : 1
                         visible:!sidebar.folded
                         anchors.fill:parent; anchors.leftMargin:6; anchors.rightMargin:6; spacing:10
                         Avatar { visible:page.tab!==1; person:p; Layout.preferredWidth:page.tab===3?30:36; Layout.preferredHeight:Layout.preferredWidth }
-                        Rectangle { visible:page.tab===1; width:4; height:31; radius:2; color:p.cancelled?win.muted:p.start*1000<Date.now() && p.end*1000>Date.now()? "#34c759":win.blue }
+                        Rectangle { visible:page.tab===1; width:4; objectName:"meetingBar"+index; Layout.preferredHeight:50; radius:2
+                            // only an outline until the invitation is accepted
+                            readonly property bool hollow:!!answer
+                            readonly property color tint:chosen?"white":kind[2]
+                            color:hollow?"transparent":tint; border.width:hollow?1:0; border.color:tint }
                         ColumnLayout {
                             spacing:2; Layout.fillWidth:true
-                            Caption {
-                                visible:page.tab===1; font.pixelSize:10; color:chosen?"#cfffffff":win.sub
-                                text:p.allDay?qsTr("All day"):p.start?Qt.formatTime(new Date(p.start*1000),"hh:mm")+" – "+Qt.formatTime(new Date(p.end*1000),"hh:mm"):""
-                            }
                             RowLayout {
                                 Layout.fillWidth:true; spacing:6
                                 Caption {
-                                    text:p.title||""; Layout.minimumWidth:0; font.strikeout:!!p.cancelled
+                                    // as wide as the text, and shorter with "…" when the row has no room for it
+                                    objectName:"personTitle"+index; Layout.fillWidth:true; Layout.minimumWidth:0; Layout.maximumWidth:Math.ceil(implicitWidth)
+                                    text:p.title||""; font.strikeout:!!p.cancelled
                                     font.weight:page.tab===3 || p.unread?Font.DemiBold:Font.Normal
                                     color:chosen?"white":p.cancelled?win.muted:page.tab===3 && !win.dark?"#484848":win.ink
                                 }
@@ -349,6 +353,28 @@ Item {
                                 }
                                 Caption { visible:page.tab===3; text:"- "+win.statusText(p); font.pixelSize:12; color:chosen?"#cfffffff":win.sub }
                                 Item { Layout.fillWidth:true; Layout.preferredWidth:0 }
+                            }
+                            Row {
+                                visible:page.tab===1; spacing:5
+                                Caption {
+                                    id:hours; font.pixelSize:11
+                                    // green while the meeting goes on
+                                    readonly property bool goes:!p.cancelled && p.start*1000<Date.now() && p.end*1000>Date.now()
+                                    color:chosen?"#cfffffff":goes?(win.dark?"#34c759":"#248a3d"):win.sub
+                                    text:p.allDay?qsTr("All day"):p.start?Qt.formatTime(new Date(p.start*1000),"hh:mm")+" – "+Qt.formatTime(new Date(p.end*1000),"hh:mm"):""
+                                }
+                                Glyph {
+                                    objectName:"meetingRepeats"+index; name:"reload"; width:11; visible:!!p.recurring
+                                    tint:hours.color; anchors.verticalCenter:parent.verticalCenter
+                                }
+                            }
+                            Row {
+                                id:kindMark; objectName:"meetingKind"+index
+                                readonly property string label:kind[0]+(answer?" · "+answer:"")
+                                readonly property color tint:chosen?"white":kind[2]
+                                visible:page.tab===1; spacing:6
+                                Glyph { name:kind[1]; tint:kindMark.tint; width:14; anchors.verticalCenter:parent.verticalCenter }
+                                Caption { text:kindMark.label; color:kindMark.tint; font.pixelSize:12; anchors.verticalCenter:parent.verticalCenter }
                             }
                             Caption {
                                 visible:page.tab!==1 && (page.tab!==3 || !!p.fields?.note)

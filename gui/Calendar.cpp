@@ -58,6 +58,7 @@ QByteArray Calendar::request(QDate from)
                   <t:FieldURI FieldURI="calendar:IsCancelled"/>
                   <t:FieldURI FieldURI="calendar:IsMeeting"/>
                   <t:FieldURI FieldURI="calendar:MyResponseType"/>
+                  <t:FieldURI FieldURI="calendar:CalendarItemType"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingExternalLink" PropertyType="String"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingConfLink" PropertyType="String"/>
                 </t:AdditionalProperties>
@@ -98,6 +99,12 @@ QVariantList Calendar::parse(const QByteArray &body,QString &error)
             if (tag=="Location") item["location"]=xml.readElementText();
             if (tag=="Name") item["organizer"]=xml.readElementText();
             if (tag=="IsCancelled") item["cancelled"]=xml.readElementText()=="true";
+            if (tag=="IsMeeting") item["isMeeting"]=xml.readElementText()=="true";
+            if (tag=="MyResponseType") {
+                auto answer=xml.readElementText();
+                item["response"]=answer.left(1).toLower()+answer.mid(1);   // as the Swift module names them
+            }
+            if (tag=="CalendarItemType") item["recurring"]=xml.readElementText()!="Single";
             if (tag=="IsAllDayEvent") item["allDay"]=xml.readElementText()=="true";
             if (tag=="Start" || tag=="End") {
                 auto t=QDateTime::fromString(xml.readElementText(),Qt::ISODate);

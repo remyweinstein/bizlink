@@ -2027,7 +2027,8 @@ private Q_SLOTS:
         QVERIFY(!xml.contains("%1"));
         auto rows=Calendar::parse(R"xml(<m:FindItemResponse xmlns:m="urn:m" xmlns:t="urn:t">
             <m:ResponseCode>NoError</m:ResponseCode><t:CalendarItem>
-            <t:ItemId Id="example"/><t:Subject>План &amp; бюджет</t:Subject>
+            <t:ItemId Id="example"/><t:Subject>План &amp; бюджет</t:Subject><t:IsMeeting>true</t:IsMeeting>
+            <t:MyResponseType>NoResponseReceived</t:MyResponseType><t:CalendarItemType>Occurrence</t:CalendarItemType>
             <t:Start>2026-01-08T10:00:00Z</t:Start><t:End>2026-01-08T11:00:00Z</t:End>
             <t:Organizer><t:Mailbox><t:Name>Анна</t:Name></t:Mailbox></t:Organizer>
             <t:ExtendedProperty><t:Value>https://meet.example.org/test</t:Value></t:ExtendedProperty>
@@ -2037,6 +2038,9 @@ private Q_SLOTS:
         auto m=rows.first().toMap();
         QCOMPARE(m["title"].toString(),QString("План & бюджет"));
         QCOMPARE(m["organizer"].toString(),QString("Анна"));
+        QVERIFY(m["isMeeting"].toBool());
+        QCOMPARE(m["response"].toString(),QString("noResponseReceived"));
+        QVERIFY(m["recurring"].toBool());
         QCOMPARE(m["link"].toString(),QString("https://meet.example.org/test"));
         QCOMPARE(m["end"].toLongLong()-m["start"].toLongLong(),3600);
         QVERIFY(Calendar::parse("<ResponseCode>ErrorAccessDenied</ResponseCode>",error).isEmpty());
@@ -3183,6 +3187,39 @@ private Q_SLOTS:
         click(item("tab1"));
         QVERIFY(item("thread")->isVisible());
         QTRY_COMPARE(item("people")->property("count").toInt(), 2);
+        {
+            // Each kind of entry has its own name and colour.
+            const auto kind=[&](int row) { return item(("meetingKind"+QString::number(row)).toUtf8().constData())->property("label").toString(); };
+            const auto bar=[&](int row) { return item(("meetingBar"+QString::number(row)).toUtf8().constData())->property("color").value<QColor>(); };
+            QTRY_VERIFY(item("meetingKind1") && item("meetingKind1")->isVisible());
+            QCOMPARE(kind(0),QString("Собрание Skype"));
+            QCOMPARE(kind(1),QString("Собрание"));
+            const auto was=client.meetings;
+            auto own=was.last().toMap();
+            own["id"]="own"; own["title"]="Проверить бэкапы"; own["isMeeting"]=false;
+            client.meetings.append(own);
+            // The answers to the invitations, and a meeting of a series.
+            for (const auto answer:{"accept","noResponseReceived","tentative","decline"}) {
+                auto row=was.last().toMap();
+                row["id"]=answer; row["response"]=answer; row["recurring"]=QString(answer)=="tentative";
+                client.meetings.append(row);
+            }
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(item("meetingKind2") && item("meetingKind2")->isVisible());
+            QCOMPARE(kind(2),QString("Уведомление"));
+            QVERIFY(bar(0)!=bar(1) && bar(1)!=bar(2) && bar(0)!=bar(2));
+            QTRY_VERIFY(item("meetingKind6") && item("meetingKind6")->isVisible());
+            QCOMPARE(kind(3),QString("Собрание"));
+            QCOMPARE(kind(4),QString("Собрание · нет ответа"));
+            QCOMPARE(kind(5),QString("Собрание · под вопросом"));
+            QCOMPARE(kind(6),QString("Собрание · отклонено"));
+            QVERIFY(!item("meetingBar3")->property("hollow").toBool() && item("meetingBar4")->property("hollow").toBool());
+            QVERIFY(!item("meetingRepeats4")->isVisible() && item("meetingRepeats5")->isVisible());
+            capture("meeting-kinds");
+            client.meetings=was;
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(item("people")->property("count").toInt(), 2);
+        }
         capture("meetings");
         {
             // A new meeting: asked how to enter it, and then it is open.
@@ -3291,6 +3328,71 @@ private Q_SLOTS:
         QCOMPARE(client.data()["invitation"].toMap()["required"].toStringList().size(),1);
         capture("meeting-card");
         {
+            // The status goes by the clock; the header stays while a long title folds into one line.
+            const auto was=client.meetings;
+            const auto id=item("meetingCard")->property("event").toMap()["id"].toString();
+            const auto now=QDateTime::currentSecsSinceEpoch();
+            const auto change=[&](const QVariantMap &fields) {
+                for (auto &one:client.meetings) {
+                    auto row=one.toMap();
+                    if (row["id"].toString()!=id) continue;
+                    for (auto it=fields.begin();it!=fields.end();++it) row[it.key()]=it.value();
+                    one=row;
+                }
+                Q_EMIT client.peopleChanged();
+            };
+            const auto at=[&](qint64 from,qint64 to) { change({{"start",now+from},{"end",now+to},{"allDay",false}}); };
+            const auto status=[&]{ return item("meetingStatus")->property("text").toString(); };
+            at(600,2400);
+            QTRY_COMPARE(status(),QString("Начнётся через 10 минут"));
+            at(2*3600+60,3*3600);
+            QTRY_COMPARE(status(),QString("Начнётся через 2 часа"));
+            at(3*86400,3*86400+3600);
+            QTRY_COMPARE(status(),QString("Начнётся через 3 дня"));
+            at(-3600,-60);
+            QTRY_COMPARE(status(),QString("Встреча завершена"));
+            change({{"cancelled",true}});
+            QTRY_COMPARE(status(),QString("Встреча отменена"));
+            QTest::qWait(150);
+            capture("meeting-cancelled");
+            change({{"cancelled",false},{"link","https://meet.example.org/demo"},{"location","Собрание Skype"},
+                    {"title",QString("Обсуждение бюджета на следующий год и планов всех отделов ").repeated(3).trimmed()}});
+            at(-60,1800);
+            QTRY_COMPARE(status(),QString("Встреча идёт"));
+            QTRY_VERIFY(item("joinEvent")->isVisible());
+            const auto card=item("meetingCard"), header=item("meetingHeader"), line=item("meetingTitleLine");
+            const auto size=window->size();
+            window->resize(1000,560);
+            QTest::qWait(150);
+            capture("meeting-header");
+            // In the list the long title ends within its row.
+            const auto name=item("personTitle1"), row=item("personRow1");
+            QVERIFY(name->property("truncated").toBool());
+            QVERIFY(name->mapToItem(row,QPointF(name->width(),0)).x()<=row->width());
+            QVERIFY(!item("personTitle0")->property("truncated").toBool());
+            const auto whole=header->height();
+            QVERIFY(!line->isVisible());
+            const auto invitation=client.invitation;
+            client.invitation["description"]=QString("Строка приглашения\n").repeated(40);
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(card->property("contentHeight").toReal()>card->height()+300);
+            card->setProperty("contentY",300);
+            QTRY_VERIFY(line->isVisible());
+            QCOMPARE(line->property("lineCount").toInt(),1);
+            QCOMPARE(line->opacity(),1.0);
+            QVERIFY(header->height()<whole-20);
+            QCOMPARE(header->mapToItem(card,QPointF()).y(),0.0);
+            QTest::qWait(150);
+            capture("meeting-header-folded");
+            card->setProperty("contentY",0);
+            QTRY_COMPARE(header->height(),whole);
+            window->resize(size);
+            client.invitation=invitation;
+            client.meetings=was;
+            Q_EMIT client.peopleChanged();
+            QTest::qWait(100);
+        }
+        {
             QImage wide(1440,400,QImage::Format_RGB32);
             wide.fill(QColor("#4080c0"));
             QByteArray png;
@@ -3332,6 +3434,36 @@ private Q_SLOTS:
             QTest::qWait(150);
             if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
                 QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/contact-note.png"));
+            {
+                // The header stays while the card scrolls, and the note folds into one line.
+                const auto card=item("contactCard"), header=item("contactHeader"), line=item("contactNoteLine");
+                const auto top=[&]{ return header->mapToItem(card,QPointF()).y(); };
+                const auto whole=header->height();
+                QVERIFY(!line->isVisible());
+                QCOMPARE(top(),0.0);
+                const auto end=card->property("contentHeight").toReal()-card->height();
+                const auto opened=window->size();
+                if (end<=0) window->resize(opened.width(),int(whole)+200);
+                QTRY_VERIFY(card->property("contentHeight").toReal()>card->height());
+                const auto height=card->property("contentHeight").toReal();
+                card->setProperty("contentY",20);
+                QTRY_COMPARE(header->height(),whole-20);
+                QCOMPARE(top(),0.0);
+                card->setProperty("contentY",height-card->height());
+                QTRY_VERIFY(line->isVisible());
+                QCOMPARE(line->opacity(),1.0);
+                QCOMPARE(line->property("lineCount").toInt(),1);
+                QCOMPARE(line->parentItem()->height(),line->height());
+                QVERIFY(header->height()<whole-100);
+                QCOMPARE(top(),0.0);
+                QCOMPARE(card->property("contentHeight").toReal(),height);
+                QTest::qWait(150);
+                capture("contact-note-folded");
+                card->setProperty("contentY",0);
+                QTRY_COMPARE(header->height(),whole);
+                QVERIFY(!line->isVisible());
+                window->resize(opened);
+            }
             client.peers[id].fields["note"]=was;
             Q_EMIT client.peopleChanged();
         }

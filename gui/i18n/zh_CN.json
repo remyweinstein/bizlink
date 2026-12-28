@@ -688,5 +688,20 @@
  "microphone off": "麦克风已关闭",
  "The other side did not accept the video. The call continues without it.": "对方未接受视频，通话将在无视频的情况下继续。",
  "without sound": "无声音",
- "unofficial client for Skype for Business Server": "Skype for Business Server 的非官方客户端"
+ "unofficial client for Skype for Business Server": "Skype for Business Server 的非官方客户端",
+ "The meeting is in progress": "会议正在进行",
+ "The meeting has ended": "会议已结束",
+ "Starts in %n minute(s)": [
+  "%n 分钟后开始"
+ ],
+ "Starts in %n hour(s)": [
+  "%n 小时后开始"
+ ],
+ "Starts in %n day(s)": [
+  "%n 天后开始"
+ ],
+ "Reminder": "提醒",
+ "no answer": "未答复",
+ "tentative": "暂定",
+ "declined": "已拒绝"
 }

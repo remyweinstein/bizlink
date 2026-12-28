@@ -14,5 +14,17 @@
  "%n participant(s)": [
   "%n participant",
   "%n participants"
+ ],
+ "Starts in %n minute(s)": [
+  "Starts in %n minute",
+  "Starts in %n minutes"
+ ],
+ "Starts in %n hour(s)": [
+  "Starts in %n hour",
+  "Starts in %n hours"
+ ],
+ "Starts in %n day(s)": [
+  "Starts in %n day",
+  "Starts in %n days"
  ]
 }

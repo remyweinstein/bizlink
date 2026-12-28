@@ -692,5 +692,23 @@
  "microphone off": "micro coupé",
  "The other side did not accept the video. The call continues without it.": "L'autre côté n'a pas accepté la vidéo. L'appel continue sans elle.",
  "without sound": "sans son",
- "unofficial client for Skype for Business Server": "client non officiel de Skype for Business Server"
+ "unofficial client for Skype for Business Server": "client non officiel de Skype for Business Server",
+ "The meeting is in progress": "La réunion est en cours",
+ "The meeting has ended": "La réunion est terminée",
+ "Starts in %n minute(s)": [
+  "Commence dans %n minute",
+  "Commence dans %n minutes"
+ ],
+ "Starts in %n hour(s)": [
+  "Commence dans %n heure",
+  "Commence dans %n heures"
+ ],
+ "Starts in %n day(s)": [
+  "Commence dans %n jour",
+  "Commence dans %n jours"
+ ],
+ "Reminder": "Rappel",
+ "no answer": "sans réponse",
+ "tentative": "provisoire",
+ "declined": "refusée"
 }

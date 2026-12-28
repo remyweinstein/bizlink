@@ -205,7 +205,7 @@ void Client::demoExtras()
     for (int i=0;i<2;++i) {
         auto t=QDate::currentDate().startOfDay().toSecsSinceEpoch()+(i?22*3600:0);
         meetings.append(QVariantMap{{"id",QString::number(i)},{"title",i?tr("Presentation review"):tr("Week planning")},
-            {"organizer",tr("Anna Volkova")},{"start",t},{"end",t+(i?3600:86400)},{"allDay",!i},{"location",""},{"link",i?"":"https://meet.example.org/demo"}});
+            {"organizer",tr("Anna Volkova")},{"start",t},{"end",t+(i?3600:86400)},{"allDay",!i},{"isMeeting",true},{"location",""},{"link",i?"":"https://meet.example.org/demo"}});
         recentCalls.append(QVariantMap{{"uri",i?"ira@example.org":"anna@example.org"},{"start",now()-3600*(i+1)},{"kind",i?"missed":"outgoing"}});
     }
     recordLog(tr("Demo mode · no connection to the server"));
@@ -605,7 +605,7 @@ void Client::planMeeting(QVariantMap meeting)
         const auto link=skype?QStringLiteral("https://meet.example.org/demo/PLANNED"):QString();
         auto place=meeting.value("location").toString().trimmed();
         meetings.append(QVariantMap{{"id","planned"+QString::number(++planSerial)},{"title",title},{"organizer",ownName},
-            {"start",start},{"end",end},{"allDay",false},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
+            {"start",start},{"end",end},{"allDay",false},{"isMeeting",!people.isEmpty()},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
         std::sort(meetings.begin(),meetings.end(),[](const QVariant &a,const QVariant &b){
             return a.toMap()["start"].toLongLong()<b.toMap()["start"].toLongLong();
         });

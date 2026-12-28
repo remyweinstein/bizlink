@@ -15,6 +15,7 @@ public struct Meeting: Identifiable, Hashable, Sendable {
     public let cancelled: Bool
     public let response: Response
     public let isMeeting: Bool
+    public let recurring: Bool
     /// Skype meeting: join URL (https://meet.…) or focus URI (conf:sip:…), if any.
     public var joinLink: String?
     public let conferenceLink: String?
@@ -83,6 +84,7 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                   <t:FieldURI FieldURI="calendar:IsCancelled"/>
                   <t:FieldURI FieldURI="calendar:IsMeeting"/>
                   <t:FieldURI FieldURI="calendar:MyResponseType"/>
+                  <t:FieldURI FieldURI="calendar:CalendarItemType"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingExternalLink" PropertyType="String"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingConfLink" PropertyType="String"/>
                 </t:AdditionalProperties>
@@ -301,7 +303,7 @@ private final class FindItemParser: NSObject, XMLParserDelegate {
             extendedName = nil
         case "Name" where inOrganizer: item?["organizer"] = value
         case "EmailAddress" where inOrganizer: item?["organizerEmail"] = value
-        case "Subject", "Start", "End", "Location", "IsAllDayEvent", "IsCancelled", "IsMeeting", "MyResponseType":
+        case "Subject", "Start", "End", "Location", "IsAllDayEvent", "IsCancelled", "IsMeeting", "MyResponseType", "CalendarItemType":
             item?[name] = value
         case "MessageText", "faultstring":
             if responseClass == "Error" || name == "faultstring" { error = value }
@@ -314,6 +316,7 @@ private final class FindItemParser: NSObject, XMLParserDelegate {
                                      allDay: i["IsAllDayEvent"] == "true", cancelled: i["IsCancelled"] == "true",
                                      response: Meeting.Response(rawValue: i["MyResponseType"].map { $0.prefix(1).lowercased() + $0.dropFirst() } ?? "") ?? .unknown,
                                      isMeeting: i["IsMeeting"] == "true",
+                                     recurring: (i["CalendarItemType"] ?? "Single") != "Single",
                                      joinLink: [i["OnlineMeetingExternalLink"], i["OnlineMeetingConfLink"]]
                                         .compactMap { $0 }.first { !$0.isEmpty },
                                      conferenceLink: i["OnlineMeetingConfLink"]))

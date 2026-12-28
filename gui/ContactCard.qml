@@ -5,8 +5,11 @@ import QtQuick.Layouts
 Flickable {
     id:profile
     objectName:"contactCard"
-    clip:true; contentWidth:width; contentHeight:header.height+details.height+organization.height+58
-    ScrollBar.vertical:ScrollBar {}
+    clip:true; contentWidth:width; contentHeight:!note.foldable || whole<=height?whole:Math.max(whole,height+note.foldable)
+    // The header stays in place, a long note folds into one line as the card scrolls. When there
+    // is anything to scroll, there is enough of it to fold the note to the end.
+    readonly property real whole:header.full+details.height+organization.height+58
+    ScrollBar.vertical:ScrollBar { topPadding:header.full-note.foldable }
     readonly property var p:biz.current
     readonly property var f:p.fields||({})
     readonly property string email:f.email||p.uri||""
@@ -30,25 +33,15 @@ Flickable {
         biz.contact("open",uri,"")
         biz.media(kind,uri)
     }
-    // On a card over the wallpaper: rounded top corners (a rounded piece and a square one
-    // under it, so it works without per-corner radii) and a little see-through.
-    readonly property real shade:0.86
-    component Band:Rectangle {
-        gradient:Gradient {
-            orientation:Gradient.Horizontal
-            GradientStop { position:0; color:Qt.rgba(0.16,0.16,0.16,profile.shade) }
-            GradientStop { position:0.5; color:Qt.rgba(0.30,0.30,0.30,profile.shade) }
-            GradientStop { position:1; color:Qt.rgba(0.20,0.20,0.20,profile.shade) }
-        }
-    }
     Item {
-        id:header; width:profile.width; height:identity.y+Math.max(identity.height,portrait.height)+22
-        readonly property int corner:16
-        Item {
-            width:parent.width; height:header.corner; clip:true; visible:header.corner>0
-            Band { width:parent.width; height:header.corner*2; radius:header.corner }
+        id:header; objectName:"contactHeader"; y:profile.contentY; width:profile.width; height:tall(note.folded)
+        readonly property real full:tall(0)
+        // From the sizes that do not depend on the scrolling, or the content would change its height on the way.
+        function tall(folded) {
+            let text=identity.height+6+(note.full?note.full-folded+6:0)+tools.height
+            return identity.y+Math.max(text,portrait.height)+22
         }
-        Band { width:parent.width; y:header.corner; height:parent.height-header.corner }
+        CardBand { anchors.fill:parent }
         Avatar {
             id:portrait; width:Math.min(140,profile.width*.24); height:width; person:profile.p.photo || !profile.staff.person?.photo?profile.p:profile.staff.person; presence:false
             anchors.right:parent.right; anchors.rightMargin:profile.inset; y:identity.y
@@ -62,42 +55,20 @@ Flickable {
                 Presence { status:profile.p.status||0 }
                 Caption { text:win.statusText(profile.p); color:"white"; font.weight:Font.Medium }
             }
-            // the whole of it: the header grows, and the card scrolls
-            Caption { objectName:"contactNote"; visible:!!text; width:parent.width; color:"#bfffffff"; font.pixelSize:12; text:(profile.f.note||"").trim(); wrapMode:Text.Wrap }
-            Row {
-                topPadding:18; spacing:Math.min(26,(identity.width-130)/4)
-                component Tool: IconButton { implicitWidth:26; implicitHeight:22; tint:"white"; iconSize:22 }
-                Tool { glyph:"chat"; tip:qsTr("Message"); onClicked:biz.contact("open",profile.p.uri,"") }
-                Tool { glyph:"video"; tip:qsTr("Video call"); enabled:!!biz.data.media; onClicked:profile.call("video") }
-                Tool { glyph:"call"; tip:qsTr("Call"); enabled:!!biz.data.media; onClicked:profile.call("audio") }
-                Tool { glyph:"mail"; tip:qsTr("Write an email"); enabled:!!profile.email; onClicked:profile.mail() }
-                Tool { glyph:"team"; tip:qsTr("Group chat"); iconSize:29; onClicked:page.prompt("new",qsTr("Create a group chat?"),"") }
-            }
         }
-    }
-    Column {
-        id:details; x:profile.width<550?18:72; y:header.height+26; width:profile.width-x-20; spacing:12
-        Repeater {
-            model:[
-                [qsTr("Email"),profile.email,"mail"],[qsTr("Work"),profile.phone("work_phone"),"phone"],
-                [qsTr("Mobile"),profile.phone("mobile_phone"),"phone"],[qsTr("Company"),profile.f.company],
-                [qsTr("Department"),profile.f.department],[qsTr("Office"),profile.f.office],
-                [qsTr("City"),[profile.f.city,profile.f.country].filter(s=>!!s).join(", ")]
-            ].filter(r=>!!r[1])
-            delegate:Row {
-                width:details.width; spacing:12
-                Caption { width:86; horizontalAlignment:Text.AlignRight; text:modelData[0]; font.weight:Font.DemiBold }
-                TextEdit {
-                    font.letterSpacing: win.font.letterSpacing
-                    width:parent.width-98; text:modelData[1]; textFormat:TextEdit.PlainText
-                    readOnly:true; selectByMouse:true; wrapMode:TextEdit.Wrap; font.pixelSize:13
-                    color:modelData[2]?win.blue:win.ink; font.underline:!!modelData[2]
-                    TapHandler {
-                        enabled:!!modelData[2]
-                        onTapped:modelData[2]==="mail"?profile.mail():Qt.openUrlExternally("tel:"+modelData[1].replace(/[^+0-9]/g,""))
-                    }
-                }
-            }
+        FoldingText {
+            id:note; name:"contactNote"; x:identity.x; y:identity.y+identity.height+6; width:identity.width
+            text:(profile.f.note||"").trim(); color:"#bfffffff"; pixelSize:12; scrolled:profile.contentY
+        }
+        Row {
+            id:tools; x:identity.x; y:note.y+note.height+(note.full?6:0)
+            topPadding:18; spacing:Math.min(26,(identity.width-130)/4)
+            component Tool: IconButton { implicitWidth:26; implicitHeight:22; tint:"white"; iconSize:22 }
+            Tool { glyph:"chat"; tip:qsTr("Message"); onClicked:biz.contact("open",profile.p.uri,"") }
+            Tool { glyph:"video"; tip:qsTr("Video call"); enabled:!!biz.data.media; onClicked:profile.call("video") }
+            Tool { glyph:"call"; tip:qsTr("Call"); enabled:!!biz.data.media; onClicked:profile.call("audio") }
+            Tool { glyph:"mail"; tip:qsTr("Write an email"); enabled:!!profile.email; onClicked:profile.mail() }
+            Tool { glyph:"team"; tip:qsTr("Group chat"); iconSize:29; onClicked:page.prompt("new",qsTr("Create a group chat?"),"") }
         }
     }
     component Colleague:Rectangle {
@@ -144,43 +115,75 @@ Flickable {
         HoverHandler { id:overTitle; cursorShape:Qt.PointingHandCursor }
         TapHandler { onTapped:fold.toggled() }
     }
-    Column {
-        id:organization; objectName:"organization"
-        visible:!!profile.staff.known; height:visible?implicitHeight:0
-        x:profile.inset; y:details.y+details.height+18; width:profile.width-2*x; spacing:6
-        Rectangle { width:parent.width; height:1; color:win.line }
-        Fold {
-            objectName:"organizationToggle"; height:38; title:qsTr("Organization"); open:profile.expanded
-            label.x:8; label.font.pixelSize:15; label.font.weight:Font.DemiBold; label.color:win.ink
-            busy:profile.expanded && !!profile.staff.loading
-            onToggled:profile.expanded=!profile.expanded
-        }
-        component Heading:Caption { x:30; topPadding:8; color:win.sub }
-        Heading { visible:profile.expanded?!!profile.staff.chain?.length:!!profile.staff.manager; text:qsTr("Manager") }
-        Loader {
-            width:parent.width; active:!profile.expanded && !!profile.staff.manager; visible:active
-            sourceComponent:Colleague { objectName:"manager"; person:profile.staff.manager||({}); above:true }
-        }
-        Repeater {
-            model:profile.expanded?profile.staff.chain||[]:[]
-            Colleague { required property var modelData; person:modelData; above:true }
-        }
-        Fold {
-            objectName:"peersToggle"; height:32; title:qsTr("Same manager"); open:profile.peersOpen
-            label.x:30; label.color:win.sub
-            visible:profile.expanded && !!profile.staff.peers?.length
-            onToggled:profile.peersOpen=!profile.peersOpen
-        }
-        Repeater {
-            objectName:"peers"
-            model:profile.expanded?(profile.staff.peers||[]).filter(one=>profile.peersOpen || one.self):[]
-            Colleague { required property var modelData; person:modelData }
-        }
-        Heading { visible:profile.expanded && !!profile.staff.people?.length; text:qsTr("Employees") }
-        Repeater {
-            objectName:"employees"
-            model:profile.expanded?profile.staff.people||[]:[]
-            Colleague { required property var modelData; person:modelData }
+    // What scrolls is cut at the edge of the header, which is see-through.
+    Item {
+        id:below; y:header.y+header.height; width:profile.width; height:Math.max(0,profile.height-header.height); clip:true
+        Item {
+            y:-below.y; width:profile.width; height:profile.contentHeight
+            Column {
+                id:details; x:profile.width<550?18:72; y:header.full+26; width:profile.width-x-20; spacing:12
+                Repeater {
+                    model:[
+                        [qsTr("Email"),profile.email,"mail"],[qsTr("Work"),profile.phone("work_phone"),"phone"],
+                        [qsTr("Mobile"),profile.phone("mobile_phone"),"phone"],[qsTr("Company"),profile.f.company],
+                        [qsTr("Department"),profile.f.department],[qsTr("Office"),profile.f.office],
+                        [qsTr("City"),[profile.f.city,profile.f.country].filter(s=>!!s).join(", ")]
+                    ].filter(r=>!!r[1])
+                    delegate:Row {
+                        width:details.width; spacing:12
+                        Caption { width:86; horizontalAlignment:Text.AlignRight; text:modelData[0]; font.weight:Font.DemiBold }
+                        TextEdit {
+                            font.letterSpacing: win.font.letterSpacing
+                            width:parent.width-98; text:modelData[1]; textFormat:TextEdit.PlainText
+                            readOnly:true; selectByMouse:true; wrapMode:TextEdit.Wrap; font.pixelSize:13
+                            color:modelData[2]?win.blue:win.ink; font.underline:!!modelData[2]
+                            TapHandler {
+                                enabled:!!modelData[2]
+                                onTapped:modelData[2]==="mail"?profile.mail():Qt.openUrlExternally("tel:"+modelData[1].replace(/[^+0-9]/g,""))
+                            }
+                        }
+                    }
+                }
+            }
+            Column {
+                id:organization; objectName:"organization"
+                visible:!!profile.staff.known; height:visible?implicitHeight:0
+                x:profile.inset; y:details.y+details.height+18; width:profile.width-2*x; spacing:6
+                Rectangle { width:parent.width; height:1; color:win.line }
+                Fold {
+                    objectName:"organizationToggle"; height:38; title:qsTr("Organization"); open:profile.expanded
+                    label.x:8; label.font.pixelSize:15; label.font.weight:Font.DemiBold; label.color:win.ink
+                    busy:profile.expanded && !!profile.staff.loading
+                    onToggled:profile.expanded=!profile.expanded
+                }
+                component Heading:Caption { x:30; topPadding:8; color:win.sub }
+                Heading { visible:profile.expanded?!!profile.staff.chain?.length:!!profile.staff.manager; text:qsTr("Manager") }
+                Loader {
+                    width:parent.width; active:!profile.expanded && !!profile.staff.manager; visible:active
+                    sourceComponent:Colleague { objectName:"manager"; person:profile.staff.manager||({}); above:true }
+                }
+                Repeater {
+                    model:profile.expanded?profile.staff.chain||[]:[]
+                    Colleague { required property var modelData; person:modelData; above:true }
+                }
+                Fold {
+                    objectName:"peersToggle"; height:32; title:qsTr("Same manager"); open:profile.peersOpen
+                    label.x:30; label.color:win.sub
+                    visible:profile.expanded && !!profile.staff.peers?.length
+                    onToggled:profile.peersOpen=!profile.peersOpen
+                }
+                Repeater {
+                    objectName:"peers"
+                    model:profile.expanded?(profile.staff.peers||[]).filter(one=>profile.peersOpen || one.self):[]
+                    Colleague { required property var modelData; person:modelData }
+                }
+                Heading { visible:profile.expanded && !!profile.staff.people?.length; text:qsTr("Employees") }
+                Repeater {
+                    objectName:"employees"
+                    model:profile.expanded?profile.staff.people||[]:[]
+                    Colleague { required property var modelData; person:modelData }
+                }
+            }
         }
     }
     TapHandler { acceptedButtons:Qt.RightButton; onTapped:actions.popup() }
