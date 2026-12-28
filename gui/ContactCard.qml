@@ -15,7 +15,8 @@ Flickable {
     // The manager is asked for once the card is in sight, and anew when the mail address comes.
     readonly property string asked:visible && who && biz.state==="online"?who+"|"+(f.email||""):""
     property bool expanded:false
-    onWhoChanged:{ expanded=false; contentY=0 }
+    property bool peersOpen:false   // closed: only the person among the colleagues
+    onWhoChanged:{ expanded=false; peersOpen=false; contentY=0 }
     onAskedChanged:if (asked) biz.organization(who,expanded)
     onExpandedChanged:if (asked) biz.organization(who,expanded)
     readonly property var staff:biz.staff.uri===who?biz.staff:({})
@@ -123,25 +124,36 @@ Flickable {
             onTapped:{ biz.openColleague(colleague.person.uri,colleague.person.title); page.showDetails() }
         }
     }
+    component Fold:Rectangle {
+        id:fold
+        property string title
+        property bool open:false
+        property bool busy:false
+        property alias label:foldLabel
+        signal toggled
+        width:parent?parent.width:0; radius:8; color:overTitle.hovered?Qt.alpha(win.ink,.07):"transparent"
+        activeFocusOnTab:true
+        border.width:activeFocus?1:0; border.color:win.blue
+        Accessible.role:Accessible.Button; Accessible.name:title
+        Accessible.onPressAction:toggled()
+        Keys.onSpacePressed:toggled()
+        Keys.onReturnPressed:toggled()
+        Caption { id:foldLabel; anchors.verticalCenter:parent.verticalCenter; text:fold.title }
+        BusyIndicator { anchors.right:mark.left; anchors.rightMargin:8; anchors.verticalCenter:parent.verticalCenter; width:18; height:18; running:fold.busy; visible:running }
+        Glyph { id:mark; name:"down"; tint:win.sub; width:16; anchors.right:parent.right; anchors.rightMargin:10; anchors.verticalCenter:parent.verticalCenter; rotation:fold.open?0:-90 }
+        HoverHandler { id:overTitle; cursorShape:Qt.PointingHandCursor }
+        TapHandler { onTapped:fold.toggled() }
+    }
     Column {
         id:organization; objectName:"organization"
         visible:!!profile.staff.known; height:visible?implicitHeight:0
         x:profile.inset; y:details.y+details.height+18; width:profile.width-2*x; spacing:6
         Rectangle { width:parent.width; height:1; color:win.line }
-        Rectangle {
-            objectName:"organizationToggle"
-            width:parent.width; height:38; radius:8; color:overTitle.hovered?Qt.alpha(win.ink,.07):"transparent"
-            activeFocusOnTab:true
-            border.width:activeFocus?1:0; border.color:win.blue
-            Accessible.role:Accessible.Button; Accessible.name:qsTr("Organization")
-            Accessible.onPressAction:profile.expanded=!profile.expanded
-            Keys.onSpacePressed:profile.expanded=!profile.expanded
-            Keys.onReturnPressed:profile.expanded=!profile.expanded
-            Caption { x:8; anchors.verticalCenter:parent.verticalCenter; text:qsTr("Organization"); font.pixelSize:15; font.weight:Font.DemiBold }
-            BusyIndicator { anchors.right:mark.left; anchors.rightMargin:8; anchors.verticalCenter:parent.verticalCenter; width:18; height:18; running:profile.expanded && !!profile.staff.loading; visible:running }
-            Glyph { id:mark; name:"down"; tint:win.sub; width:16; anchors.right:parent.right; anchors.rightMargin:10; anchors.verticalCenter:parent.verticalCenter; rotation:profile.expanded?0:-90 }
-            HoverHandler { id:overTitle; cursorShape:Qt.PointingHandCursor }
-            TapHandler { onTapped:profile.expanded=!profile.expanded }
+        Fold {
+            objectName:"organizationToggle"; height:38; title:qsTr("Organization"); open:profile.expanded
+            label.x:8; label.font.pixelSize:15; label.font.weight:Font.DemiBold; label.color:win.ink
+            busy:profile.expanded && !!profile.staff.loading
+            onToggled:profile.expanded=!profile.expanded
         }
         component Heading:Caption { x:30; topPadding:8; color:win.sub }
         Heading { visible:profile.expanded?!!profile.staff.chain?.length:!!profile.staff.manager; text:qsTr("Manager") }
@@ -153,10 +165,15 @@ Flickable {
             model:profile.expanded?profile.staff.chain||[]:[]
             Colleague { required property var modelData; person:modelData; above:true }
         }
-        Heading { visible:profile.expanded && !!profile.staff.peers?.length; text:qsTr("Same manager") }
+        Fold {
+            objectName:"peersToggle"; height:32; title:qsTr("Same manager"); open:profile.peersOpen
+            label.x:30; label.color:win.sub
+            visible:profile.expanded && !!profile.staff.peers?.length
+            onToggled:profile.peersOpen=!profile.peersOpen
+        }
         Repeater {
             objectName:"peers"
-            model:profile.expanded?profile.staff.peers||[]:[]
+            model:profile.expanded?(profile.staff.peers||[]).filter(one=>profile.peersOpen || one.self):[]
             Colleague { required property var modelData; person:modelData }
         }
         Heading { visible:profile.expanded && !!profile.staff.people?.length; text:qsTr("Employees") }

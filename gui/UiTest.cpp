@@ -2863,6 +2863,16 @@ private Q_SLOTS:
             click(item("organizationToggle"));
             QTRY_COMPARE(client.organizationInfo()["peers"].toList().size(),4);
             QCOMPARE(client.organizationInfo()["chain"].toList().size(),2);
+            // Of the colleagues only the person is shown until their title is clicked.
+            QTRY_COMPARE(item("peers")->property("count").toInt(),1);
+            QTest::qWait(150);
+            down();
+            capture("organization-closed-peers");
+            click(item("peersToggle"));
+            QTRY_COMPARE(item("peers")->property("count").toInt(),4);
+            click(item("peersToggle"));
+            QTRY_COMPARE(item("peers")->property("count").toInt(),1);
+            click(item("peersToggle"));
             QTRY_COMPARE(item("peers")->property("count").toInt(),4);
             QCOMPARE(item("employees")->property("count").toInt(),0);
             QTest::qWait(150);

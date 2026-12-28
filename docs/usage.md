@@ -33,8 +33,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   presenting status at the Do not disturb level; your previous status comes
   back when sharing ends.
 - The card of a contact shows their manager. A click on "Organization" opens all the
-  managers above, the colleagues with the same manager (an arrow marks the person)
-  and the employees. A click on a person opens their card. The data comes from Exchange;
+  managers above, the person with an arrow under "Same manager" (a click on that
+  title opens all the colleagues) and the employees. A click on a person opens their card. The data comes from Exchange;
   without it the card has no such section.
 - The contacts have three views: Groups, Status (the available first, then busy, do
   not disturb, away and offline; everyone once) and Relationships, by privacy level.
