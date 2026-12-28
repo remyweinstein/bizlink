@@ -268,7 +268,7 @@ ApplicationWindow {
     // My answer to an invitation, while it is not a plain yes.
     function meetingAnswer(m) {
         if (!m.isMeeting || m.cancelled) return ""
-        return m.response==="noResponseReceived"?qsTr("no answer"):m.response==="tentative"?qsTr("tentative"):m.response==="decline"?qsTr("declined"):""
+        return m.response==="noResponseReceived"?(m.wanted===false?"":qsTr("reply requested")):m.response==="tentative"?qsTr("tentative"):m.response==="decline"?qsTr("declined"):""
     }
     function statusText(p) {
         if (p.fields?.disabled) return qsTr("Account disabled")

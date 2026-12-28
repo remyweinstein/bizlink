@@ -59,6 +59,7 @@ QByteArray Calendar::request(QDate from)
                   <t:FieldURI FieldURI="calendar:IsMeeting"/>
                   <t:FieldURI FieldURI="calendar:MyResponseType"/>
                   <t:FieldURI FieldURI="calendar:CalendarItemType"/>
+                  <t:FieldURI FieldURI="calendar:IsResponseRequested"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingExternalLink" PropertyType="String"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingConfLink" PropertyType="String"/>
                 </t:AdditionalProperties>
@@ -104,6 +105,7 @@ QVariantList Calendar::parse(const QByteArray &body,QString &error)
                 auto answer=xml.readElementText();
                 item["response"]=answer.left(1).toLower()+answer.mid(1);   // as the Swift module names them
             }
+            if (tag=="IsResponseRequested") item["wanted"]=xml.readElementText()!="false";
             if (tag=="CalendarItemType") item["recurring"]=xml.readElementText()!="Single";
             if (tag=="IsAllDayEvent") item["allDay"]=xml.readElementText()=="true";
             if (tag=="Start" || tag=="End") {
@@ -316,6 +318,48 @@ QByteArray Calendar::createRequest(const QVariantMap &meeting)
           <m:Items>%3</m:Items>
         </m:CreateItem></s:Body>
       </s:Envelope>)xml").arg(context,invite?QStringLiteral("SendToAllAndSaveCopy"):QStringLiteral("SendToNone"),item).toUtf8();
+}
+
+QByteArray Calendar::changeKeyRequest(const QString &id)
+{
+    return QStringLiteral(R"xml(<?xml version="1.0" encoding="utf-8"?>
+      <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+          xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
+          xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+        <s:Header><t:RequestServerVersion Version="Exchange2010_SP2"/></s:Header>
+        <s:Body><m:GetItem>
+          <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape></m:ItemShape>
+          <m:ItemIds><t:ItemId Id="%1"/></m:ItemIds>
+        </m:GetItem></s:Body>
+      </s:Envelope>)xml").arg(id.toHtmlEscaped()).toUtf8();
+}
+
+QString Calendar::changeKey(const QByteArray &body)
+{
+    QXmlStreamReader xml(body);
+    while (!xml.atEnd())
+        if (xml.readNext()==QXmlStreamReader::StartElement && xml.name()==QLatin1String("ItemId"))
+            return xml.attributes().value("ChangeKey").toString();
+    return {};
+}
+
+QByteArray Calendar::answerRequest(const QString &id,const QString &key,const QString &answer,const QString &text)
+{
+    const auto element=answer=="accept"?QStringLiteral("AcceptItem"):answer=="tentative"?QStringLiteral("TentativelyAcceptItem")
+        :answer=="decline"?QStringLiteral("DeclineItem"):QString();
+    if (element.isEmpty() || id.isEmpty()) return {};
+    const auto words=text.trimmed();
+    // One arg() for all: the comment may have a "%1" of its own. The body goes before the reference in the schema.
+    return QStringLiteral(R"xml(<?xml version="1.0" encoding="utf-8"?>
+      <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+          xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
+          xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+        <s:Header><t:RequestServerVersion Version="Exchange2010_SP2"/></s:Header>
+        <s:Body><m:CreateItem MessageDisposition="SendAndSaveCopy">
+          <m:Items><t:%1>%2<t:ReferenceItemId Id="%3" ChangeKey="%4"/></t:%1></m:Items>
+        </m:CreateItem></s:Body>
+      </s:Envelope>)xml").arg(element,words.isEmpty()?QString():"<t:Body BodyType=\"Text\">"+words.toHtmlEscaped()+"</t:Body>",
+                              id.toHtmlEscaped(),key.toHtmlEscaped()).toUtf8();
 }
 
 bool Calendar::created(const QByteArray &body,QString &error)

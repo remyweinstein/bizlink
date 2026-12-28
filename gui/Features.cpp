@@ -376,7 +376,7 @@ QVariantMap Client::data() const
         const auto p=peers.constFind(id);
         found.append(p==peers.cend()?row:QVariant(info(id,*p)));
     }
-    QVariantMap d{{"name",ownName.isEmpty()?user:ownName},{"note",ownNote},{"meetings",meetings},{"invitation",invitation},{"plan",plan},
+    QVariantMap d{{"name",ownName.isEmpty()?user:ownName},{"note",ownNote},{"meetings",meetings},{"invitation",invitation},{"plan",plan},{"reply",reply},
         {"calls",live},{"files",files},{"results",found},
         {"calendarError",calendarError},{"updated",updated},{"photo",peers.value(user).photo},
         {"screens",screens},{"screensState",screensState},{"screensError",screensError}};

@@ -708,7 +708,16 @@
   "Empieza en %n días"
  ],
  "Reminder": "Recordatorio",
- "no answer": "sin respuesta",
  "tentative": "provisional",
- "declined": "rechazada"
+ "declined": "rechazada",
+ "reply requested": "se espera respuesta",
+ "Comment to the organizer": "Comentario para el organizador",
+ "Tentative": "Provisional",
+ "Decline the invitation? Exchange will remove the meeting from your calendar.": "¿Rechazar la invitación? Exchange quitará la reunión de su calendario.",
+ "You accepted the invitation": "Ha aceptado la invitación",
+ "You may take part": "Quizá participe",
+ "You declined the invitation": "Ha rechazado la invitación",
+ "Change the answer": "Cambiar la respuesta",
+ "Could not send the answer": "No se pudo enviar la respuesta",
+ "Exchange did not confirm the answer. The organizer may have got it: look in the calendar before trying again.": "Exchange no confirmó la respuesta. Es posible que el organizador la haya recibido: mire el calendario antes de volver a intentarlo."
 }

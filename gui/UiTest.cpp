@@ -2029,6 +2029,7 @@ private Q_SLOTS:
             <m:ResponseCode>NoError</m:ResponseCode><t:CalendarItem>
             <t:ItemId Id="example"/><t:Subject>План &amp; бюджет</t:Subject><t:IsMeeting>true</t:IsMeeting>
             <t:MyResponseType>NoResponseReceived</t:MyResponseType><t:CalendarItemType>Occurrence</t:CalendarItemType>
+            <t:IsResponseRequested>false</t:IsResponseRequested>
             <t:Start>2026-01-08T10:00:00Z</t:Start><t:End>2026-01-08T11:00:00Z</t:End>
             <t:Organizer><t:Mailbox><t:Name>Анна</t:Name></t:Mailbox></t:Organizer>
             <t:ExtendedProperty><t:Value>https://meet.example.org/test</t:Value></t:ExtendedProperty>
@@ -2041,6 +2042,7 @@ private Q_SLOTS:
         QVERIFY(m["isMeeting"].toBool());
         QCOMPARE(m["response"].toString(),QString("noResponseReceived"));
         QVERIFY(m["recurring"].toBool());
+        QVERIFY(!m["wanted"].toBool());
         QCOMPARE(m["link"].toString(),QString("https://meet.example.org/test"));
         QCOMPARE(m["end"].toLongLong()-m["start"].toLongLong(),3600);
         QVERIFY(Calendar::parse("<ResponseCode>ErrorAccessDenied</ResponseCode>",error).isEmpty());
@@ -2165,6 +2167,78 @@ private Q_SLOTS:
         client.closeMedia();
         QCOMPARE(client.plan["state"].toString(),QString("failed"));
         QVERIFY(client.plan["error"].toString().contains('\n'));
+        client.mode="login";
+    }
+
+    void meetingAnswer()
+    {
+        // The request: the kind of the answer, the comment before the reference to the meeting.
+        const auto body=Calendar::answerRequest("A&B","K1","decline"," Занят %1 <весь день> ");
+        QXmlStreamReader xml(body);
+        QStringList names;
+        QString comment,id,key,how;
+        while (!xml.atEnd()) {
+            if (xml.readNext()!=QXmlStreamReader::StartElement) continue;
+            const auto name=xml.name().toString();
+            names+=name;
+            if (name=="CreateItem") how=xml.attributes().value("MessageDisposition").toString();
+            if (name=="ReferenceItemId") { id=xml.attributes().value("Id").toString(); key=xml.attributes().value("ChangeKey").toString(); }
+            if (name=="Body" && names.contains("DeclineItem")) comment=xml.readElementText();
+        }
+        QVERIFY(!xml.hasError());
+        QCOMPARE(names.mid(names.indexOf("DeclineItem")),(QStringList{"DeclineItem","Body","ReferenceItemId"}));
+        QCOMPARE(comment,QString("Занят %1 <весь день>"));
+        QCOMPARE(id,QString("A&B")); QCOMPARE(key,QString("K1")); QCOMPARE(how,QString("SendAndSaveCopy"));
+        QVERIFY(Calendar::answerRequest("1","K","accept",{}).contains("<t:AcceptItem><t:ReferenceItemId"));
+        QVERIFY(Calendar::answerRequest("1","K","tentative",{}).contains("<t:TentativelyAcceptItem>"));
+        QVERIFY(Calendar::answerRequest("1","K","other",{}).isEmpty());
+
+        const QByteArray version="<R><ResponseCode>NoError</ResponseCode><ItemId Id=\"1\" ChangeKey=\"K\"/></R>", good="<R><ResponseCode>NoError</ResponseCode></R>";
+        const auto start=QDateTime::currentSecsSinceEpoch()+3600;
+        const auto row=[&](const char *id,const char *response) {
+            return QVariantMap{{"id",id},{"title","План"},{"start",start},{"end",start+3600},{"isMeeting",true},{"response",response}};
+        };
+        Client client;
+        client.mode="online"; client.ews="https://mail.example.org/ews";
+        client.meetings={row("1","noResponseReceived")};
+        const auto response=[&]{ return client.meetings.first().toMap()["response"].toString(); };
+        client.answerMeeting("2","accept");
+        client.answerMeeting("1","perhaps");
+        QVERIFY(client.exchangeAnswers.isEmpty());
+        // No version of the meeting: nothing is sent.
+        client.answerMeeting("1","accept");
+        client.exchangeAnswered(client.exchangeSerial,{},"Exchange · timeout");
+        QCOMPARE(client.reply["state"].toString(),QString("failed"));
+        QVERIFY(client.reply["error"].toString().endsWith("Exchange · timeout"));
+        QVERIFY(client.exchangeAnswers.isEmpty());
+        // Sent, but doubtful, then refused.
+        for (const auto &[body,problem]:{std::pair<QByteArray,QString>{"","Exchange · timeout"},{"<R><ResponseCode>ErrorAccessDenied</ResponseCode></R>",""}}) {
+            client.answerMeeting("1","accept");
+            QCOMPARE(client.reply["state"].toString(),QString("busy"));
+            client.answerMeeting("1","decline");   // one at a time
+            QCOMPARE(client.exchangeAnswers.size(),1);
+            client.exchangeAnswered(client.exchangeSerial,version);
+            QCOMPARE(client.exchangeAnswers.size(),1);
+            client.exchangeAnswered(client.exchangeSerial,body,problem);
+            QCOMPARE(client.reply["state"].toString(),QString("failed"));
+            QCOMPARE(response(),QString("noResponseReceived"));
+        }
+        client.answerMeeting("1","accept");
+        client.exchangeAnswered(client.exchangeSerial,version);
+        client.exchangeAnswered(client.exchangeSerial,good);
+        QVERIFY(client.reply.isEmpty());
+        QCOMPARE(response(),QString("accept"));
+        // The calendar gives the meeting another id: the card follows it, once.
+        QSignalSpy moved(&client,&Client::meetingMoved);
+        client.setMeetings({row("new","accept")});
+        QCOMPARE(moved.size(),1);
+        QCOMPARE(moved.first().at(1).toString(),QString("new"));
+        client.setMeetings({row("newer","accept")});
+        QCOMPARE(moved.size(),1);
+        // Cut off on the way.
+        client.answerMeeting("newer","tentative");
+        client.closeMedia();
+        QVERIFY(client.reply.isEmpty());
         client.mode="login";
     }
 
@@ -3210,7 +3284,7 @@ private Q_SLOTS:
             QVERIFY(bar(0)!=bar(1) && bar(1)!=bar(2) && bar(0)!=bar(2));
             QTRY_VERIFY(item("meetingKind6") && item("meetingKind6")->isVisible());
             QCOMPARE(kind(3),QString("Собрание"));
-            QCOMPARE(kind(4),QString("Собрание · нет ответа"));
+            QCOMPARE(kind(4),QString("Собрание · ждут ответа"));
             QCOMPARE(kind(5),QString("Собрание · под вопросом"));
             QCOMPARE(kind(6),QString("Собрание · отклонено"));
             QVERIFY(!item("meetingBar3")->property("hollow").toBool() && item("meetingBar4")->property("hollow").toBool());
@@ -3360,6 +3434,44 @@ private Q_SLOTS:
             at(-60,1800);
             QTRY_COMPARE(status(),QString("Встреча идёт"));
             QTRY_VERIFY(item("joinEvent")->isVisible());
+            // The answer to the invitation: given, changed, and declined only after a question.
+            QVERIFY(!item("meetingAnswer")->isVisible());   // nobody asks me
+            change({{"response","noResponseReceived"},{"recurring",true}});
+            QTRY_VERIFY(item("answerAccept")->isVisible());
+            QTest::qWait(150);
+            capture("meeting-answer");
+            click(item("answerAccept"));
+            const auto response=[&]{ return item("meetingCard")->property("event").toMap()["response"].toString(); };
+            QTRY_COMPARE(response(),QString("accept"));
+            QTRY_VERIFY(item("answerGiven")->isVisible() && !item("answerAccept")->isVisible());
+            QCOMPARE(item("answerGiven")->property("text").toString(),QString("Вы приняли приглашение"));
+            QTest::qWait(150);
+            capture("meeting-answered");
+            click(item("answerChange"));
+            QTRY_VERIFY(item("answerDecline")->isVisible());
+            QTest::qWait(100);
+            click(item("answerDecline"));
+            QTRY_VERIFY(item("promptEntry") && item("promptEntry")->isVisible());
+            QTest::qWait(200);
+            capture("meeting-decline");
+            click(item("promptCancel"));
+            QTest::qWait(200);
+            QCOMPARE(response(),QString("accept"));
+            click(item("answerChange"));
+            QTRY_VERIFY(item("answerDecline")->isVisible());
+            QTest::qWait(100);
+            click(item("answerDecline"));
+            QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+            QTest::qWait(200);
+            click(item("promptOk"));
+            QTRY_COMPARE(response(),QString("decline"));
+            QTest::qWait(200);
+            client.reply={{"id",id},{"state","failed"},{"error","Exchange · нет связи"}};
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(item("answerError")->isVisible());
+            client.reply.clear();
+            change({{"response",{}}});
+            QTRY_VERIFY(!item("meetingAnswer")->isVisible());
             const auto card=item("meetingCard"), header=item("meetingHeader"), line=item("meetingTitleLine");
             const auto size=window->size();
             window->resize(1000,560);

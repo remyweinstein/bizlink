@@ -19,6 +19,11 @@ QString conferenceTitle(QString title);
 // A new meeting ("title", "start", "end", "location", "text", "people": addresses), with a Skype conference
 // if it has "link", the web address, and "conference", the uri. Exchange sends the invitations.
 QByteArray createRequest(const QVariantMap &meeting);
+// My answer to an invitation, "accept", "tentative" or "decline", with a comment for the organizer.
+// It names the version of the meeting, which is asked for first.
+QByteArray changeKeyRequest(const QString &id);
+QString changeKey(const QByteArray &body);
+QByteArray answerRequest(const QString &id,const QString &key,const QString &answer,const QString &text);
 // Whether Exchange has made it; if not, error is its reason.
 bool created(const QByteArray &body,QString &error);
 // The reason in an answer that is a SOAP fault.

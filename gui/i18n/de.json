@@ -708,7 +708,16 @@
   "Beginnt in %n Tagen"
  ],
  "Reminder": "Erinnerung",
- "no answer": "keine Antwort",
  "tentative": "mit Vorbehalt",
- "declined": "abgelehnt"
+ "declined": "abgelehnt",
+ "reply requested": "Antwort erbeten",
+ "Comment to the organizer": "Kommentar an den Organisator",
+ "Tentative": "Mit Vorbehalt",
+ "Decline the invitation? Exchange will remove the meeting from your calendar.": "Einladung ablehnen? Exchange entfernt die Besprechung aus Ihrem Kalender.",
+ "You accepted the invitation": "Sie haben die Einladung angenommen",
+ "You may take part": "Sie nehmen vielleicht teil",
+ "You declined the invitation": "Sie haben die Einladung abgelehnt",
+ "Change the answer": "Antwort ändern",
+ "Could not send the answer": "Die Antwort konnte nicht gesendet werden",
+ "Exchange did not confirm the answer. The organizer may have got it: look in the calendar before trying again.": "Exchange hat die Antwort nicht bestätigt. Der Organisator hat sie möglicherweise erhalten: Sehen Sie im Kalender nach, bevor Sie es erneut versuchen."
 }

@@ -11,7 +11,7 @@ Flickable {
     readonly property real whole:header.full+body.height+48
     clip:true; contentWidth:width; contentHeight:!title.foldable || whole<=height?whole:Math.max(whole,height+title.foldable)
     ScrollBar.vertical:ScrollBar { topPadding:header.full-title.foldable }
-    Connections { target:page; function onMeetingIdChanged(){ meeting.contentY=0 } }
+    Connections { target:page; function onMeetingIdChanged(){ meeting.contentY=0; meeting.changing=false } }
     function timeLabel() {
         if (!event.start) return ""
         let d=new Date(event.start*1000)
@@ -19,6 +19,15 @@ Flickable {
         if (event.allDay) return qsTr("%1, all day").arg(day)
         return (d.toDateString()===new Date().toDateString()?"":day+", ")+Qt.formatTime(d,"hh:mm")+" – "+Qt.formatTime(new Date(event.end*1000),"hh:mm")
     }
+    // My answer: given while the meeting has not ended, and changed later.
+    readonly property var reply:biz.data.reply||({})
+    readonly property bool sending:reply.state==="busy"
+    readonly property bool answered:["accept","tentative","decline"].includes(event.response)
+    readonly property bool invited:{
+        ticks
+        return !!event.isMeeting && !event.cancelled && event.end*1000>Date.now() && (answered || ["noResponseReceived","unknown"].includes(event.response))
+    }
+    property bool changing:false
     property int ticks:0
     Timer { interval:5000; repeat:true; running:meeting.visible; onTriggered:++meeting.ticks }
     // What goes on with the meeting now: the text and the colour of its mark.
@@ -37,7 +46,7 @@ Flickable {
     }
     Item {
         id:header; objectName:"meetingHeader"; y:meeting.contentY; width:meeting.width; height:full-title.folded
-        readonly property real full:title.y+title.full+6+info.height+(buttons.visible?18+buttons.height:0)+24
+        readonly property real full:title.y+title.full+6+info.height+(actions.height?18+actions.height:0)+24
         CardBand { anchors.fill:parent }
         FoldingText {
             id:title; name:"meetingTitle"; x:meeting.inset; y:24; width:parent.width-2*x
@@ -55,15 +64,40 @@ Flickable {
             Caption { text:meeting.event.location||""; color:"#bfffffff"; width:parent.width; visible:!!text }
             Caption { text:qsTr("Organizer: %1").arg(meeting.event.organizer||""); visible:!!meeting.event.organizer; color:"#bfffffff"; width:parent.width }
         }
-        Flow {
-            id:buttons; x:title.x; y:info.y+info.height+18; width:title.width; spacing:10
-            visible:!!meeting.event.link && !meeting.event.cancelled
-            HeaderButton { objectName:"joinEvent"; primary:true; glyph:biz.data.media?"call":"chat"; text:qsTr("Join"); onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
-            HeaderButton { glyph:"muted"; text:qsTr("Without audio"); visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
-            HeaderButton {
-                objectName:"copyEventLink"
-                readonly property bool copied:page.copiedLink===meeting.event.link
-                glyph:copied?"tick":"link"; text:copied?qsTr("Copied"):qsTr("Copy the link"); onClicked:page.copyLink(meeting.event.link)
+        Column {
+            id:actions; x:title.x; y:info.y+info.height+18; width:title.width; spacing:12
+            Flow {
+                width:parent.width; spacing:10
+                visible:!!meeting.event.link && !meeting.event.cancelled
+                HeaderButton { objectName:"joinEvent"; primary:true; glyph:biz.data.media?"call":"chat"; text:qsTr("Join"); onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
+                HeaderButton { glyph:"muted"; text:qsTr("Without audio"); visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
+                HeaderButton {
+                    objectName:"copyEventLink"
+                    readonly property bool copied:page.copiedLink===meeting.event.link
+                    glyph:copied?"tick":"link"; text:copied?qsTr("Copied"):qsTr("Copy the link"); onClicked:page.copyLink(meeting.event.link)
+                }
+            }
+            Flow {
+                id:answers; objectName:"meetingAnswer"; width:parent.width; spacing:10
+                visible:meeting.invited; enabled:!meeting.sending
+                readonly property bool choosing:!meeting.answered || meeting.changing
+                function answer(kind) { meeting.changing=false; biz.answerMeeting(meeting.event.id,kind) }
+                HeaderButton { objectName:"answerAccept"; visible:answers.choosing; base:"#2f8f4e"; glyph:"tick"; text:qsTr("Accept"); onClicked:answers.answer("accept") }
+                HeaderButton { objectName:"answerTentative"; visible:answers.choosing; glyph:"clock"; text:qsTr("Tentative"); onClicked:answers.answer("tentative") }
+                HeaderButton {
+                    objectName:"answerDecline"; visible:answers.choosing; glyph:"close"; text:qsTr("Decline")
+                    onClicked:{ meeting.changing=false; page.prompt("decline",qsTr("Decline the invitation? Exchange will remove the meeting from your calendar."),"",meeting.event.id) }
+                }
+                Caption {
+                    objectName:"answerGiven"; visible:!answers.choosing; color:"white"; height:36; verticalAlignment:Text.AlignVCenter
+                    text:({accept:qsTr("You accepted the invitation"),tentative:qsTr("You may take part"),decline:qsTr("You declined the invitation")})[meeting.event.response]||""
+                }
+                HeaderButton { objectName:"answerChange"; visible:!answers.choosing; text:qsTr("Change the answer"); onClicked:meeting.changing=true }
+                BusyIndicator { width:24; height:36; visible:running; running:meeting.sending; palette.dark:"white" }
+            }
+            Caption {
+                objectName:"answerError"; width:parent.width; wrapMode:Text.Wrap; color:"#ffb0b0"; visible:!!text
+                text:meeting.reply.id===meeting.event.id?meeting.reply.error||"":""
             }
         }
     }

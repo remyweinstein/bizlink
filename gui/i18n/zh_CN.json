@@ -701,7 +701,16 @@
   "%n 天后开始"
  ],
  "Reminder": "提醒",
- "no answer": "未答复",
  "tentative": "暂定",
- "declined": "已拒绝"
+ "declined": "已拒绝",
+ "reply requested": "待答复",
+ "Comment to the organizer": "给组织者的留言",
+ "Tentative": "暂定",
+ "Decline the invitation? Exchange will remove the meeting from your calendar.": "拒绝邀请？Exchange 会将该会议从您的日历中移除。",
+ "You accepted the invitation": "您已接受邀请",
+ "You may take part": "您可能参加",
+ "You declined the invitation": "您已拒绝邀请",
+ "Change the answer": "更改答复",
+ "Could not send the answer": "无法发送答复",
+ "Exchange did not confirm the answer. The organizer may have got it: look in the calendar before trying again.": "Exchange 未确认该答复。组织者可能已收到：再次尝试前请先查看日历。"
 }

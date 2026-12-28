@@ -42,7 +42,7 @@ affiliated with Microsoft.
 - Your screen can be shown over RDP too: to those whose program does not take
   video, or by your choice. The other person can then control it if you allow it,
   and you can stop that at any time
-- Exchange (EWS) meetings for the next 30 days, with reminders; scheduling a meeting with a Skype link
+- Exchange (EWS) meetings for the next 30 days, with reminders; answering invitations; scheduling a meeting with a Skype link
 - Notifications, unread count on the Dock icon and a mark on it while the
   connection is lost (macOS); a grey tray icon on Windows and Linux
 - Your own sounds for new messages and incoming calls

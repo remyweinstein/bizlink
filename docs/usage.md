@@ -94,8 +94,11 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   or a subdomain of it. Links in invitation text depend on the platform.
 - The bar on the left and the label in the list of meetings tell the kind of the entry: blue is a "Skype meeting",
   purple a "Meeting" without a Skype link, orange a "Reminder", an entry with nobody invited. The time of a
-  meeting in progress is green. An outlined bar means that the invitation is not accepted: not answered,
-  tentative or declined. The ↻ icon marks a meeting of a series.
+  meeting in progress is green. An outlined bar means that the invitation is not accepted: a reply
+  is requested, tentative or declined. The ↻ icon marks a meeting of a series.
+- The card of a meeting answers its invitation: "Accept", "Tentative" or "Decline" with a comment. Exchange
+  sends the answer to the organizer by mail. For a meeting of a series the answer is for the chosen day only.
+  Exchange removes a declined meeting from the calendar.
 - The card of a meeting shows the pictures of its invitation, those in the text and attached ones,
   below the text. Pictures the text loads from the internet are not shown.
 - "Start a meeting" in the Meetings tab opens a new Skype meeting at once, with or without audio.

@@ -105,6 +105,9 @@ public:
     // "error", "link".
     Q_INVOKABLE void planMeeting(QVariantMap meeting);
     Q_INVOKABLE void forgetPlan();
+    // My answer to the invitation: "accept", "tentative" or "decline". The organizer gets it by mail, with the text.
+    // How it goes is in data.reply: "id" of the meeting, "state" (busy, failed), "error".
+    Q_INVOKABLE void answerMeeting(QString id, QString answer, QString text = {});
     // For presenters: "mute", "present", "attend", "remove" a person, "muteAll", "attendAll", "lock", "unlock".
     Q_INVOKABLE void manageMeeting(QString room, QString action, QString person = {});
     // A link opened in another program: asked about once there is a connection to join through.
@@ -179,6 +182,7 @@ Q_SIGNALS:
     void selectedChanged();
     void organizationChanged();
     void invitationPicturesChanged();
+    void meetingMoved(QString from, QString to);
     void messagesChanged();
     void draftChanged(QString id);
     // Play a sound of a kind ("notifySound", "ringtone") once, from Settings.
@@ -321,6 +325,9 @@ private:
     void exchangeAnswered(int serial, const QByteArray &body, const QString &problem = {});
     QVariantMap plan, planned;   // for the form; the meeting on its way to the calendar
     qint64 planSerial=0;
+    QVariantMap reply;     // my answer to an invitation, on its way or failed
+    QVariantMap replied;   // the meeting answered: Exchange may give it another id
+    void meetingAnswered(const QString &id, const QString &answer);
     void planFailed(const QString &reason);
     void sendPlan(const QVariantMap &meeting);
     void conferencePlanned(const QString &uri, const QString &link, const QString &reason);

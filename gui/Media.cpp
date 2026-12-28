@@ -327,6 +327,17 @@ void Client::setMeetings(QVariantList rows)
             else if (*existing!=title) titles[key].clear();
         }
     }
+    if (!replied.isEmpty()) {
+        // After an answer the meeting may come back under another id: the open card goes on with it.
+        const auto was=std::exchange(replied,{});
+        QString next;
+        for (const auto &entry:meetings) {
+            const auto row=entry.toMap();
+            if (row["id"]==was["id"]) { next.clear(); break; }
+            if (row["start"]==was["start"] && row["title"]==was["title"]) next=row["id"].toString();
+        }
+        if (!next.isEmpty()) Q_EMIT meetingMoved(was["id"].toString(),next);
+    }
     if (calendarTitles!=titles) {
         calendarTitles=std::move(titles);
         saveSoon();
@@ -359,6 +370,7 @@ void Client::closeMedia()
     delete exchange; exchange=nullptr;
     delete staffNet; staffNet=nullptr;
     exchangeAnswers.clear();
+    reply.clear(); replied.clear();
     if (plan.value("state")=="busy") {
         const bool sent=planned.isEmpty();
         planFailed(tr("Disconnected from the server")+(sent ? "\n"+
@@ -679,6 +691,49 @@ void Client::sendPlan(const QVariantMap &meeting)
         refreshCalendar();
         Q_EMIT peopleChanged();
     });
+}
+
+void Client::answerMeeting(QString id,QString answer,QString text)
+{
+    if (mode!="online" || reply.value("state")=="busy" || !QStringList{"accept","tentative","decline"}.contains(answer)) return;
+    if (std::none_of(meetings.cbegin(),meetings.cend(),[&](const QVariant &m){ return m.toMap()["id"]==id; })) return;
+    const auto fail=[this,id](const QString &reason) {
+        reply={{"id",id},{"state","failed"},{"error",reason}};
+        Q_EMIT peopleChanged();
+    };
+    if (offlineDemo) { meetingAnswered(id,answer); return; }
+    if (ews.isEmpty()) { fail(tr("The server did not give an Exchange address.")); return; }
+    reply={{"id",id},{"state","busy"}};
+    Q_EMIT peopleChanged();
+    askExchange(Calendar::changeKeyRequest(id),[this,id,answer,text,fail](const QByteArray &body) {
+        const auto key=Calendar::changeKey(body);
+        if (key.isEmpty()) {   // nothing is sent yet
+            QString error;
+            Calendar::created(body,error);
+            fail(tr("Could not send the answer")+(!error.isEmpty()?"\n"+error:exchangeProblem.isEmpty()?QString():"\n"+exchangeProblem));
+            return;
+        }
+        askExchange(Calendar::answerRequest(id,key,answer,text),[this,id,answer,fail](const QByteArray &body) {
+            QString error;
+            if (Calendar::created(body,error)) meetingAnswered(id,answer);
+            else fail(!error.isEmpty()?tr("Could not send the answer")+"\n"+error:(exchangeProblem.isEmpty()?QString():exchangeProblem+"\n")
+                +tr("Exchange did not confirm the answer. The organizer may have got it: look in the calendar before trying again."));
+            refreshCalendar();
+        });
+    });
+}
+
+void Client::meetingAnswered(const QString &id,const QString &answer)
+{
+    reply.clear();
+    for (auto &entry:meetings) {
+        auto row=entry.toMap();
+        if (row["id"]!=id) continue;
+        row["response"]=answer;
+        entry=row;
+        if (!offlineDemo) replied=row;
+    }
+    Q_EMIT peopleChanged();
 }
 
 void Client::activateNotification(QString target)

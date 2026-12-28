@@ -715,7 +715,16 @@
   "Начнётся через %n дней"
  ],
  "Reminder": "Уведомление",
- "no answer": "нет ответа",
  "tentative": "под вопросом",
- "declined": "отклонено"
+ "declined": "отклонено",
+ "reply requested": "ждут ответа",
+ "Comment to the organizer": "Комментарий организатору",
+ "Tentative": "Под вопросом",
+ "Decline the invitation? Exchange will remove the meeting from your calendar.": "Отклонить приглашение? Exchange уберёт встречу из вашего календаря.",
+ "You accepted the invitation": "Вы приняли приглашение",
+ "You may take part": "Ваше участие под вопросом",
+ "You declined the invitation": "Вы отклонили приглашение",
+ "Change the answer": "Изменить ответ",
+ "Could not send the answer": "Не удалось отправить ответ",
+ "Exchange did not confirm the answer. The organizer may have got it: look in the calendar before trying again.": "Exchange не подтвердил ответ. Организатор мог его получить: прежде чем пробовать снова, посмотрите в календарь."
 }

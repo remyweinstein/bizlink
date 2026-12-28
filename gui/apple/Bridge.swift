@@ -328,7 +328,7 @@ public func loadCalendar(_ raw: UnsafePointer<CChar>, _ login: UnsafePointer<CCh
                  "start":Int($0.start.timeIntervalSince1970), "end":Int($0.end.timeIntervalSince1970),
                  "link":$0.joinLink ?? "", "conferenceLink":$0.conferenceLink ?? "",
                  "cancelled":$0.cancelled, "allDay":$0.allDay, "isMeeting":$0.isMeeting,
-                 "response":$0.response.rawValue, "recurring":$0.recurring]
+                 "response":$0.response.rawValue, "recurring":$0.recurring, "wanted":$0.wanted]
             }
             changes.append(["meetings":rows])
         } catch { if service === calendar { changes.append(["calendarError":error.localizedDescription]) } }

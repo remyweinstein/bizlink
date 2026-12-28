@@ -69,6 +69,7 @@ Item {
     }
     Connections {
         target:biz
+        function onMeetingMoved(from,to) { if(page.meetingId===from) page.meetingId=to }
         function onOpenMeeting(id) { page.tab=1; page.meetingId=id }
         function onShowChat() { page.tab=0; page.details=false }
         function onQuestion(token,text,yes,no) {
@@ -204,7 +205,7 @@ Item {
         contentItem:ColumnLayout {
             spacing:12
             Caption { text:dialog.title; Layout.fillWidth:true; wrapMode:Text.Wrap; font.weight:Font.DemiBold }
-            Field { id:entry; objectName:"promptEntry"; visible:["add","join"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":"user@company.ru" }
+            Field { id:entry; objectName:"promptEntry"; visible:["add","join","decline"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":dialog.kind==="decline"?qsTr("Comment to the organizer"):"user@company.ru" }
             Field { id:category; visible:dialog.kind==="add"; Layout.fillWidth:true; placeholderText:qsTr("Group") }
             ActionButton {
                 objectName:"joinInBrowser"; visible:dialog.kind==="join" && !!dialog.web; text:qsTr("Open in the browser")
@@ -219,13 +220,14 @@ Item {
                 }
                 ActionButton {
                     objectName:"promptOk"
-                    text:dialog.kind==="ask" && dialog.yes?dialog.yes:dialog.kind==="join"?qsTr("Join"):dialog.kind==="meet"?qsTr("Start"):qsTr("OK"); primary:true
+                    text:dialog.kind==="ask" && dialog.yes?dialog.yes:dialog.kind==="join"?qsTr("Join"):dialog.kind==="meet"?qsTr("Start"):dialog.kind==="decline"?qsTr("Decline"):qsTr("OK"); primary:true
                     onClicked:{
                         dialog.close()
                         let k=dialog.kind,t=dialog.targetId
                         if(k==="ask") biz.answer(dialog.token,true)
                         else if(k==="clear") { biz.clearCalls(""); page.recent={} }
                         else if(k==="clearWith") { biz.clearCalls(t); if(page.recent.uri===t) page.recent={} }
+                        else if(k==="decline") biz.answerMeeting(t,"decline",entry.text)
                         else if(k==="block") biz.privacy(t,32000)
                         else if(k==="join") biz.meeting(entry.text,!!biz.data.media)
                         else if(k==="eject") biz.manageMeeting(t.split("\n")[0],"remove",t.split("\n")[1])
