@@ -35,6 +35,8 @@ class Client final : public QObject {
     Q_PROPERTY(QVariantMap data READ data NOTIFY peopleChanged)
     // The manager and the employees for the contact card, as asked by organization().
     Q_PROPERTY(QVariantMap staff READ organizationInfo NOTIFY organizationChanged)
+    // The pictures of the open invitation; apart from the data, which is read again too often for them.
+    Q_PROPERTY(QStringList invitationPictures READ invitationPictures NOTIFY invitationPicturesChanged)
     Q_PROPERTY(QVariantMap settings READ settings NOTIFY settingsChanged)
     Q_PROPERTY(QStringList log READ log NOTIFY logChanged)
     Q_PROPERTY(Recordings *recordings READ recordings CONSTANT)
@@ -94,8 +96,21 @@ public:
     Q_INVOKABLE void organization(QString id, bool whole);
     Q_INVOKABLE void openColleague(QString id, QString name);
     QVariantMap organizationInfo() const;
+    QStringList invitationPictures() const { return pictures; }
     Q_INVOKABLE void group(QString action, QString id, QString value);
     Q_INVOKABLE void meeting(QString link, bool audio);
+    Q_INVOKABLE void startMeeting(bool audio);   // a new one, with nobody invited yet
+    // A meeting for later in the calendar, with a link to a new Skype meeting if "skype": "title", "start", "end" (Unix time),
+    // "location", "text", "people" (addresses). How it goes is in data.plan: "state" (busy, done, failed),
+    // "error", "link".
+    Q_INVOKABLE void planMeeting(QVariantMap meeting);
+    Q_INVOKABLE void forgetPlan();
+    // For presenters: "mute", "present", "attend", "remove" a person, "muteAll", "attendAll", "lock", "unlock".
+    Q_INVOKABLE void manageMeeting(QString room, QString action, QString person = {});
+    // A link opened in another program: asked about once there is a connection to join through.
+    void openLink(const QUrl &link);
+    Q_INVOKABLE QString takeLink();
+    Q_INVOKABLE bool canJoin(const QString &link) const;   // a web link to a Skype meeting, while online
     Q_INVOKABLE void media(QString action, QString key);
     // Add a person to the call; a direct call becomes a conference.
     // The mouse (pixels of the picture) and the keyboard for a screen under our control: sfb_input.
@@ -155,6 +170,7 @@ Q_SIGNALS:
     void questionClosed(QString token);
     void showChat();
     void openMeeting(QString id);
+    void linkOpened();
     void raiseWindow();
     void stateChanged();
     void errorChanged();
@@ -162,6 +178,7 @@ Q_SIGNALS:
     void listsChanged();   // follows peopleChanged, once the lists for QML are dropped
     void selectedChanged();
     void organizationChanged();
+    void invitationPicturesChanged();
     void messagesChanged();
     void draftChanged(QString id);
     // Play a sound of a kind ("notifySound", "ringtone") once, from Settings.
@@ -194,12 +211,15 @@ private:
     struct Person {
         QString name, draft, photo, conferenceKey, receiptSent;
         QString focus;             // the address to join it at; older history has only the key
+        QString link;              // its web address, as the server told
         QVariantMap fields;
         QSet<QString> members;
         QVariantMap memberNames;   // as the meeting told them: most are not contacts
         // Who is in the meeting now: more than its chat has, some come by phone.
         struct Attendee { QString name; bool audio = false, camera = false; quint32 audioId = 0, videoId = 0; bool muted = false; };
         QMap<QString, Attendee> attendees;
+        QSet<QString> presenters;  // of them
+        bool locked = false;       // nobody else can join
         void *chat = nullptr;
         bool multi = false, meeting = false, typing = false;
         QSet<QString> groups;
@@ -240,8 +260,13 @@ private:
     QString returning;
     QTimer returnWait;
     static bool canReturn(const Person &p);
+    static QString focusOf(const Person &p);
+    static QString organizerOf(const Person &p);
+    QString joinLink(const Person &p) const;   // to invite others by; the web address when known
+    QString waitingLink;
     void returnFailed(const QString &reason = {});
     QString meetingRoomFor(const QString &id) const;
+    QString joinedRoomFor(const QString &link) const;
     void meetingOpened(const QString &room);
     // The conversation of the conference that is to replace a direct call.
     QString addingRoom;
@@ -292,6 +317,13 @@ private:
     void askExchange(const QByteArray &body, ExchangeAnswer done);
     QMap<int, ExchangeAnswer> exchangeAnswers;
     int exchangeSerial=0;
+    QString exchangeProblem;   // why the answer is empty, while its handler runs
+    void exchangeAnswered(int serial, const QByteArray &body, const QString &problem = {});
+    QVariantMap plan, planned;   // for the form; the meeting on its way to the calendar
+    qint64 planSerial=0;
+    void planFailed(const QString &reason);
+    void sendPlan(const QVariantMap &meeting);
+    void conferencePlanned(const QString &uri, const QString &link, const QString &reason);
     class QNetworkAccessManager *staffNet=nullptr;
     class QNetworkAccessManager *exchangeManager(const QUrl &endpoint);
     class QNetworkReply *postExchange(class QNetworkAccessManager *net, const QUrl &endpoint, const QByteArray &body);
@@ -345,6 +377,10 @@ private:
     QString conferenceTitle(const QString &key) const;
     QString requestedMeeting;
     QVariantMap invitation;
+    QString picturesOf;   // the meeting whose pictures are here or on the way
+    QStringList pictures;
+    void askPictures(const QString &id);
+    static QString pictureSource(const QByteArray &file);
     void demoExtras();
     // A notice goes away by itself in 20 seconds, unless it "stays".
     void warn(const QString &reason, bool stays = false);

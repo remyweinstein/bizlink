@@ -359,6 +359,20 @@ Popup {
                     ActionButton { objectName:"chooseDownloadFolder"; text:qsTr("Choose…"); onClicked:biz.chooseDownloadFolder() }
                 }
             }
+            Heading { visible:!!biz.settings.openLinksOffered; text:qsTr("Meeting links") }
+            Section {
+                visible:!!biz.settings.openLinksOffered
+                Check {
+                    objectName:"openLinks"
+                    text:qsTr("Open meeting links in BizLink")
+                    checked:!!biz.settings.openLinks
+                    onToggled:{ biz.setting("openLinks",checked); checked=Qt.binding(()=>!!biz.settings.openLinks) }
+                }
+                Caption {
+                    Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.sub
+                    text:qsTr("The conf: links of Skype for Business in the browser and mail. BizLink asks before it joins.")
+                }
+            }
             Heading { text:qsTr("Close button") }
             Section {
                 Repeater {

@@ -78,6 +78,11 @@ struct sip_session {
 	gboolean sfb_mic_sent;     /* ...to this */
 	gboolean sfb_mic_asked;    /* pressed again meanwhile */
 
+	/* SfbMac: the people of the meeting by lower-case address, with their
+	 * microphones (see sfb_conf_people_of_user) */
+	GHashTable *sfb_people;
+	gboolean sfb_focus_locks;  /* the focus tells whether the meeting is locked */
+
 	/*
 	 * Media call related fields
 	 */
@@ -94,6 +99,10 @@ struct sip_session {
 	gchar *sfb_follows;
 	/* SfbMac: opened by the other side as important: their first message is */
 	gboolean sfb_important;
+	/* SfbMac: we are in only to learn the web address of a meeting for later
+	 * (see sfb_core_conf_plan) */
+	gboolean sfb_plan;
+	gint64 sfb_plan_token;
 
 	/*
 	 * Group Chat related fields

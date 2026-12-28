@@ -42,7 +42,7 @@ affiliated with Microsoft.
 - Your screen can be shown over RDP too: to those whose program does not take
   video, or by your choice. The other person can then control it if you allow it,
   and you can stop that at any time
-- Exchange (EWS) meetings for the coming week, with reminders
+- Exchange (EWS) meetings for the next 30 days, with reminders; scheduling a meeting with a Skype link
 - Notifications, unread count on the Dock icon and a mark on it while the
   connection is lost (macOS); a grey tray icon on Windows and Linux
 - Your own sounds for new messages and incoming calls
@@ -95,7 +95,7 @@ Checked in December 2026.
 | One-to-one and group chat | Yes | Yes | Yes |
 | Audio and video calls | Yes | Yes | Yes, if the plugin is built with them |
 | Screen sharing | Yes | Yes | Yes, if the plugin is built with it |
-| Exchange calendar | Meetings for the next week, reminders | Yes | For your presence status |
+| Exchange calendar | Meetings for the next 30 days, scheduling, reminders | Yes | For your presence status |
 | Kerberos / single sign-on | Kerberos, with the ticket of the system | Yes | Yes, depends on the system |
 | Licence | GPLv2+, open source | Proprietary | GPLv2+, open source |
 | Support | New versions in [Releases](../../releases) | 2016 and 2019 clients [ended on 14 October 2025](https://techcommunity.microsoft.com/blog/skype_for_business_blog/support-for-skype-for-business-server-2015-and-skype-for-business-server-2019-en/4460729); the [Mac client](https://www.microsoft.com/en-us/download/details.aspx?id=54108) was updated in August 2026 | Latest version, [1.25.0](https://sipe.sourceforge.io/), is from October 2019 |

@@ -2,11 +2,25 @@
 #pragma once
 #include <QDateTime>
 #include <QVariant>
+#include <QStringList>
 namespace Calendar {
 QByteArray request(QDate from);
 QByteArray detailsRequest(const QString &id);
 QVariantMap parseDetails(const QByteArray &body);
+// The pictures of an invitation: first what it has, then the files themselves.
+QByteArray picturesRequest(const QString &id);
+// Attachments to show, in the order of the text: those it refers to, then attached picture files.
+QStringList parsePictures(const QByteArray &body);
+QByteArray attachmentsRequest(const QStringList &ids);
+QList<QByteArray> parseAttachments(const QByteArray &body);
 QVariantList parse(const QByteArray &body,QString &error);
 QString conferenceKey(QString link);
 QString conferenceTitle(QString title);
+// A new meeting ("title", "start", "end", "location", "text", "people": addresses), with a Skype conference
+// if it has "link", the web address, and "conference", the uri. Exchange sends the invitations.
+QByteArray createRequest(const QVariantMap &meeting);
+// Whether Exchange has made it; if not, error is its reason.
+bool created(const QByteArray &body,QString &error);
+// The reason in an answer that is a SOAP fault.
+QString fault(const QByteArray &body);
 }

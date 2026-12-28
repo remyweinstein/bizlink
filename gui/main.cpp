@@ -7,6 +7,11 @@
 #endif
 #include <QQuickWindow>
 #include "Client.h"
+#include "LinkWatch.h"
+#ifndef Q_OS_MACOS
+#include "LinkPass.h"
+#include "LinkScheme.h"
+#endif
 #ifdef Q_OS_LINUX
 #include "ShareOverlay.h"
 #include "AppImage.h"
@@ -32,6 +37,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QMenu>
+#include <QTimer>
 
 // Notes on the window that the application is quitting, before its windows are closed.
 class QuitWatch final : public QObject {
@@ -52,6 +58,11 @@ int main(int argc, char **argv)
     // An AppImage starts as "AppRun"; the desktop finds the icon of a window by this name.
     static char name[] = "bizlink";
     if (!modules.isEmpty()) argv[0] = name;
+#endif
+#ifndef Q_OS_MACOS
+    const auto openedLink = LinkPass::takeFrom(argc, argv);
+    // Of this start only: not for the programs opened from here.
+    const auto activation = qgetenv("XDG_ACTIVATION_TOKEN");
 #endif
     QApplication app(argc, argv);
 #ifdef Q_OS_LINUX
@@ -79,7 +90,16 @@ int main(int argc, char **argv)
     }
 #endif
 #ifdef SFB_QT_MAC
-    if (!app.arguments().contains("--demo") && apple_other_copy()) return 0;
+    if (!app.arguments().contains("--demo") && apple_other_copy()) {
+        LinkWatch links([&app](const QUrl &url){ apple_pass_link(url.toEncoded().constData()); app.quit(); });
+        app.installEventFilter(&links);
+        QTimer::singleShot(700,&app,&QCoreApplication::quit);   // a link comes right after the start, if at all
+        return app.exec();
+    }
+#endif
+#ifndef Q_OS_MACOS
+    const auto linkName = LinkPass::nameFor(app.arguments().contains("--demo"));
+    if (!openedLink.isEmpty() && LinkPass::send(linkName, openedLink, activation)) return 0;
 #endif
     app.setOrganizationName("BizLink");
 #if defined(Q_OS_WIN)
@@ -136,6 +156,16 @@ int main(int argc, char **argv)
     nativeStrings();
     QObject::connect(&languages,&Languages::changed,&app,nativeStrings);
 #endif
+    LinkWatch links([&client](const QUrl &url){ client.openLink(url); });
+    app.installEventFilter(&links);
+#ifndef Q_OS_MACOS
+    LinkPass passed([&client](const QByteArray &link,const QByteArray &token){
+        if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN",token);   // Qt raises the window with it
+        client.openLink(QUrl(QString::fromUtf8(link)));
+    });
+    passed.listen(linkName);
+    LinkScheme::refresh();
+#endif
     if (app.arguments().contains("--demo")) client.startDemo();
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty()) return 1;
@@ -146,6 +176,7 @@ int main(int argc, char **argv)
     app.installEventFilter(&quitWatch);
 #ifdef SFB_QT_MAC
     apple_window(reinterpret_cast<void*>(window->winId()));
+    if (!client.demo() && apple_links_first()) client.setting("openLinks",true);
 #endif
     QObject::connect(&client,&Client::raiseWindow,window,[window]{
         if (window->visibility()==QWindow::Minimized) window->showNormal();
@@ -225,6 +256,9 @@ int main(int argc, char **argv)
     QObject::connect(&client,&Client::peopleChanged,window,syncStatus);
     QObject::connect(&client,&Client::stateChanged,window,syncStatus);
     syncStatus();
+#ifndef Q_OS_MACOS
+    if (!openedLink.isEmpty()) client.openLink(QUrl(QString::fromUtf8(openedLink)));
+#endif
     if (!client.demo()) client.restoreLogin();
     return app.exec();
 }

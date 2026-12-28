@@ -10,7 +10,9 @@
 #include <QAuthenticator>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
+#include <algorithm>
 #include <cstring>
+#include <utility>
 #include <QApplication>
 #include <QClipboard>
 #include <QBuffer>
@@ -147,6 +149,9 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("Join conference call"),
         QT_TR_NOOP("Failed to create the conversation for the call."),
         QT_TR_NOOP("Failed to join the conference"),
+        QT_TR_NOOP("Could not start the meeting"),
+        QT_TR_NOOP("The meeting was not changed"),
+        QT_TR_NOOP("You are not allowed to do this in the meeting."),
         QT_TR_NOOP("no reason given"),
         QT_TR_NOOP("Can't find a conference URI on this page:"),
         QT_TR_NOOP("\"%1\" is not a valid conference URI"),
@@ -354,10 +359,16 @@ void Client::closeMedia()
     delete exchange; exchange=nullptr;
     delete staffNet; staffNet=nullptr;
     exchangeAnswers.clear();
+    if (plan.value("state")=="busy") {
+        const bool sent=planned.isEmpty();
+        planFailed(tr("Disconnected from the server")+(sent ? "\n"+
+            tr("Exchange did not confirm the meeting. Look in the calendar before trying again: the invitations may have been sent.") : QString()));
+    }
     staff.clear(); staffPhotos.clear(); staffAsked.clear(); staffFailed.clear(); staffOf.clear();
     Q_EMIT organizationChanged();
     ++calendarGeneration;
     requestedMeeting.clear(); invitation.clear();
+    askPictures({});
     ews.clear(); updated.clear(); periodic.stop(); nextRefresh=0;
 }
 
@@ -390,7 +401,53 @@ void Client::meetingDetails(QString id)
             break;
         }
     }
+    askPictures(offlineDemo || ews.isEmpty() ? QString() : requestedMeeting);
     Q_EMIT peopleChanged();
+}
+
+// The calendar is read again every five minutes: the pictures stay as long as the meeting is open.
+void Client::askPictures(const QString &id)
+{
+    if (id==picturesOf) return;
+    picturesOf=id;
+    if (!pictures.isEmpty()) { pictures.clear(); Q_EMIT invitationPicturesChanged(); }
+    if (id.isEmpty()) return;
+    askExchange(Calendar::picturesRequest(id),[this,id](const QByteArray &body) {
+        if (id!=picturesOf) return;
+        if (body.isEmpty()) { picturesOf.clear(); return; }   // asked again with the next reading
+        const auto ids=Calendar::parsePictures(body);
+        if (ids.isEmpty()) return;
+        askExchange(Calendar::attachmentsRequest(ids),[this,id](const QByteArray &answer) {
+            if (id!=picturesOf) return;
+            if (answer.isEmpty()) { picturesOf.clear(); return; }
+            for (const auto &file:Calendar::parseAttachments(answer))
+                if (const auto source=pictureSource(file); !source.isEmpty()) pictures.append(source);
+            if (!pictures.isEmpty()) Q_EMIT invitationPicturesChanged();
+        });
+    });
+}
+
+QString Client::pictureSource(const QByteArray &file)
+{
+    QBuffer buffer;
+    buffer.setData(file);
+    buffer.open(QIODevice::ReadOnly);
+    QImageReader reader(&buffer);
+    reader.setDecideFormatFromContent(true);
+    reader.setAutoTransform(true);
+    // Whoever sends an invitation chooses the file: only plain pictures, of a sane size.
+    static const QList<QByteArray> known{"jpeg","jpg","png","gif","bmp","webp"};
+    const auto size=reader.size();
+    if (!known.contains(reader.format()) || !size.isValid() || qint64(size.width())*size.height()>50000000) return {};
+    if (size.width()>1440 || size.height()>4096) reader.setScaledSize(size.scaled(1440,4096,Qt::KeepAspectRatio));
+    const auto image=reader.read();
+    if (image.isNull()) return {};
+    const bool clear=image.hasAlphaChannel();
+    QByteArray data;
+    QBuffer out(&data);
+    out.open(QIODevice::WriteOnly);
+    if (!image.save(&out,clear?"PNG":"JPEG",clear?-1:90)) return {};
+    return QString("data:image/%1;base64,").arg(clear?"png":"jpeg")+QString::fromLatin1(data.toBase64());
 }
 
 void Client::requestCalendar(QString id)
@@ -501,7 +558,7 @@ void Client::askExchange(const QByteArray &body,ExchangeAnswer done)
     connect(watcher,&QFutureWatcherBase::finished,this,[this,watcher,serial]{
         const auto result=watcher->result();
         watcher->deleteLater();
-        if (const auto answer=exchangeAnswers.take(serial)) answer(result.error.isEmpty()?result.body:QByteArray());
+        exchangeAnswered(serial,result.body,result.error);
     });
     watcher->setFuture(QtConcurrent::run(Exchange::post,QUrl(ews),
                          loginName.isEmpty()?profile:loginName.trimmed(),credential,body));
@@ -511,10 +568,117 @@ void Client::askExchange(const QByteArray &body,ExchangeAnswer done)
     auto reply=postExchange(staffNet,endpoint,body);
     connect(reply,&QNetworkReply::finished,staffNet,[this,reply,serial]{
         reply->deleteLater();
-        const auto result=reply->error()==QNetworkReply::NoError?reply->readAll():QByteArray();
-        if (const auto answer=exchangeAnswers.take(serial)) answer(result);
+        const auto body=reply->readAll();
+        QString problem;
+        if (reply->error()!=QNetworkReply::NoError) {
+            problem=Calendar::fault(body);
+            problem="Exchange · "+(problem.isEmpty()?reply->errorString():problem);
+        }
+        exchangeAnswered(serial,body,problem);
     });
 #endif
+}
+
+void Client::exchangeAnswered(int serial,const QByteArray &body,const QString &problem)
+{
+    const auto answer=exchangeAnswers.take(serial);
+    if (!answer) return;
+    exchangeProblem=problem;
+    answer(problem.isEmpty()?body:QByteArray());
+    exchangeProblem.clear();
+}
+
+// First the conference, then the calendar: an invitation without a link would be of no use, while a conference
+// that nobody was invited to just expires.
+void Client::planMeeting(QVariantMap meeting)
+{
+    if (mode!="online" || plan.value("state")=="busy") return;
+    const auto start=meeting.value("start").toLongLong(),end=meeting.value("end").toLongLong();
+    const auto title=meeting.value("title").toString().trimmed();
+    if (title.isEmpty() || end<=start || end<=now()) return;
+    QStringList people;
+    for (const auto &id:meeting.value("people").toStringList())
+        if (const auto address=staffKey(id); !people.contains(address,Qt::CaseInsensitive)) people.append(address);
+    meeting["people"]=people;
+    if (offlineDemo) {
+        const bool skype=meeting.value("skype").toBool();
+        const auto link=skype?QStringLiteral("https://meet.example.org/demo/PLANNED"):QString();
+        auto place=meeting.value("location").toString().trimmed();
+        meetings.append(QVariantMap{{"id","planned"+QString::number(++planSerial)},{"title",title},{"organizer",ownName},
+            {"start",start},{"end",end},{"allDay",false},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
+        std::sort(meetings.begin(),meetings.end(),[](const QVariant &a,const QVariant &b){
+            return a.toMap()["start"].toLongLong()<b.toMap()["start"].toLongLong();
+        });
+        plan={{"state","done"},{"link",link}};
+        Q_EMIT peopleChanged();
+        return;
+    }
+    if (ews.isEmpty()) { planFailed(tr("The server did not give an Exchange address.")); return; }
+    plan={{"state","busy"}};
+    if (!meeting.value("skype").toBool()) {
+        sendPlan(meeting);
+        Q_EMIT peopleChanged();
+        return;
+    }
+    planned=meeting;
+    const auto token=++planSerial;
+    // The link works for two weeks more, for those who come back to the notes or move the meeting.
+    sfb_conf_plan(client,title.toUtf8(),end+14*86400,token);
+    QTimer::singleShot(45000,this,[this,token]{
+        if (token==planSerial && !planned.isEmpty())
+            planFailed(tr("Could not create the Skype meeting")+" · "+tr("The server does not answer"));
+    });
+    Q_EMIT peopleChanged();
+}
+
+void Client::forgetPlan()
+{
+    if (plan.isEmpty() || plan.value("state")=="busy") return;
+    plan.clear();
+    Q_EMIT peopleChanged();
+}
+
+void Client::planFailed(const QString &reason)
+{
+    planned.clear();
+    plan={{"state","failed"},{"error",reason}};
+    Q_EMIT peopleChanged();
+}
+
+void Client::conferencePlanned(const QString &uri,const QString &link,const QString &reason)
+{
+    if (planned.isEmpty()) return;
+    const auto web=link.trimmed();
+    if (!reason.isEmpty() || uri.isEmpty()) {
+        planFailed(tr("Could not create the Skype meeting")+" · "+nativeText(withNames(reason)));
+        return;
+    }
+    if (!web.startsWith("https://",Qt::CaseInsensitive) || !QUrl(web).isValid()) {
+        planFailed(tr("The server did not give a link to the meeting, so nobody was invited."));
+        return;
+    }
+    auto meeting=std::exchange(planned,{});
+    meeting["link"]=web;
+    meeting["conference"]=uri;
+    sendPlan(meeting);
+}
+
+// From here on Exchange has it: "planned" is empty while the plan is busy.
+void Client::sendPlan(const QVariantMap &meeting)
+{
+    askExchange(Calendar::createRequest(meeting),[this,web=meeting.value("link").toString()](const QByteArray &body) {
+        QString error;
+        if (Calendar::created(body,error)) {
+            plan={{"state","done"},{"link",web}};
+        } else {
+            // Exchange may have done it all the same: a second try could invite everybody twice.
+            if (error.isEmpty()) error=(exchangeProblem.isEmpty()?QString():exchangeProblem+"\n")
+                +tr("Exchange did not confirm the meeting. Look in the calendar before trying again: the invitations may have been sent.");
+            plan={{"state","failed"},{"error",error}};
+        }
+        refreshCalendar();
+        Q_EMIT peopleChanged();
+    });
 }
 
 void Client::activateNotification(QString target)
@@ -562,13 +726,14 @@ void Client::tick()
             mediaAction(t.section('|',0,0),t.section('|',1));
         }
         if (m.contains("ews")) {
-            if (const auto answer=exchangeAnswers.take(m["ews"].toInt())) answer(m["body"].toString().toUtf8());
+            exchangeAnswered(m["ews"].toInt(),m["body"].toString().toUtf8(),nativeText(m["error"].toString()));
             continue;
         }
         if (m.contains("details")) {
             if (m["details"]==requestedMeeting) {
                 invitation=m;
-                invitation["description"]=QTextDocumentFragment::fromHtml(m["html"].toString()).toPlainText().trimmed();
+                invitation["description"]=QTextDocumentFragment::fromHtml(m["html"].toString()).toPlainText()
+                    .remove(QChar::ObjectReplacementCharacter).trimmed();   // it stands for a picture
             }
             continue;
         }
@@ -592,6 +757,40 @@ void Client::tick()
 #endif
 }
 
+bool Client::canJoin(const QString &link) const
+{
+    return mode=="online" && link.startsWith("https://",Qt::CaseInsensitive) && !Calendar::conferenceKey(link).isEmpty();
+}
+
+void Client::openLink(const QUrl &url)
+{
+    // Pages add "?required-media=audio" to the address, often as "%3F".
+    const auto link=QUrl::fromPercentEncoding(url.toEncoded()).section('?',0,0).trimmed();
+    Q_EMIT raiseWindow();
+    if (!link.startsWith("conf:",Qt::CaseInsensitive) || Calendar::conferenceKey(link).isEmpty()) {
+        warn(tr("This link does not lead to a Skype meeting."));
+        return;
+    }
+    waitingLink=link;
+    Q_EMIT linkOpened();
+}
+
+QString Client::takeLink()
+{
+    return mode=="online" ? std::exchange(waitingLink,QString()) : QString();
+}
+
+// A web link has only the name of the organizer, the address of a meeting has the domain too.
+QString Client::joinedRoomFor(const QString &link) const
+{
+    const auto key=Calendar::conferenceKey(link);
+    if (key.isEmpty() || key.contains('@')) return meetingRoomFor(link);
+    for (auto it=peers.cbegin();it!=peers.cend();++it)
+        if (it->multi && it->chat && it->conferenceKey.section('@',0,0)==key.section('/',0,0)
+            && it->conferenceKey.section('/',1)==key.section('/',1)) return it.key();
+    return {};
+}
+
 void Client::meeting(QString link,bool audio)
 {
     link=link.trimmed();
@@ -599,7 +798,33 @@ void Client::meeting(QString link,bool audio)
         warn(tr("Enter an HTTPS or conf link.")); return;
     }
     if (offlineDemo) { group("new","anna@example.org",{}); return; }
+    // Already there: a second join would make a second row of the same meeting.
+    if (const auto room=joinedRoomFor(link); !room.isEmpty()) {
+        select(room);
+        Q_EMIT showChat();
+        const bool heard=std::any_of(calls.cbegin(),calls.cend(),[&room](const QVariantMap &call) {
+            return call.value("chat").toString()==room && !call.value("ending").toBool();
+        });
+        if (audio && !heard) media("conference",room);
+        return;
+    }
     media(audio?"joinAudio":"join",link);
+}
+
+void Client::startMeeting(bool audio)
+{
+    if (mode!="online") return;
+    if (offlineDemo) {
+        const auto key=QStringLiteral("chat:meeting");
+        auto &room=peers[key];
+        room.multi=true; room.meeting=true; room.name=tr("Meeting");
+        room.members={user}; room.order=++sequence;
+        room.attendees={{user,{ownName,audio}}}; room.presenters={user}; room.locked=false;
+        select(key); Q_EMIT showChat();
+        Q_EMIT peopleChanged();
+        return;
+    }
+    media(audio?"meetAudio":"meet","new");
 }
 
 Client::CallTone Client::callTone() const
@@ -637,7 +862,7 @@ void Client::media(QString action,QString key)
         return;
     }
 #ifdef SFB_QT_MAC
-    if (action=="acceptVideo" || action=="audio" || action=="video" || action=="joinAudio" || action=="conference" ||
+    if (action=="acceptVideo" || action=="audio" || action=="video" || action=="joinAudio" || action=="meetAudio" || action=="conference" ||
         (action=="accept" && !calls.value(key).value("screen").toBool())) {
         apple_mic((action+"|"+key).toUtf8()); return;
     }
@@ -742,9 +967,11 @@ void Client::mediaAction(QString action,QString key)
 {
     if (!client || mode!="online") return;
     if (action=="join") { sfb_conf_join(client,key.toUtf8(),false); return; }
+    if (action=="meet") { sfb_conf_new(client,false); return; }
 #if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
     auto uri=("sip:"+key).toUtf8();
     if (action=="joinAudio") sfb_conf_join(client,key.toUtf8(),true);
+    else if (action=="meetAudio") sfb_conf_new(client,true);
     else if (action=="conference") {
         if (auto chat=peers.value(key).chat) sfb_conf_audio(client,chat);
     } else if (action=="share" || action=="shareControl") sfb_share_start(client,uri,action=="shareControl");

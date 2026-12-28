@@ -3,6 +3,7 @@
 #include <QCoreApplication>
 #include <QXmlStreamReader>
 #include <QRegularExpression>
+#include <QTimeZone>
 #include <QUrl>
 #include <algorithm>
 
@@ -66,7 +67,7 @@ QByteArray Calendar::request(QDate from)
             </m:FindItem>
           </soap:Body>
         </soap:Envelope>)xml").arg(from.addDays(-7).startOfDay().toUTC().toString(Qt::ISODate),
-            from.addDays(7).startOfDay().toUTC().toString(Qt::ISODate)).toUtf8();
+            from.addDays(30).startOfDay().toUTC().toString(Qt::ISODate)).toUtf8();
 }
 
 QVariantList Calendar::parse(const QByteArray &body,QString &error)
@@ -170,4 +171,166 @@ QVariantMap Calendar::parseDetails(const QByteArray &body)
     }
     if (!ok || !found || xml.hasError()) return {{"error",QCoreApplication::translate("Calendar","Could not read the Exchange invitation.")}};
     return {{"description",text},{"required",required},{"optional",optional}};
+}
+
+static QByteArray envelope(const QString &body)
+{
+    return QStringLiteral(R"xml(<?xml version="1.0" encoding="utf-8"?>
+      <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+          xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
+          xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+        <s:Header><t:RequestServerVersion Version="Exchange2010_SP2"/></s:Header>
+        <s:Body>%1</s:Body>
+      </s:Envelope>)xml").arg(body).toUtf8();
+}
+
+QByteArray Calendar::picturesRequest(const QString &id)
+{
+    // HasAttachments is of no help: Exchange does not count the pictures of the text there.
+    return envelope(QStringLiteral(R"xml(<m:GetItem>
+          <m:ItemShape><t:BaseShape>IdOnly</t:BaseShape><t:BodyType>HTML</t:BodyType>
+            <t:AdditionalProperties>
+              <t:FieldURI FieldURI="item:Body"/>
+              <t:FieldURI FieldURI="item:Attachments"/>
+            </t:AdditionalProperties>
+          </m:ItemShape>
+          <m:ItemIds><t:ItemId Id="%1"/></m:ItemIds>
+        </m:GetItem>)xml").arg(id.toHtmlEscaped()));
+}
+
+QStringList Calendar::parsePictures(const QByteArray &body)
+{
+    struct File { QString id, contentId, type; qint64 size=0; bool isInline=false; };
+    QXmlStreamReader xml(body);
+    QList<File> files;
+    QString html;
+    bool inside=false;
+    while (!xml.atEnd()) {
+        xml.readNext();
+        const auto tag=xml.name();
+        if (xml.isEndElement() && tag==QLatin1String("FileAttachment")) inside=false;
+        if (!xml.isStartElement()) continue;
+        if (tag==QLatin1String("Body") && xml.namespaceUri()!=QLatin1String("http://schemas.xmlsoap.org/soap/envelope/"))
+            html=xml.readElementText();
+        else if (tag==QLatin1String("FileAttachment")) { files.append(File()); inside=true; }
+        else if (!inside) continue;
+        else if (tag==QLatin1String("AttachmentId")) files.last().id=xml.attributes().value("Id").toString();
+        else if (tag==QLatin1String("ContentId")) files.last().contentId=xml.readElementText().trimmed();
+        else if (tag==QLatin1String("ContentType")) files.last().type=xml.readElementText().trimmed().toLower();
+        else if (tag==QLatin1String("Size")) files.last().size=xml.readElementText().toLongLong();
+        else if (tag==QLatin1String("IsInline")) files.last().isInline=xml.readElementText()=="true";
+    }
+    if (xml.hasError()) return {};
+    // An answer over 8 MiB is refused, and base64 makes a third more of the files.
+    qint64 room=5*1024*1024;
+    QStringList ids;
+    const auto add=[&](const File &file) {
+        if (file.id.isEmpty() || ids.contains(file.id) || file.size>room) return;
+        room-=file.size;
+        ids.append(file.id);
+    };
+    static const QRegularExpression image(R"re(<img\b[^>]*?\bsrc\s*=\s*["']?cid:([^"'\s>]+))re",QRegularExpression::CaseInsensitiveOption);
+    for (auto it=image.globalMatch(html);it.hasNext();) {
+        const auto name=it.next().captured(1);
+        for (const auto &file:files)
+            if (!file.contentId.isEmpty() && (file.contentId==name || file.contentId==QUrl::fromPercentEncoding(name.toUtf8()))) {
+                add(file);
+                break;
+            }
+    }
+    for (const auto &file:files)
+        if (!file.isInline && file.type.startsWith("image/")) add(file);
+    return ids;
+}
+
+QByteArray Calendar::attachmentsRequest(const QStringList &ids)
+{
+    QString list;
+    for (const auto &id:ids) list+="<t:AttachmentId Id=\""+id.toHtmlEscaped()+"\"/>";
+    return envelope("<m:GetAttachment><m:AttachmentIds>"+list+"</m:AttachmentIds></m:GetAttachment>");
+}
+
+QList<QByteArray> Calendar::parseAttachments(const QByteArray &body)
+{
+    QXmlStreamReader xml(body);
+    QList<QByteArray> files;
+    while (!xml.atEnd())
+        if (xml.readNext()==QXmlStreamReader::StartElement && xml.name()==QLatin1String("Content"))
+            files.append(QByteArray::fromBase64(xml.readElementText().toLatin1()));
+    return files;
+}
+
+QByteArray Calendar::createRequest(const QVariantMap &meeting)
+{
+    const auto text=[&](const char *key) { return meeting.value(key).toString().trimmed(); };
+    const auto time=[&](const char *key) {
+        return QDateTime::fromSecsSinceEpoch(meeting.value(key).toLongLong()).toUTC().toString(Qt::ISODate);
+    };
+    const auto property=[](const char *name,const QString &value) {
+        return QStringLiteral("<t:ExtendedProperty><t:ExtendedFieldURI DistinguishedPropertySetId=\"PublicStrings\" "
+            "PropertyName=\"%1\" PropertyType=\"String\"/><t:Value>%2</t:Value></t:ExtendedProperty>")
+            .arg(QLatin1String(name),value.toHtmlEscaped());
+    };
+    const auto link=text("link");
+    const auto title=QCoreApplication::translate("Calendar","Skype meeting");
+    // The properties are for the calendar, but not every program shows them: the link is in the text too.
+    QString html;
+    if (const auto words=text("text"); !words.isEmpty())
+        html="<p>"+words.toHtmlEscaped().replace('\n',"<br>")+"</p>";
+    if (!link.isEmpty()) html+=(html.isEmpty()?QString():QStringLiteral("<hr>"))+QStringLiteral("<p><b>%1</b><br><a href=\"%2\">%2</a></p>")
+        .arg(QCoreApplication::translate("Calendar","Join the Skype meeting").toHtmlEscaped(),link.toHtmlEscaped());
+
+    QString people;
+    for (const auto &address:meeting.value("people").toStringList())
+        people+="<t:Attendee><t:Mailbox><t:EmailAddress>"+address.toHtmlEscaped()+"</t:EmailAddress></t:Mailbox></t:Attendee>";
+    const bool invite=!people.isEmpty();
+    if (invite) people="<t:RequiredAttendees>"+people+"</t:RequiredAttendees>";
+    const auto place=text("location");
+    // Without it the invitation tells the time in UTC.
+    const auto zone=QString::fromUtf8(QTimeZone::ianaIdToWindowsId(QTimeZone::systemTimeZoneId()));
+    const auto context=zone.isEmpty() ? QString()
+        : "<t:TimeZoneContext><t:TimeZoneDefinition Id=\""+zone.toHtmlEscaped()+"\"/></t:TimeZoneContext>";
+
+    // One arg() for all: the words of the user may have a "%1" of their own. The order is that of the schema.
+    const auto item=QStringLiteral("<t:CalendarItem><t:Subject>%1</t:Subject><t:Body BodyType=\"HTML\">%2</t:Body>"
+        "<t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>%3"
+        "<t:Start>%4</t:Start><t:End>%5</t:End><t:LegacyFreeBusyStatus>Busy</t:LegacyFreeBusyStatus>"
+        "<t:Location>%6</t:Location>%7</t:CalendarItem>")
+        .arg(text("title").toHtmlEscaped(),html.toHtmlEscaped(),
+             link.isEmpty()?QString():property("OnlineMeetingExternalLink",link)+property("OnlineMeetingConfLink","conf:"+text("conference")),
+             time("start"),time("end"),(place.isEmpty() && !link.isEmpty()?title:place).toHtmlEscaped(),people);
+    return QStringLiteral(R"xml(<?xml version="1.0" encoding="utf-8"?>
+      <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
+          xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
+          xmlns:m="http://schemas.microsoft.com/exchange/services/2006/messages">
+        <s:Header><t:RequestServerVersion Version="Exchange2010_SP2"/>%1</s:Header>
+        <s:Body><m:CreateItem SendMeetingInvitations="%2">
+          <m:SavedItemFolderId><t:DistinguishedFolderId Id="calendar"/></m:SavedItemFolderId>
+          <m:Items>%3</m:Items>
+        </m:CreateItem></s:Body>
+      </s:Envelope>)xml").arg(context,invite?QStringLiteral("SendToAllAndSaveCopy"):QStringLiteral("SendToNone"),item).toUtf8();
+}
+
+bool Calendar::created(const QByteArray &body,QString &error)
+{
+    QXmlStreamReader xml(body);
+    QString code,reason;
+    while (!xml.atEnd()) {
+        if (xml.readNext()!=QXmlStreamReader::StartElement) continue;
+        if (xml.name()==QLatin1String("ResponseCode")) code=xml.readElementText();
+        else if (xml.name()==QLatin1String("MessageText")) reason=xml.readElementText();
+    }
+    error.clear();
+    if (code=="NoError") return true;
+    if (!code.isEmpty()) error="Exchange · "+(reason.isEmpty()?code:reason);
+    return false;
+}
+
+QString Calendar::fault(const QByteArray &body)
+{
+    QXmlStreamReader xml(body);
+    while (!xml.atEnd())
+        if (xml.readNext()==QXmlStreamReader::StartElement && xml.name()==QLatin1String("faultstring"))
+            return xml.readElementText().trimmed();
+    return {};
 }

@@ -6,6 +6,13 @@ void apple_watch(void *, void (*)(void *, bool));
 char *apple_presence(uint32_t, const char *, bool);
 char *apple_symbol(const char *, uint32_t);
 bool apple_other_copy();
+void apple_pass_link(const char *);
+// The program for conf: links: 1 is BizLink, 0 another one, -1 there is no other.
+int apple_links();
+// True once, when the links are still to be taken from another program.
+bool apple_links_first();
+// The system may ask the user; the answer comes on the main thread.
+void apple_open_links(bool, void *, void (*)(void *, bool));
 void apple_alerts();
 void apple_notify(const char *, const char *, const char *, bool);
 void apple_window(void *);

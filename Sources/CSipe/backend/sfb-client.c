@@ -492,6 +492,77 @@ void sfb_conf_join(sfb_client *c, const char *link, bool audio)
 	});
 }
 
+void sfb_core_conf_new(struct sipe_core_public *sipe_public, gboolean audio);
+
+void sfb_conf_new(sfb_client *c, bool audio)
+{
+	if (!c) return;
+	ASYNC({ sfb_core_conf_new(c->public, audio); });
+}
+
+void sfb_core_conf_plan(struct sipe_core_public *sipe_public, const gchar *subject,
+			gint64 expires, gint64 token);
+
+void sfb_conf_plan(sfb_client *c, const char *subject_in, int64_t expires, int64_t token)
+{
+	if (!c) return;
+	gchar *subject = g_strdup(subject_in);
+	ASYNC({
+		sfb_core_conf_plan(c->public, subject, expires, token);
+		g_free(subject);
+	});
+}
+
+void sfb_core_conf_mute(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, const gchar *who);
+void sfb_core_conf_role(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, const gchar *who, gboolean presenter);
+void sfb_core_conf_remove(struct sipe_core_public *sipe_public,
+			  struct sipe_chat_session *chat_session, const gchar *who);
+void sfb_core_conf_lock(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, gboolean locked);
+
+void sfb_conf_mute(sfb_client *c, void *chat, const char *uri_in)
+{
+	if (!c || !uri_in) return;
+	gchar *uri = normalize_uri(uri_in);
+	ASYNC({
+		struct sfb_chat *ch = chat_lookup(c, chat);
+		if (ch) sfb_core_conf_mute(c->public, ch->session, uri);
+		g_free(uri);
+	});
+}
+
+void sfb_conf_role(sfb_client *c, void *chat, const char *uri_in, bool presenter)
+{
+	if (!c || !uri_in) return;
+	gchar *uri = normalize_uri(uri_in);
+	ASYNC({
+		struct sfb_chat *ch = chat_lookup(c, chat);
+		if (ch) sfb_core_conf_role(c->public, ch->session, uri, presenter);
+		g_free(uri);
+	});
+}
+
+void sfb_conf_remove(sfb_client *c, void *chat, const char *uri_in)
+{
+	if (!c || !uri_in) return;
+	gchar *uri = normalize_uri(uri_in);
+	ASYNC({
+		struct sfb_chat *ch = chat_lookup(c, chat);
+		if (ch) sfb_core_conf_remove(c->public, ch->session, uri);
+		g_free(uri);
+	});
+}
+
+void sfb_conf_lock(sfb_client *c, void *chat, bool locked)
+{
+	ASYNC({
+		struct sfb_chat *ch = chat_lookup(c, chat);
+		if (ch) sfb_core_conf_lock(c->public, ch->session, locked);
+	});
+}
+
 #ifdef HAVE_VV
 void sfb_core_conf_call(struct sipe_core_public *sipe_public, const gchar *who);
 
@@ -1105,6 +1176,54 @@ void sfb_conf_attendee(struct sipe_backend_chat_session *bs, const gchar *who, c
 #else
 	(void) bs; (void) who; (void) name; (void) present; (void) audio;
 	(void) camera; (void) muted; (void) audio_id; (void) video_id;
+#endif
+}
+
+/* The answer to sfb_conf_plan() (vendor patch in sipe-conf.c) */
+void sfb_conf_planned(struct sipe_core_public *sipe_public, gint64 token,
+		      const gchar *uri, const gchar *link, const gchar *error);
+void sfb_conf_planned(struct sipe_core_public *sipe_public, gint64 token,
+		      const gchar *uri, const gchar *link, const gchar *error)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_CONF_PLANNED, uri, link, error, NULL, token, 0, NULL);
+#else
+	(void) sipe_public; (void) token; (void) uri; (void) link; (void) error;
+#endif
+}
+
+/* From the description of a meeting (vendor patch in sipe-conf.c): its web address. */
+void sfb_conf_link(struct sipe_backend_chat_session *bs, const gchar *link);
+void sfb_conf_link(struct sipe_backend_chat_session *bs, const gchar *link)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	struct sfb_chat *ch = CHAT(bs);
+	if (ch && link) sfb_emit(chat_owner(ch), SFB_EV_CHAT_LINK, link, NULL, NULL, NULL, 0, 0, ch);
+#else
+	(void) bs; (void) link;
+#endif
+}
+
+/* From the roster of a meeting (vendor patch in sipe-conf.c) */
+void sfb_conf_role_told(struct sipe_backend_chat_session *bs, const gchar *who, gboolean presenter);
+void sfb_conf_role_told(struct sipe_backend_chat_session *bs, const gchar *who, gboolean presenter)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	struct sfb_chat *ch = CHAT(bs);
+	if (ch) sfb_emit(chat_owner(ch), SFB_EV_CHAT_ROLE, who, NULL, NULL, NULL, presenter ? 1 : 0, 0, ch);
+#else
+	(void) bs; (void) who; (void) presenter;
+#endif
+}
+
+void sfb_conf_lock_told(struct sipe_backend_chat_session *bs, gboolean locked);
+void sfb_conf_lock_told(struct sipe_backend_chat_session *bs, gboolean locked)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	struct sfb_chat *ch = CHAT(bs);
+	if (ch) sfb_emit(chat_owner(ch), SFB_EV_CHAT_LOCKED, NULL, NULL, NULL, NULL, locked ? 1 : 0, 0, ch);
+#else
+	(void) bs; (void) locked;
 #endif
 }
 

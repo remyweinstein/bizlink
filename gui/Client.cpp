@@ -262,6 +262,8 @@ QVariantList Client::attendees(const Person &meeting) const
         row["audioId"]=it->audioId;
         row["videoId"]=it->videoId;
         row["me"]=it.key()==user;
+        row["presenter"]=meeting.presenters.contains(it.key());
+        row["organizer"]=it.key()==organizerOf(meeting);
         rows.append(row);
     }
     std::sort(rows.begin(),rows.end(),[](const QVariant &left,const QVariant &right) {
@@ -334,7 +336,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
         : (said.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(said.value("text").toString()));
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
-            {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"canReturn",!offlineDemo && canReturn(p)}, {"returning",!returning.isEmpty() && returning==id}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
+            {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"canReturn",!offlineDemo && canReturn(p)}, {"joinLink",joinLink(p)}, {"leading",p.presenters.contains(user)}, {"locked",p.locked}, {"returning",!returning.isEmpty() && returning==id}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
             {"unread", p.unread}, {"contact", !p.groups.isEmpty()}, {"access",id==user?0:p.access}, {"accessAuto",p.accessAuto}, {"hasDraft", !p.draft.isEmpty()},
             {"preview", p.draft.isEmpty() ? preview : tr("Draft · %1").arg(p.draft)},
             {"time", last.value("time").toString()}, {"order", p.order}};

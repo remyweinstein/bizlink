@@ -11,7 +11,7 @@ Item {
     onCallKeyChanged:if (!win.primaryCalls.length) callChat=false
     readonly property bool reading:win.active && chatHere && (!callKey || callChat)
     onReadingChanged:biz.activeWindow(reading)
-    Component.onCompleted:biz.activeWindow(reading)
+    Component.onCompleted:{ biz.activeWindow(reading); Qt.callLater(nextQuestion) }
     property int tab:0
     property var recent:({})
     property string meetingId:""
@@ -24,7 +24,12 @@ Item {
     onTabChanged:{ details=false; meetingId=""; recent={} }
     property var queuedQuestions:[]
     function nextQuestion() {
-        if (dialog.visible || !queuedQuestions.length) return
+        if (dialog.visible) return
+        if (!queuedQuestions.length) {
+            const link=biz.takeLink()
+            if (link) askToJoin(link)
+            return
+        }
         let question=queuedQuestions[0]
         queuedQuestions=queuedQuestions.slice(1)
         dialog.token=question.token; dialog.yes=question.yes; dialog.no=question.no
@@ -40,13 +45,27 @@ Item {
     }
     function addToCall(key) { personPicker.show(key) }
     function invitePerson(chatId) { personPicker.showChat(chatId) }
+    function choosePerson(others,done) { personPicker.choose(others,done) }
     PersonPicker { id:personPicker }
+    function planMeeting() { meetingForm.show() }
+    MeetingForm { id:meetingForm }
+    function manageMeeting(room) { meetingPanel.show(room) }
+    MeetingPanel { id:meetingPanel }
     ScreenPicker { id:screenPicker; onChosen:(uri,display,control)=>{
         if (!page.shareCall || biz.data.calls.some(call=>call.key===page.shareCall && call.state===4)) biz.shareScreen(uri,display,control)
     } }
     function prompt(kind,title,value,target=biz.selected) {
         dialog.kind=kind; dialog.title=title; dialog.targetId=target
-        entry.text=value; category.text="Other Contacts"; dialog.open()
+        entry.text=value; category.text="Other Contacts"; dialog.web=""; dialog.open()
+    }
+    property string copiedLink:""   // just now: its button tells so
+    function copyLink(link) { biz.copy(link); copiedLink=link; copiedPause.restart() }
+    Timer { id:copiedPause; interval:1800; onTriggered:page.copiedLink="" }
+    // A link in a message or from another program: anybody can send one, so nothing is joined without asking.
+    function askToJoin(link) {
+        prompt("join",qsTr("Join the meeting?"),link)
+        entry.cursorPosition=0   // the start of a long address tells whose it is
+        dialog.web=/^https:/i.test(link)?link:""
     }
     Connections {
         target:biz
@@ -60,7 +79,8 @@ Item {
             page.queuedQuestions=page.queuedQuestions.filter(q=>q.token!==token)
             if(dialog.kind==="ask" && dialog.token===token) dialog.close()
         }
-        function onStateChanged() { page.queuedQuestions=[]; dialog.close() }
+        function onLinkOpened() { page.nextQuestion() }
+        function onStateChanged() { page.queuedQuestions=[]; dialog.close(); Qt.callLater(page.nextQuestion) }
     }
     // Behind the list and the chat alike (the rail stays on top of it).
     Wallpaper { anchors.fill:parent }
@@ -180,17 +200,26 @@ Item {
         property string targetId
         property string yes
         property string no
+        property string web   // the link of a message, a browser can open it too
         contentItem:ColumnLayout {
             spacing:12
             Caption { text:dialog.title; Layout.fillWidth:true; wrapMode:Text.Wrap; font.weight:Font.DemiBold }
-            Field { id:entry; visible:["add","join"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":"user@company.ru" }
+            Field { id:entry; objectName:"promptEntry"; visible:["add","join"].includes(dialog.kind); Layout.fillWidth:true; placeholderText:dialog.kind==="join"?"https://…":"user@company.ru" }
             Field { id:category; visible:dialog.kind==="add"; Layout.fillWidth:true; placeholderText:qsTr("Group") }
+            ActionButton {
+                objectName:"joinInBrowser"; visible:dialog.kind==="join" && !!dialog.web; text:qsTr("Open in the browser")
+                onClicked:{ dialog.close(); Qt.openUrlExternally(dialog.web) }
+            }
             RowLayout {
                 Layout.alignment:Qt.AlignRight
-                ActionButton { text:dialog.kind==="ask" && dialog.no?dialog.no:qsTr("Cancel"); onClicked:{ dialog.close(); if(dialog.kind==="ask") biz.answer(dialog.token,false) } }
+                ActionButton { objectName:"promptCancel"; text:dialog.kind==="ask" && dialog.no?dialog.no:qsTr("Cancel"); onClicked:{ dialog.close(); if(dialog.kind==="ask") biz.answer(dialog.token,false) } }
+                ActionButton {
+                    objectName:"joinSilently"; visible:["join","meet"].includes(dialog.kind) && !!biz.data.media; text:qsTr("Without audio")
+                    onClicked:{ dialog.close(); if(dialog.kind==="meet") biz.startMeeting(false); else biz.meeting(entry.text,false) }
+                }
                 ActionButton {
                     objectName:"promptOk"
-                    text:dialog.kind==="ask" && dialog.yes?dialog.yes:qsTr("OK"); primary:true
+                    text:dialog.kind==="ask" && dialog.yes?dialog.yes:dialog.kind==="join"?qsTr("Join"):dialog.kind==="meet"?qsTr("Start"):qsTr("OK"); primary:true
                     onClicked:{
                         dialog.close()
                         let k=dialog.kind,t=dialog.targetId
@@ -198,7 +227,9 @@ Item {
                         else if(k==="clear") { biz.clearCalls(""); page.recent={} }
                         else if(k==="clearWith") { biz.clearCalls(t); if(page.recent.uri===t) page.recent={} }
                         else if(k==="block") biz.privacy(t,32000)
-                        else if(k==="join") biz.meeting(entry.text,false)
+                        else if(k==="join") biz.meeting(entry.text,!!biz.data.media)
+                        else if(k==="eject") biz.manageMeeting(t.split("\n")[0],"remove",t.split("\n")[1])
+                        else if(k==="meet") biz.startMeeting(!!biz.data.media)
                         else if(["leave","new"].includes(k)) biz.group(k,t,entry.text)
                         else biz.contact(k,k==="add"?entry.text:t,k==="add"?category.text:"")
                     }

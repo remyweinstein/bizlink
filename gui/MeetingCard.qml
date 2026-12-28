@@ -19,7 +19,7 @@ ColumnLayout {
         Layout.fillWidth:true; implicitHeight:header.y+header.height+24
         color:"transparent"
         Column {
-            id:header; x:24; y:win.titleInset+27; width:parent.width-48; spacing:6
+            id:header; x:24; y:24; width:parent.width-48; spacing:6
             Caption { text:meeting.timeLabel(); font.bold:true }
             Caption { text:meeting.event.title||""; width:parent.width; font.pixelSize:26; font.strikeout:!!meeting.event.cancelled; wrapMode:Text.Wrap; maximumLineCount:3 }
             Caption { text:qsTr("The meeting is cancelled"); color:"#e64444"; visible:!!meeting.event.cancelled }
@@ -30,6 +30,7 @@ ColumnLayout {
                 topPadding:6; spacing:10
                 ActionButton { primary:true; text:qsTr("Join"); onClicked:biz.meeting(meeting.event.link,!!biz.data.media) }
                 ActionButton { text:qsTr("Without audio"); visible:!!biz.data.media; onClicked:biz.meeting(meeting.event.link,false) }
+                ActionButton { objectName:"copyEventLink"; text:page.copiedLink===meeting.event.link?qsTr("Copied"):qsTr("Copy the link"); onClicked:page.copyLink(meeting.event.link) }
             }
         }
     }
@@ -43,10 +44,19 @@ ColumnLayout {
             BusyIndicator { width:20; height:20; visible:running; running:!!meeting.details.loading }
             TextEdit {
                 font.letterSpacing: win.font.letterSpacing
-                visible:!meeting.details.loading; width:parent.width; font.pixelSize:13
-                text:meeting.details.error||meeting.details.description||qsTr("No description")
+                visible:!meeting.details.loading && (!!text || !biz.invitationPictures.length); width:parent.width; font.pixelSize:13
+                text:meeting.details.error||meeting.details.description||(biz.invitationPictures.length?"":qsTr("No description"))
                 readOnly:true; textFormat:TextEdit.PlainText; selectByMouse:true; wrapMode:TextEdit.Wrap
                 color:meeting.details.error?win.sub:win.ink
+            }
+            Repeater {
+                model:biz.invitationPictures
+                Image {
+                    objectName:"invitationPicture"+index
+                    source:modelData; width:Math.min(implicitWidth,body.width)
+                    height:implicitWidth?width*implicitHeight/implicitWidth:0
+                    smooth:true; mipmap:true
+                }
             }
             Column {
                 width:parent.width; spacing:6

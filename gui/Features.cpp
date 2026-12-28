@@ -1,5 +1,6 @@
 // Desktop features shared by the Qt platforms. GPLv2+
 #include "Client.h"
+#include "LinkScheme.h"
 #include "PresenceMark.h"
 #include "Calendar.h"
 #include <QUuid>
@@ -21,6 +22,7 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QRegularExpression>
+#include <QPointer>
 #include <QSaveFile>
 #include <QNetworkInformation>
 #include <QSettings>
@@ -96,6 +98,17 @@ QVariantMap Client::settings() const
     map["keychain"]=true;
 #endif
     map["kerberos"]=sfb_kerberos_supported();
+#ifdef SFB_QT_MAC
+    if (const int links=apple_links(); links>=0) {
+        map["openLinksOffered"]=true;
+        map["openLinks"]=links==1;
+    }
+#else
+    if (const auto program=LinkScheme::program(); !program.isEmpty()) {
+        map["openLinksOffered"]=true;
+        map["openLinks"]=LinkScheme::registered()==program;
+    }
+#endif
     // The protocol log is on until switched off where it goes to a file for bug
     // reports; elsewhere the older "debug" setting is the default.
 #if defined(SFB_QT_MAC) || defined(Q_OS_WIN)
@@ -108,6 +121,20 @@ QVariantMap Client::settings() const
 
 void Client::setting(QString key, QVariant value)
 {
+    if (key=="openLinks") {   // kept by the system
+#ifdef SFB_QT_MAC
+        apple_open_links(value.toBool(),new QPointer<Client>(this),[](void *context,bool ok) {
+            const std::unique_ptr<QPointer<Client>> client(static_cast<QPointer<Client> *>(context));
+            if (!*client) return;
+            if (!ok) (*client)->warn(Client::tr("Could not change the program for meeting links."));
+            Q_EMIT (*client)->settingsChanged();
+        });
+#else
+        if (!LinkScheme::set(value.toBool())) warn(tr("Could not change the program for meeting links."));
+        Q_EMIT settingsChanged();
+#endif
+        return;
+    }
     QSettings prefs;
     if (key=="remember" && !value.toBool()) {
         auto slot=prefs.value("slot").toString();
@@ -349,7 +376,7 @@ QVariantMap Client::data() const
         const auto p=peers.constFind(id);
         found.append(p==peers.cend()?row:QVariant(info(id,*p)));
     }
-    QVariantMap d{{"name",ownName.isEmpty()?user:ownName},{"note",ownNote},{"meetings",meetings},{"invitation",invitation},
+    QVariantMap d{{"name",ownName.isEmpty()?user:ownName},{"note",ownNote},{"meetings",meetings},{"invitation",invitation},{"plan",plan},
         {"calls",live},{"files",files},{"results",found},
         {"calendarError",calendarError},{"updated",updated},{"photo",peers.value(user).photo},
         {"screens",screens},{"screensState",screensState},{"screensError",screensError}};
@@ -760,12 +787,21 @@ void Client::handleExtra(const sfb_event &e)
         break;
     case SFB_EV_CHAT_ATTENDEE:
         if (!peers.contains(room)) return;
-        if (a.isEmpty()) peers[room].attendees.clear();
+        if (a.isEmpty()) { peers[room].attendees.clear(); peers[room].presenters.clear(); }
         else if (e.n1) peers[room].attendees[id]={b.simplified(),(e.n1&SFB_ATTENDEE_AUDIO)!=0,(e.n1&SFB_ATTENDEE_CAMERA)!=0,
                                                   quint32(quint64(e.n2)>>32),quint32(e.n2),(e.n1&SFB_ATTENDEE_MUTED)!=0};
-        else peers[room].attendees.remove(id);
+        else { peers[room].attendees.remove(id); peers[room].presenters.remove(id); }
         if (!b.simplified().isEmpty() && !id.isEmpty()) peers[room].memberNames[id]=b.simplified();
         watchCameras();
+        break;
+    case SFB_EV_CHAT_ROLE:
+        if (!peers.contains(room)) return;
+        if (e.n1) peers[room].presenters.insert(id);
+        else peers[room].presenters.remove(id);
+        break;
+    case SFB_EV_CHAT_LOCKED:
+        if (!peers.contains(room)) return;
+        peers[room].locked=e.n1;
         break;
     case SFB_EV_CHAT_TOPIC:
         if (!a.isEmpty()) {
@@ -778,6 +814,15 @@ void Client::handleExtra(const sfb_event &e)
             }
         }
         break;
+    case SFB_EV_CONF_PLANNED:
+        if (e.n1==planSerial) conferencePlanned(a,b,c);
+        break;
+    case SFB_EV_CHAT_LINK:
+        if (peers.contains(room) && a.startsWith("https://",Qt::CaseInsensitive) && QUrl(a).isValid()) {
+            peers[room].link=a;
+            saveSoon();
+        }
+        break;
     case SFB_EV_CHAT_MESSAGE:
         if (id!=user && peers.contains(room)) {
             append(room,markedText(c,b),false);
@@ -786,7 +831,7 @@ void Client::handleExtra(const sfb_event &e)
             items.last()=msg; Q_EMIT messagesChanged();
         }
         break;
-    case SFB_EV_CHAT_CLOSED: if (peers.contains(room)) { peers[room].chat=nullptr; peers[room].attendees.clear(); } break;
+    case SFB_EV_CHAT_CLOSED: if (peers.contains(room)) { peers[room].chat=nullptr; peers[room].attendees.clear(); peers[room].presenters.clear(); peers[room].locked=false; } break;
     case SFB_EV_EWS: {
         QUrl url(a);
         QString domain=profile.section('@',-1);
@@ -823,15 +868,77 @@ bool Client::canReturn(const Person &p)
     return p.multi && !p.chat && (!p.focus.isEmpty() || p.conferenceKey.contains('@'));
 }
 
+QString Client::focusOf(const Person &p)
+{
+    if (!p.focus.isEmpty()) return p.focus;
+    // The key is in lower case, the server makes the identifiers in upper case.
+    return p.conferenceKey.contains('@')
+        ? "sip:"+p.conferenceKey.section('/',0,0)+";gruu;opaque=app:conf:focus:id:"+p.conferenceKey.section('/',1).toUpper() : QString();
+}
+
+QString Client::joinLink(const Person &p) const
+{
+    if (!p.multi) return {};
+    if (!p.link.isEmpty()) return p.link;
+    const auto alias=p.conferenceKey.section('@',0,0)+"/"+p.conferenceKey.section('/',-1);
+    if (!p.conferenceKey.isEmpty())
+        for (const auto &entry:meetings) {
+            const auto link=entry.toMap().value("link").toString();
+            if (link.startsWith("https://",Qt::CaseInsensitive) && Calendar::conferenceKey(link)==alias) return link;
+        }
+    const auto focus=focusOf(p);
+    return focus.isEmpty() || focus.startsWith("conf:",Qt::CaseInsensitive) ? focus : "conf:"+focus;
+}
+
+// The address of a meeting begins with that of its organizer.
+QString Client::organizerOf(const Person &p)
+{
+    auto address=focusOf(p);
+    if (address.startsWith("conf:",Qt::CaseInsensitive)) address=address.mid(5);
+    return normalized(address.section(';',0,0));
+}
+
+void Client::manageMeeting(QString room, QString action, QString person)
+{
+    if (mode!="online" || !peers.contains(room)) return;
+    auto &p=peers[room];
+    if (!p.presenters.contains(user) || !(p.chat || offlineDemo)) return;
+    if (action=="muteAll" || action=="attendAll") {
+        const auto organizer=organizerOf(p);
+        for (const auto &id:p.attendees.keys()) {
+            if (id==user) continue;
+            const auto &who=p.attendees[id];
+            if (action=="muteAll" && who.audio && !who.muted) manageMeeting(room,"mute",id);
+            if (action=="attendAll" && id!=organizer && p.presenters.contains(id)) manageMeeting(room,"attend",id);
+        }
+        return;
+    }
+    const bool lock=action=="lock" || action=="unlock";
+    if (!lock && (person==user || !p.attendees.contains(person))) return;
+    if (offlineDemo) {
+        if (lock) p.locked=action=="lock";
+        else if (action=="mute") p.attendees[person].muted=true;
+        else if (action=="present") p.presenters.insert(person);
+        else if (action=="attend") p.presenters.remove(person);
+        else if (action=="remove") { p.attendees.remove(person); p.presenters.remove(person); p.members.remove(person); }
+        Q_EMIT peopleChanged();
+        return;
+    }
+    if (!client) return;
+    const auto who=person.toUtf8();
+    if (lock) sfb_conf_lock(client,p.chat,action=="lock");
+    else if (action=="mute") sfb_conf_mute(client,p.chat,who);
+    else if (action=="present" || action=="attend") sfb_conf_role(client,p.chat,who,action=="present");
+    else if (action=="remove") sfb_conf_remove(client,p.chat,who);
+}
+
 void Client::returnTo(QString id)
 {
     if (mode!="online" || !returning.isEmpty() || !peers.contains(id) || !canReturn(peers[id])) return;
     const auto &p=peers[id];
     for (auto it=peers.cbegin();it!=peers.cend();++it)
         if (it->chat && it->conferenceKey==p.conferenceKey) { select(it.key()); return; }   // already there
-    // The key is in lower case, the server makes the identifiers in upper case.
-    const auto focus=!p.focus.isEmpty() ? p.focus
-        : "sip:"+p.conferenceKey.section('/',0,0)+";gruu;opaque=app:conf:focus:id:"+p.conferenceKey.section('/',1).toUpper();
+    const auto focus=focusOf(p);
     returning=id;
     returnWait.start();
     if (client) sfb_conf_join(client,focus.toUtf8(),false);
@@ -868,6 +975,7 @@ void Client::saveHistory()
             row["meeting"]=it->meeting;
             row["conference"]=it->conferenceKey;
             row["focus"]=it->focus;
+            row["link"]=it->link;
             row["members"]=QStringList(it->members.values());
             row["memberNames"]=it->memberNames;
         }
@@ -977,6 +1085,7 @@ void Client::loadHistory()
         p.meeting=row["meeting"].toBool();
         p.conferenceKey=row["conference"].toString();
         p.focus=row["focus"].toString();
+        p.link=row["link"].toString();
         const auto members=row["members"].toStringList();
         p.members=QSet<QString>(members.cbegin(),members.cend());
         p.memberNames=row["memberNames"].toMap();

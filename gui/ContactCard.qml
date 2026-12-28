@@ -54,7 +54,7 @@ Flickable {
             anchors.right:parent.right; anchors.rightMargin:profile.inset; y:identity.y
         }
         Column {
-            id:identity; x:profile.inset; y:win.titleInset+24; width:portrait.x-x-20; spacing:6
+            id:identity; x:profile.inset; y:24; width:portrait.x-x-20; spacing:6
             Caption { width:parent.width; color:"white"; font.pixelSize:28; text:profile.p.title||"" }
             Caption { visible:!!text; width:parent.width; color:"white"; font.pixelSize:14; font.weight:Font.Medium; text:profile.f.job_title||profile.staff.person?.job||"" }
             Row {

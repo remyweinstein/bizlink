@@ -156,11 +156,16 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
         guard code == 200 else { throw code == 401 ? EWSError.auth : EWSError.http(code) }
+        guard let details = Self.parseDetails(data) else { throw EWSError.parse }
+        return details
+    }
+
+    static func parseDetails(_ data: Data) -> MeetingDetails? {
         let parser = DetailsParser()
         let xml = XMLParser(data: data)
         xml.delegate = parser
         xml.shouldProcessNamespaces = true
-        guard xml.parse() else { throw EWSError.parse }
+        guard xml.parse() else { return nil }
         return MeetingDetails(html: parser.html, required: parser.required, optional: parser.optional)
     }
 
@@ -173,7 +178,15 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
         req.httpBody = Data(body.utf8)
         let (data, resp) = try await session.data(for: req)
         let code = (resp as? HTTPURLResponse)?.statusCode ?? 0
-        guard code == 200 else { throw code == 401 ? refused : EWSError.http(code) }
+        guard code == 200 else {
+            // A SOAP fault tells what was wrong with the request.
+            let text = String(decoding: data, as: UTF8.self)
+            if code == 500, let open = text.range(of: "<faultstring[^>]*>", options: .regularExpression),
+               let close = text.range(of: "</faultstring>", range: open.upperBound..<text.endIndex) {
+                throw EWSError.soap(String(text[open.upperBound..<close.lowerBound]))
+            }
+            throw code == 401 ? refused : EWSError.http(code)
+        }
         return String(decoding: data, as: UTF8.self)
     }
 
@@ -365,7 +378,8 @@ private final class DetailsParser: NSObject, XMLParserDelegate {
 
     func parser(_ parser: XMLParser, didEndElement el: String, namespaceURI: String?, qualifiedName: String?) {
         switch el {
-        case "Body": html = text
+        // the envelope has a Body too, and it ends later
+        case "Body" where namespaceURI != "http://schemas.xmlsoap.org/soap/envelope/": html = text
         case "Name": name = text.trimmingCharacters(in: .whitespacesAndNewlines)
         case "EmailAddress": email = text.trimmingCharacters(in: .whitespacesAndNewlines)
         case "Mailbox":

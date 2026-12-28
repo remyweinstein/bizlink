@@ -91,6 +91,11 @@ typedef enum {
 	                          * then b = why it could not go on, NULL if it was ended */
 	SFB_EV_CALL_MUTED,       /* ptr = call of a conference: our microphone is off now, not by sfb_call_mute.
 	                          * n1 = 0 somebody in the meeting did it / 1 the server refused to turn it on */
+	SFB_EV_CHAT_LINK,        /* ptr = chat of a meeting, a = its web address, for others to join by */
+	SFB_EV_CHAT_ROLE,        /* ptr = chat of a meeting, a = uri, n1 = 1 presenter / 0 attendee; after SFB_EV_CHAT_ATTENDEE */
+	SFB_EV_CHAT_LOCKED,      /* ptr = chat of a meeting, n1 = 1 nobody else can join / 0 open */
+	SFB_EV_CONF_PLANNED,     /* the answer to sfb_conf_plan: n1 = its token, a = uri of the meeting, b = its web address
+	                          * (NULL if the server has none); or c = why it could not be made */
 #endif
 } sfb_event_kind;
 
@@ -244,6 +249,18 @@ void sfb_chat_leave(sfb_client *c, void *chat);
  * (conf:sip:…;gruu;opaque=app:conf:focus:id:…). The meeting opens as a chat
  * (SFB_EV_CHAT_OPEN n1 = 2); with `audio` its audio call starts too. */
 void sfb_conf_join(sfb_client *c, const char *link, bool audio);
+/* A new meeting with nobody invited yet; it opens as one joined by a link. A failure
+ * is told by SFB_EV_NOTIFY_ERROR "Could not start the meeting". */
+void sfb_conf_new(sfb_client *c, bool audio);
+/* A meeting for later, made without opening it; the server may delete it after `expires` (Unix time).
+ * SFB_EV_CONF_PLANNED has the answer, none comes after a disconnect. */
+void sfb_conf_plan(sfb_client *c, const char *subject, int64_t expires, int64_t token);
+/* What a presenter does in a meeting. The new state comes with SFB_EV_CHAT_ATTENDEE, _ROLE and _LOCKED,
+ * a refusal as SFB_EV_NOTIFY_ERROR "The meeting was not changed". */
+void sfb_conf_mute(sfb_client *c, void *chat, const char *uri);   /* they can turn it on again */
+void sfb_conf_role(sfb_client *c, void *chat, const char *uri, bool presenter);
+void sfb_conf_remove(sfb_client *c, void *chat, const char *uri);
+void sfb_conf_lock(sfb_client *c, void *chat, bool locked);
 /* An audio call with `uri` in a new conversation (a conference created for it,
  * never an old one): the person is invited to it with audio, so it rings.
  * Servers without conferences get a direct call instead. */

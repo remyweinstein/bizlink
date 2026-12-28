@@ -202,6 +202,8 @@ sipe_session_remove(struct sipe_core_private *sipe_private,
 	while (sipe_session_dequeue_message(session));
 
 	sipe_utils_slist_free_full(session->pending_invite_queue, g_free);
+	if (session->sfb_people)
+		g_hash_table_destroy(session->sfb_people);
 	g_free(session->sfb_call_with);
 	g_free(session->sfb_replaces);
 	g_free(session->sfb_follows);

@@ -321,7 +321,7 @@ public func loadCalendar(_ raw: UnsafePointer<CChar>, _ login: UnsafePointer<CCh
         do {
             let events = try await service.meetings(
                 from:Calendar.current.date(byAdding:.day, value:-7, to:now)!,
-                to:Calendar.current.date(byAdding:.day, value:7, to:now)!)
+                to:Calendar.current.date(byAdding:.day, value:30, to:now)!)
             guard service === calendar else { return }
             let rows: [[String:Any]] = events.map {
                 ["id":$0.id, "title":$0.subject, "location":$0.location, "organizer":$0.organizer,
@@ -464,9 +464,10 @@ public func askExchange(_ serial: Int32, _ raw: UnsafePointer<CChar>) {
     let epoch = generation
     let service = calendar
     Task { @MainActor in
-        let answer = try? await service?.post(body)
+        var answer = "", problem = ""
+        do { answer = try await service?.post(body) ?? "" } catch { problem = error.localizedDescription }
         guard epoch == generation else { return }
-        changes.append(["ews":Int(serial), "body":answer ?? ""])
+        changes.append(["ews":Int(serial), "body":answer, "error":problem])
     }
 }
 
@@ -550,6 +551,20 @@ public func otherCopy() -> Bool {
               .first(where: { $0.processIdentifier != getpid() && !$0.isTerminated }) else { return false }
     other.activate()
     return true
+}
+
+// macOS may start this copy to open a link while the other one runs: the link goes there.
+@_cdecl("apple_pass_link") @MainActor
+public func passLink(_ link: UnsafePointer<CChar>) {
+    guard let url = URL(string: String(cString: link)), let id = Bundle.main.bundleIdentifier,
+          let place = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+              .first(where: { $0.processIdentifier != getpid() && !$0.isTerminated })?.bundleURL else { return }
+    var sent = false
+    NSWorkspace.shared.open([url], withApplicationAt: place, configuration: NSWorkspace.OpenConfiguration()) { _, _ in
+        DispatchQueue.main.async { sent = true }
+    }
+    let end = Date(timeIntervalSinceNow: 5)
+    while !sent && Date() < end { RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.05)) }
 }
 
 // Keep the delegate alive for the lifetime of the Qt application.

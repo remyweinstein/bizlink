@@ -21,9 +21,33 @@ VIDEO = "\r\n".join(["m=video 50002 RTP/SAVP 122", "a=ice-ufrag:efgh", "a=ice-pw
                      "a=candidate:1 2 UDP 2130705918 192.0.2.1 50003 typ host", "a=rtcp:50003",
                      "a=crypto:1 AES_CM_128_HMAC_SHA1_80 inline:bB3DJ+Inp7wcXAFaDate34KfTUtjCZ9jTXmEDIVw|2^31",
                      "a=rtpmap:122 X-H264UC/90000", "a=fmtp:122 packetization-mode=1;mst-mode=NI-TC", "a=sendonly", ""])
+LINK = "https://meet.example.org/test/NEW1"
 CONFERENCE = (f'<Conferencing version="2.0"><focus-uri>{FOCUS}</focus-uri><subject/><im available="true"/>'
               '<audio available="true"/></Conferencing>')
-seen, videos, answers, direct, focus, microphone = [], [], [], {}, {}, []
+# As Skype for Business Server 2015 writes it: the lock is in the view of the focus, the chat has its own.
+ROSTER_VIEW = ('<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" '
+               'xmlns:msci="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" '
+               f'entity="{FOCUS}" state="STATE">USERS<msci:conference-view>'
+               f'<msci:entity-view entity="{FOCUS}"><msci:entity-state><msci:locked>LOCKED</msci:locked></msci:entity-state></msci:entity-view>'
+               f'<msci:entity-view entity="{FOCUS.replace("focus", "chat")}"><msci:entity-state><msci:locked>false</msci:locked>'
+               '<msci:media><entry label="chat"><type>chat</type></entry></msci:media></msci:entity-state></msci:entity-view>'
+               '</msci:conference-view></conference-info>')
+USERS = ('<users><user entity="sip:test@example.org" state="full"><roles><entry>presenter</entry></roles>'
+         '<endpoint entity="{ME}" msci:session-type="focus"><status>connected</status></endpoint></user>'
+         '<user entity="sip:Anna@example.org" state="full"><roles><entry>attendee</entry></roles>'
+         '<endpoint entity="{ANNA}" msci:session-type="audio-video"><status>connected</status>'
+         '<media id="5"><type>audio</type><status>sendrecv</status></media></endpoint></user></users>')
+seen, videos, answers, direct, focus, microphone, managed, planned = [], [], [], {}, {}, [], [], []
+
+
+def notify(conn, info):
+    """The meeting has changed."""
+    focus["cseq"] = str(int(focus["cseq"].split()[0]) + 1)
+    conn.sendall(("NOTIFY sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-mic\r\n"
+                  f"From: {focus['to']}\r\nTo: {focus['from']}\r\nCall-ID: {focus['call-id']}\r\nCSeq: {focus['cseq']} NOTIFY\r\n"
+                  "Event: conference\r\nsubscription-state: active;expires=3600\r\n"
+                  "Content-Type: application/conference-info+xml\r\n"
+                  f"Content-Length: {len(info)}\r\n\r\n{info}").encode())
 
 
 def tell_microphone(conn, state):
@@ -36,12 +60,7 @@ def tell_microphone(conn, state):
             'xmlns:p7="http://schemas.microsoft.com/rtc/2005/08/confinfoextensions" '
             f'entity="{FOCUS}" state="partial"><users><user entity="sip:test@example.org" state="full">'
             f'{device("OURS", "OursAA", 3, state)}{device("OTHER", "OtherAA", 9, "unblock")}</user></users></conference-info>')
-    focus["cseq"] = str(int(focus["cseq"].split()[0]) + 1)
-    conn.sendall(("NOTIFY sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-mic\r\n"
-                  f"From: {focus['to']}\r\nTo: {focus['from']}\r\nCall-ID: {focus['call-id']}\r\nCSeq: {focus['cseq']} NOTIFY\r\n"
-                  "Event: conference\r\nsubscription-state: active;expires=3600\r\n"
-                  "Content-Type: application/conference-info+xml\r\n"
-                  f"Content-Length: {len(info)}\r\n\r\n{info}").encode())
+    notify(conn, info)
 
 
 def serve(conn):
@@ -93,7 +112,13 @@ def answer(conn, first, fields, body):
         tell_microphone(conn, "unblock")
         return
     code, extra, reply = "200 OK", "", ""
-    if "<modifyEndpointMedia" in body:
+    if scenario == "meet-manage" and method == "INFO":
+        managed.append(body)
+        extra = "Content-Type: application/cccp+xml\r\n"
+        reply = f'<response xmlns="urn:ietf:params:xml:ns:cccp" code="{"unauthorized" if "<deleteUser" in body else "success"}"/>'
+        if "<modifyConferenceLock" in body:
+            threading.Timer(.2, notify, [conn, ROSTER_VIEW.replace("LOCKED", "true").replace("USERS", "").replace("STATE", "partial")]).start()
+    elif "<modifyEndpointMedia" in body:
         keys = re.search(r'endpointEntity="{(\w+)}" mediaId="(\d+)"', body).groups()
         state = re.search(r"<media-ingress-filter[^>]*>(\w+)<", body)[1]
         microphone.append((*keys, state))
@@ -118,9 +143,22 @@ def answer(conn, first, fields, body):
         extra = "Expires: 3600\r\n"
     elif method == "SERVICE" and "<addConference" in body:
         seen.append("create")
-        extra = "Content-Type: application/cccp+xml\r\n"
-        reply = ('<response xmlns="urn:ietf:params:xml:ns:cccp" code="success"><addConference>'
-                 f'<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" entity="{FOCUS}"/></addConference></response>')
+        planned.append(body)
+        if scenario == "plan-failed":   # [MS-CONFPRO] 4.1: the reason is in the answer
+            code, extra = "403 maxConferencesExceeded", "Content-Type: application/cccp+xml\r\n"
+            reply = '<response xmlns="urn:ietf:params:xml:ns:cccp" code="failure"><addConference reason="maxConferencesExceeded"/></response>'
+        elif scenario in ("meet-refused", "plan-refused"):
+            code, extra = "403 Forbidden", 'ms-diagnostics: 3000;reason="No more meetings"\r\n'
+        elif scenario == "meet-failed":
+            extra = "Content-Type: application/cccp+xml\r\n"
+            reply = '<response xmlns="urn:ietf:params:xml:ns:cccp" code="failure"/>'
+        else:
+            extra = "Content-Type: application/cccp+xml\r\n"
+            reply = ('<response xmlns="urn:ietf:params:xml:ns:cccp" code="success"><addConference>'
+                     f'<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" entity="{FOCUS}"/></addConference></response>')
+    elif method == "INVITE" and "app:conf:focus:" in uri and scenario == "plan-lost":
+        seen.append("focus")
+        code, extra = "404 Not Found", 'ms-diagnostics: 3000;reason="Conference does not exist"\r\n'
     elif method == "INVITE" and "app:conf:focus:" in uri:
         seen.append("focus")
         extra = "Content-Type: application/cccp+xml\r\n"
@@ -160,7 +198,12 @@ def answer(conn, first, fields, body):
     conn.sendall((f"SIP/2.0 {code}\r\n{keep}Contact: <{uri}>\r\n{extra}Content-Length: {len(reply)}\r\n\r\n{reply}").encode())
     if seen and seen[-1] == "subscribe" and method == "SUBSCRIBE":
         # The conversation opens: the client is told who is in it.
-        info = (f'<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" entity="{FOCUS}" state="full" version="1"/>')
+        info = (f'<conference-info xmlns="urn:ietf:params:xml:ns:conference-info" entity="{FOCUS}" state="full" version="1">'
+                f'<conference-description><join-url>{LINK}</join-url></conference-description></conference-info>')
+        if scenario == "plan-linkless":
+            info = info.replace(f"<join-url>{LINK}</join-url>", "")
+        if scenario == "meet-manage":
+            info = ROSTER_VIEW.replace("LOCKED", "false").replace("USERS", USERS).replace("STATE", "full")
         conn.sendall(("NOTIFY sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-conf\r\n"
                       f"From: {fields['to']}\r\nTo: {fields['from']}\r\nCall-ID: {fields['call-id']}\r\nCSeq: 1 NOTIFY\r\n"
                       "Event: conference\r\nsubscription-state: active;expires=3600\r\n"
@@ -188,6 +231,37 @@ if scenario == "accept":
     calls = [s for s in seen if s in ("direct", "audio", "bye direct", "invite anna", "invite boris")]
     ok = ok and calls == ["direct", "audio", "bye direct", "invite anna", "invite boris"]
     ok = ok and "REPLACED" in lines and errors_shown == [declined] and "ADDING 0 sip:anna@example.org" not in lines
+    ok = ok and "LINK " + LINK in lines   # the web address of the meeting, to be copied
+elif scenario in ("meet", "meet-silent"):
+    # A new meeting: we are in it alone, and nobody is invited or called.
+    ok = ok and seen.count("create") == 1 and lines.count("CHAT open") == 1 and "LINK " + LINK in lines
+    ok = ok and ("audio" in seen) == (scenario == "meet") and not errors_shown
+    ok = ok and "direct" not in seen and not any(s.startswith("invite") for s in seen)
+elif scenario == "meet-manage":
+    # Each request names the person as the server does; the refused one is told, somebody who is not there is not asked for.
+    kinds = [re.search(r"<(modify\w+|deleteUser)", body)[1] for body in managed]
+    ok = ok and kinds == ["modifyEndpointMedia", "modifyUserRoles", "modifyUserRoles", "deleteUser", "modifyConferenceLock"]
+    ok = ok and all('userEntity="sip:Anna@example.org"' in body for body in managed[:4])
+    ok = ok and 'endpointEntity="{ANNA}" mediaId="5"' in managed[0] and ">block<" in managed[0]
+    ok = ok and [re.search(r"<entry>(\w+)<", body)[1] for body in managed[1:3]] == ["presenter", "attendee"]
+    ok = ok and "<locked>true</locked>" in managed[4]
+    ok = ok and [line for line in lines if line.startswith("LOCKED")] == ["LOCKED 0", "LOCKED 1"]
+    ok = ok and "ROLE sip:test@example.org 1" in lines and "ROLE sip:Anna@example.org 0" in lines
+    ok = ok and errors_shown == ["ERROR The meeting was not changed: You are not allowed to do this in the meeting."]
+elif scenario.startswith("plan"):
+    # A meeting for later: we enter it only for its address and leave, with no chat, call or error for the user.
+    result = {"plan": f"{FOCUS} {LINK} -", "plan-linkless": f"{FOCUS} - -", "plan-refused": "- - No more meetings",
+              "plan-failed": "- - maxConferencesExceeded", "plan-lost": "- - Conference does not exist"}[scenario]
+    ok = ok and [line for line in lines if line.startswith("PLANNED")] == ["PLANNED 7 " + result]
+    ok = ok and seen == {"plan-refused": ["create"], "plan-failed": ["create"],
+                         "plan-lost": ["create", "focus"]}.get(scenario, ["create", "focus", "subscribe", "bye focus"])
+    ok = ok and not any(line.startswith("CHAT") for line in lines) and not errors_shown
+    ok = ok and "<ci:subject>A&amp;B &lt;100%s&gt;</ci:subject>" in planned[0]
+    ok = ok and "<msci:expiry-time>2026-01-01T00:00:00Z</msci:expiry-time>" in planned[0]
+elif scenario in ("meet-refused", "meet-failed"):
+    reason = "No more meetings" if scenario == "meet-refused" else "no reason given"
+    ok = ok and seen == ["create"] and errors_shown == ["ERROR Could not start the meeting: " + reason]
+    ok = ok and "CHAT open" not in lines
 elif scenario == "refuse":
     ok = ok and "KEPT" in lines and errors_shown == [refused] and "audio" in seen
     ok = ok and "bye direct" not in seen and not any(s.startswith("invite") for s in seen)
@@ -227,4 +301,4 @@ else:
     ok = ok and "bye direct" in seen and not errors_shown and not any(s.startswith("invite") for s in seen)
     ok = ok and "CALL conference 3" not in lines
 if not ok:
-    sys.exit(f"Unexpected exchange ({run.returncode})\n{seen}\n{microphone}\n{videos}\n{answers}\n{output}\n{errors[-6000:]}")
+    sys.exit(f"Unexpected exchange ({run.returncode})\n{seen}\n{microphone}\n{videos}\n{answers}\n{managed}\n{output}\n{errors[-6000:]}")

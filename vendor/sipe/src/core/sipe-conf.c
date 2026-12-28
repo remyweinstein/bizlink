@@ -89,6 +89,14 @@ static gboolean
 sipe_conf_check_for_lync_url(struct sipe_core_private *sipe_private,
 			     gchar *uri);
 
+/* SfbMac: see sfb_core_conf_plan() */
+void sfb_conf_planned(struct sipe_core_public *sipe_public, gint64 token,
+		      const gchar *uri, const gchar *link, const gchar *error);
+static void
+sfb_conf_plan_done(struct sipe_core_private *sipe_private,
+		   struct sip_session *session,
+		   const gchar *link, const gchar *error);
+
 static struct transaction *
 cccp_request(struct sipe_core_private *sipe_private, const gchar *method,
 	     const gchar *with, struct sip_dialog *dialog,
@@ -271,6 +279,13 @@ process_invite_conf_focus_response(struct sipe_core_private *sipe_private,
 		gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
 
 		SIPE_DEBUG_INFO_NOFORMAT("process_invite_conf_focus_response: INVITE response is not 200. Failed to join focus.");
+		if (session->sfb_plan) {
+			session->focus_dialog->is_established = FALSE;   /* nothing to leave */
+			sfb_conf_plan_done(sipe_private, session, NULL, reason ? reason : _("no reason given"));
+			g_free(reason);
+			g_free(focus_uri);
+			return FALSE;
+		}
 		sipe_backend_notify_error(SIPE_CORE_PUBLIC,
 					  _("Failed to join the conference"),
 					  reason ? reason : _("no reason given"));
@@ -888,6 +903,197 @@ sfb_conf_mic_reset(struct sipe_core_private *sipe_private,
 }
 #endif
 
+/*
+ * SfbMac: what a presenter does with the others in a meeting. The server decides:
+ * a success is seen in the roster, a refusal is told to the user.
+ */
+struct sfb_person {
+	gchar *uri;      /* as the server writes it */
+	GSList *mics;    /* struct sfb_person_mic: one for each device with audio */
+};
+
+struct sfb_person_mic {
+	gchar *entity;
+	guint id;
+	gboolean blocked;
+};
+
+static void
+sfb_person_mic_free(gpointer data)
+{
+	struct sfb_person_mic *mic = data;
+	g_free(mic->entity);
+	g_free(mic);
+}
+
+static void
+sfb_person_free(gpointer data)
+{
+	struct sfb_person *person = data;
+	g_slist_free_full(person->mics, sfb_person_mic_free);
+	g_free(person->uri);
+	g_free(person);
+}
+
+static gboolean
+sfb_conf_manage_response(struct sipe_core_private *sipe_private,
+			 struct sipmsg *msg,
+			 SIPE_UNUSED_PARAMETER struct transaction *trans)
+{
+	gboolean failed = msg->response >= 300, forbidden = msg->response == 403;
+
+	if (!failed && msg->bodylen) {
+		sipe_xml *xml = sipe_xml_parse(msg->body, msg->bodylen);
+		const gchar *code = sipe_xml_attribute(xml, "code");
+		failed = code && !sipe_strequal(code, "success") && !sipe_strequal(code, "pending");
+		forbidden = sipe_strequal(code, "unauthorized");
+		sipe_xml_free(xml);
+	}
+	if (failed) {
+		gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
+		sipe_backend_notify_error(SIPE_CORE_PUBLIC, _("The meeting was not changed"),
+					  forbidden ? _("You are not allowed to do this in the meeting.") :
+					  reason ? reason : _("no reason given"));
+		g_free(reason);
+	}
+	return TRUE;
+}
+
+/* The session of a meeting that can be managed, or NULL */
+static struct sip_session *
+sfb_conf_managed(struct sipe_core_private *sipe_private,
+		 struct sipe_chat_session *chat_session)
+{
+	struct sip_session *session = chat_session ?
+		sipe_session_find_chat(sipe_private, chat_session) : NULL;
+	return session && session->focus_dialog && session->focus_dialog->is_established ?
+		session : NULL;
+}
+
+static struct sfb_person *
+sfb_conf_person(struct sip_session *session, const gchar *who)
+{
+	gchar *key = g_ascii_strdown(who, -1);
+	struct sfb_person *person = session->sfb_people ?
+		g_hash_table_lookup(session->sfb_people, key) : NULL;
+	g_free(key);
+	return person;
+}
+
+/* Turns the microphones of a person off; they can turn them on again themselves. */
+void sfb_core_conf_mute(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, const gchar *who);
+void sfb_core_conf_mute(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, const gchar *who)
+{
+	// See [MS-CONFAV] 3.2.5.4 and 4.3
+	static const gchar CCCP_MUTE[] =
+		"<modifyEndpointMedia mscp:mcuUri=\"%s\""
+		" xmlns:mscp=\"http://schemas.microsoft.com/rtc/2005/08/cccpextensions\">"
+			"<mediaKeys confEntity=\"%s\" userEntity=\"%s\""
+			" endpointEntity=\"%s\" mediaId=\"%u\"/>"
+			"<ci:media"
+			" xmlns:ci=\"urn:ietf:params:xml:ns:conference-info\" id=\"%u\">"
+				"<ci:type>audio</ci:type>"
+				"<ci:status>recvonly</ci:status>"
+				"<media-ingress-filter"
+				" xmlns=\"http://schemas.microsoft.com/rtc/2005/08/confinfoextensions\">"
+					"block"
+				"</media-ingress-filter>"
+			"</ci:media>"
+		"</modifyEndpointMedia>";
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sip_session *session = sfb_conf_managed(sipe_private, chat_session);
+	struct sfb_person *person = session ? sfb_conf_person(session, who) : NULL;
+	gchar *mcu_uri, *uri;
+	GSList *entry;
+
+	if (!person) return;
+	mcu_uri = sipe_conf_build_uri(session->focus_dialog->with, "audio-video");
+	uri = g_markup_escape_text(person->uri, -1);
+	for (entry = person->mics; entry; entry = entry->next) {
+		struct sfb_person_mic *mic = entry->data;
+		gchar *entity;
+		if (mic->blocked) continue;
+		entity = g_markup_escape_text(mic->entity, -1);
+		cccp_request(sipe_private, "INFO", session->focus_dialog->with,
+			     session->focus_dialog, sfb_conf_manage_response,
+			     CCCP_MUTE,
+			     mcu_uri, session->focus_dialog->with, uri,
+			     entity, mic->id, mic->id);
+		g_free(entity);
+	}
+	g_free(uri);
+	g_free(mcu_uri);
+}
+
+void sfb_core_conf_role(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, const gchar *who, gboolean presenter);
+void sfb_core_conf_role(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, const gchar *who, gboolean presenter)
+{
+	static const gchar CCCP_ROLE[] =
+		"<modifyUserRoles>"
+			"<userKeys confEntity=\"%s\" userEntity=\"%s\"/>"
+			"<user-roles xmlns=\"urn:ietf:params:xml:ns:conference-info\">"
+				"<entry>%s</entry>"
+			"</user-roles>"
+		"</modifyUserRoles>";
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sip_session *session = sfb_conf_managed(sipe_private, chat_session);
+	struct sfb_person *person = session ? sfb_conf_person(session, who) : NULL;
+	gchar *uri;
+
+	if (!person) return;
+	uri = g_markup_escape_text(person->uri, -1);
+	cccp_request(sipe_private, "INFO", session->focus_dialog->with,
+		     session->focus_dialog, sfb_conf_manage_response,
+		     CCCP_ROLE, session->focus_dialog->with, uri,
+		     presenter ? "presenter" : "attendee");
+	g_free(uri);
+}
+
+void sfb_core_conf_remove(struct sipe_core_public *sipe_public,
+			  struct sipe_chat_session *chat_session, const gchar *who);
+void sfb_core_conf_remove(struct sipe_core_public *sipe_public,
+			  struct sipe_chat_session *chat_session, const gchar *who)
+{
+	static const gchar CCCP_REMOVE[] =
+		"<deleteUser>"
+			"<userKeys confEntity=\"%s\" userEntity=\"%s\"/>"
+		"</deleteUser>";
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sip_session *session = sfb_conf_managed(sipe_private, chat_session);
+	struct sfb_person *person = session ? sfb_conf_person(session, who) : NULL;
+	gchar *uri;
+
+	if (!person) return;
+	uri = g_markup_escape_text(person->uri, -1);
+	cccp_request(sipe_private, "INFO", session->focus_dialog->with,
+		     session->focus_dialog, sfb_conf_manage_response,
+		     CCCP_REMOVE, session->focus_dialog->with, uri);
+	g_free(uri);
+}
+
+void sfb_core_conf_lock(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, gboolean locked);
+void sfb_core_conf_lock(struct sipe_core_public *sipe_public,
+			struct sipe_chat_session *chat_session, gboolean locked)
+{
+	static const gchar CCCP_LOCK[] =
+		"<modifyConferenceLock>"
+			"<conferenceKeys confEntity=\"%s\"/>"
+			"<locked>%s</locked>"
+		"</modifyConferenceLock>";
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sip_session *session = sfb_conf_managed(sipe_private, chat_session);
+
+	if (!session) return;
+	cccp_request(sipe_private, "INFO", session->focus_dialog->with,
+		     session->focus_dialog, sfb_conf_manage_response,
+		     CCCP_LOCK, session->focus_dialog->with, locked ? "true" : "false");
+}
+
 /** Invite counterparty to join conference callback */
 static gboolean
 process_invite_conf_response(struct sipe_core_private *sipe_private,
@@ -985,6 +1191,21 @@ sipe_invite_conf(struct sipe_core_private *sipe_private,
 	g_free(hdr);
 }
 
+/* SfbMac: a meeting with nobody invited yet, from sfb_core_conf_new() */
+static gboolean
+sfb_conf_add_is_meeting(const struct transaction *trans)
+{
+	const struct sfb_conf_add *add = trans->payload ? trans->payload->data : NULL;
+	return add && !add->who && !add->replaces;
+}
+
+static void
+sfb_conf_new_failed(struct sipe_core_private *sipe_private, const gchar *reason)
+{
+	sipe_backend_notify_error(SIPE_CORE_PUBLIC, _("Could not start the meeting"),
+				  reason ? reason : _("no reason given"));
+}
+
 /** Create conference callback */
 static gboolean
 process_conf_add_response(struct sipe_core_private *sipe_private,
@@ -994,7 +1215,11 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 	if (msg->response >= 400) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_conf_add_response: SERVICE response is not 200. Failed to create conference.");
 		/* @TODO notify user of failure to create conference */
-		if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->replaces) {
+		if (sfb_conf_add_is_meeting(trans)) {
+			gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
+			sfb_conf_new_failed(sipe_private, reason);
+			g_free(reason);
+		} else if (trans->payload && ((struct sfb_conf_add *) trans->payload->data)->replaces) {
 #ifdef HAVE_VV
 			gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
 			sfb_media_add_failed(sipe_private,
@@ -1038,7 +1263,7 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 			else if (add->audio)
 				/* invited once the A/V MCU answers: sfb_conf_call_result() */
 				session->sfb_call_with = g_strdup(who);
-			else
+			else if (who)
 				session->pending_invite_queue = sipe_utils_slist_insert_unique_sorted(session->pending_invite_queue,
 												      g_strdup(who),
 												      (GCompareFunc)strcmp,
@@ -1050,6 +1275,8 @@ process_conf_add_response(struct sipe_core_private *sipe_private,
 					     ((struct sfb_conf_add *) trans->payload->data)->replaces,
 					     NULL);
 #endif
+		else if (sfb_conf_add_is_meeting(trans))
+			sfb_conf_new_failed(sipe_private, NULL);
 		sipe_xml_free(xn_response);
 	}
 
@@ -1094,6 +1321,20 @@ void sfb_core_conf_call(struct sipe_core_public *sipe_public, const gchar *who)
 	}
 #endif
 	sfb_conf_add(sipe_private, who, TRUE, NULL);
+}
+
+/* SfbMac: "Meet Now": a new meeting we are alone in, optionally with its audio */
+void sfb_core_conf_new(struct sipe_core_public *sipe_public, gboolean audio);
+void sfb_core_conf_new(struct sipe_core_public *sipe_public, gboolean audio)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	if (!SIPE_CORE_PRIVATE_FLAG_IS(OCS2007) || !sipe_private->focus_factory_uri) {
+		sfb_conf_new_failed(sipe_private,
+				    _("Conference calls are not supported on this server."));
+		return;
+	}
+	sfb_conf_add(sipe_private, NULL,
+		     audio && sipe_conf_supports_mcu_type(sipe_private, "audio-video"), NULL);
 }
 
 gboolean
@@ -1156,6 +1397,187 @@ sfb_conf_call_result(struct sipe_core_private *sipe_private,
 	return NULL;
 }
 
+/* SfbMac: what a new conference can have, of what the server has */
+static gchar *
+sfb_conf_new_view(struct sipe_core_private *sipe_private)
+{
+	static const gchar *DESIRED_MCU_TYPES[] = {
+		"chat",
+#ifdef HAVE_VV
+		"audio-video",
+		/* SfbMac: VbSS sharing works without HAVE_APPSHARE (RDP) */
+		"applicationsharing",
+		"data-conf",
+#endif
+		NULL
+	};
+	GString *conference_view = g_string_new("");
+	const gchar **type;
+
+	for (type = DESIRED_MCU_TYPES; *type; ++type ) {
+		if (sipe_conf_supports_mcu_type(sipe_private, *type)) {
+			g_string_append(conference_view, "<msci:entity-view entity=\"");
+			g_string_append(conference_view, *type);
+			g_string_append(conference_view, "\"/>");
+		}
+	}
+	return g_string_free(conference_view, FALSE);
+}
+
+/* SfbMac: an 8-character ID as Lync 2010+ clients make for Meet Now
+ * (the 32-hex OCS 2007 form got 3110 "MCU rejected addConference" from
+ * the A/V MCU of a Skype for Business 2015 pool) */
+static gchar *
+sfb_conf_new_id(void)
+{
+	static const gchar alphabet[] = "BCDFGHJKLMNPQRSTVWXZ23456789";
+	gchar id[9];
+	guint i;
+
+	for (i = 0; i < 8; i++)
+		id[i] = alphabet[g_random_int_range(0, sizeof alphabet - 1)];
+	id[8] = '\0';
+	return g_strdup(id);
+}
+
+/* SfbMac: a meeting for later. The web address is not in the answers of the focus
+ * factory (Skype for Business 2015, getConference included): only the focus tells it,
+ * to those who are in. So we enter the new meeting, without a chat or a call, and
+ * leave with the first description of it. */
+#define SFB_CONF_PLAN_SECONDS 20
+
+static void
+sfb_conf_plan_key(const struct sip_session *session, gchar **key)
+{
+	*key = g_strdup_printf("<+sfb-conf-plan><%s>", session->chat_session->id);
+}
+
+static void
+sfb_conf_plan_done(struct sipe_core_private *sipe_private,
+		   struct sip_session *session,
+		   const gchar *link, const gchar *error)
+{
+	gchar *key;
+
+	sfb_conf_plan_key(session, &key);
+	sipe_schedule_cancel(sipe_private, key);
+	g_free(key);
+	sfb_conf_planned(SIPE_CORE_PUBLIC, session->sfb_plan_token,
+			 error ? NULL : session->chat_session->id, link, error);
+	if (session->focus_dialog && session->focus_dialog->is_established)
+		conf_session_close(sipe_private, session);
+	sipe_session_remove(sipe_private, session);
+}
+
+static void
+sfb_conf_plan_timeout(struct sipe_core_private *sipe_private, gpointer data)
+{
+	struct sip_session *session = sipe_session_find_conference(sipe_private, data);
+	if (session && session->sfb_plan)
+		sfb_conf_plan_done(sipe_private, session, NULL, NULL);
+}
+
+static gboolean
+sfb_conf_plan_response(struct sipe_core_private *sipe_private,
+		       struct sipmsg *msg,
+		       struct transaction *trans)
+{
+	const gint64 token = *(gint64 *) trans->payload->data;
+	sipe_xml *xml;
+	const sipe_xml *answer;
+	const gchar *uri;
+
+	if (msg->response < 200) return TRUE;
+
+	xml = msg->bodylen ? sipe_xml_parse(msg->body, msg->bodylen) : NULL;
+	answer = sipe_xml_child(xml, "addConference");
+	uri = sipe_xml_attribute(sipe_xml_child(answer, "conference-info"), "entity");
+	if (msg->response >= 300 || is_empty(uri) ||
+	    !sipe_strequal("success", sipe_xml_attribute(xml, "code"))) {
+		gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
+		if (!reason) reason = g_strdup(sipe_xml_attribute(answer, "reason"));
+		SIPE_DEBUG_INFO("sfb_conf_plan_response: failed (%d): %s",
+				msg->response, reason ? reason : "");
+		sfb_conf_planned(SIPE_CORE_PUBLIC, token, NULL, NULL,
+				 reason ? reason : _("no reason given"));
+		g_free(reason);
+	} else {
+		/* that is for a meeting the user is joining at the same time */
+		const gboolean with_audio = sipe_private->sfb_conf_with_audio;
+		struct sip_session *session;
+		gchar *key;
+
+		sipe_private->sfb_conf_with_audio = FALSE;
+		session = sipe_conf_create(sipe_private, NULL, uri);
+		sipe_private->sfb_conf_with_audio = with_audio;
+		session->sfb_plan = TRUE;
+		session->sfb_plan_token = token;
+		sfb_conf_plan_key(session, &key);
+		sipe_schedule_seconds(sipe_private, key, g_strdup(session->chat_session->id),
+				      SFB_CONF_PLAN_SECONDS, sfb_conf_plan_timeout, g_free);
+		g_free(key);
+	}
+	sipe_xml_free(xml);
+	return TRUE;
+}
+
+void sfb_core_conf_plan(struct sipe_core_public *sipe_public, const gchar *subject,
+			gint64 expires, gint64 token);
+void sfb_core_conf_plan(struct sipe_core_public *sipe_public, const gchar *subject,
+			gint64 expires, gint64 token)
+{
+	/* [MS-CONFPRO] 4.2: as a scheduled meeting; people of the organization present */
+	static const gchar CCCP_PLAN_CONFERENCE[] =
+		"<addConference>"
+			"<ci:conference-info xmlns:ci=\"urn:ietf:params:xml:ns:conference-info\" "
+					     "entity=\"\" "
+					     "xmlns:msci=\"http://schemas.microsoft.com/rtc/2005/08/confinfoextensions\">"
+				"<ci:conference-description>"
+					"<ci:subject>%s</ci:subject>"
+					"<msci:conference-id>%s</msci:conference-id>"
+					"<msci:expiry-time>%s</msci:expiry-time>"
+					"<msci:admission-policy>openAuthenticated</msci:admission-policy>"
+					"<cis:separator xmlns:cis=\"urn:ietf:params:xml:ns:conference-info-separator\"/>"
+					"<msci:pstn-access/>"
+					"<cis:separator xmlns:cis=\"urn:ietf:params:xml:ns:conference-info-separator\"/>"
+					"<msci:autopromote>32768</msci:autopromote>"
+					"<msci:pstn-lobby-bypass>true</msci:pstn-lobby-bypass>"
+				"</ci:conference-description>"
+				"<ci:conference-state>"
+					"<ci:locked>false</ci:locked>"
+				"</ci:conference-state>"
+				"<msci:conference-view>%s</msci:conference-view>"
+			"</ci:conference-info>"
+		"</addConference>";
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct transaction *trans;
+	gchar *id, *title, *until, *view;
+
+	if (!SIPE_CORE_PRIVATE_FLAG_IS(OCS2007) || !sipe_private->focus_factory_uri) {
+		sfb_conf_planned(sipe_public, token, NULL, NULL,
+				 _("Conference calls are not supported on this server."));
+		return;
+	}
+	id = sfb_conf_new_id();
+	title = g_markup_escape_text(subject ? subject : "", -1);
+	until = sipe_utils_time_to_str((time_t) expires);
+	view = sfb_conf_new_view(sipe_private);
+	trans = cccp_request(sipe_private, "SERVICE", sipe_private->focus_factory_uri,
+			     NULL, sfb_conf_plan_response,
+			     CCCP_PLAN_CONFERENCE, title, id, until, view);
+	if (trans) {
+		trans->payload = g_new0(struct transaction_payload, 1);
+		trans->payload->destroy = g_free;
+		trans->payload->data = g_new(gint64, 1);
+		*(gint64 *) trans->payload->data = token;
+	} else
+		sfb_conf_planned(sipe_public, token, NULL, NULL, _("no reason given"));
+	g_free(view);
+	g_free(until);
+	g_free(title);
+	g_free(id);
+}
+
 static void
 sfb_conf_add(struct sipe_core_private *sipe_private,
 	     const gchar* who, gboolean audio, const gchar *replaces)
@@ -1192,45 +1614,15 @@ sfb_conf_add(struct sipe_core_private *sipe_private,
 			"</ci:conference-info>"
 		"</addConference>";
 
-	static const gchar *DESIRED_MCU_TYPES[] = {
-		"chat",
-#ifdef HAVE_VV
-		"audio-video",
-		/* SfbMac: VbSS sharing works without HAVE_APPSHARE (RDP) */
-		"applicationsharing",
-		"data-conf",
-#endif
-		NULL
-	};
+	gchar *conference_view = sfb_conf_new_view(sipe_private);
 
-	GString *conference_view = g_string_new("");
-	const gchar **type;
-
-	for (type = DESIRED_MCU_TYPES; *type; ++type ) {
-		if (sipe_conf_supports_mcu_type(sipe_private, *type)) {
-			g_string_append(conference_view, "<msci:entity-view entity=\"");
-			g_string_append(conference_view, *type);
-			g_string_append(conference_view, "\"/>");
-		}
-	}
-
-	/* SfbMac: an 8-character ID as Lync 2010+ clients make for Meet Now
-	 * (the 32-hex OCS 2007 form got 3110 "MCU rejected addConference" from
-	 * the A/V MCU of a Skype for Business 2015 pool) */
-	{
-		static const gchar alphabet[] = "BCDFGHJKLMNPQRSTVWXZ23456789";
-		gchar id[9];
-		for (guint i = 0; i < 8; i++)
-			id[i] = alphabet[g_random_int_range(0, sizeof alphabet - 1)];
-		id[8] = '\0';
-		conference_id = g_strdup(id);
-	}
+	conference_id = sfb_conf_new_id();
 	trans = cccp_request(sipe_private, "SERVICE", sipe_private->focus_factory_uri,
 			     NULL, process_conf_add_response,
 			     CCCP_ADD_CONFERENCE,
-			     conference_id, conference_view->str);
+			     conference_id, conference_view);
 	g_free(conference_id);
-	g_string_free(conference_view, TRUE);
+	g_free(conference_view);
 
 	if (trans) {
 		struct transaction_payload *payload = g_new0(struct transaction_payload, 1);
@@ -1676,6 +2068,9 @@ sfb_conf_screen_of_user(struct sipe_backend_chat_session *bs,
 }
 #endif
 
+/* SfbMac: the web address of the meeting, to invite others by */
+void sfb_conf_link(struct sipe_backend_chat_session *bs, const gchar *link);
+
 /* SfbMac: everybody in the meeting; the chat's list has only those with the chat.
  * The ids are the media sources ([MS-RTP]: the CSRCs of what the server sends), 0 = none. */
 void sfb_conf_attendee(struct sipe_backend_chat_session *bs, const gchar *who, const gchar *name,
@@ -1749,6 +2144,86 @@ sfb_conf_attendee_of_user(struct sipe_backend_chat_session *bs, const sipe_xml *
 	g_free(name);
 }
 
+/* SfbMac: told to the UI: a person's role, and whether the meeting is locked */
+void sfb_conf_role_told(struct sipe_backend_chat_session *bs, const gchar *who, gboolean presenter);
+void sfb_conf_lock_told(struct sipe_backend_chat_session *bs, gboolean locked);
+
+/* SfbMac: the address and the microphones of a person, to manage them by */
+static void
+sfb_conf_people_of_user(struct sip_session *session, const sipe_xml *user)
+{
+	const gchar *uri = sipe_xml_attribute(user, "entity");
+	const gchar *state = sipe_xml_attribute(user, "state");
+	const sipe_xml *endpoint, *media;
+	struct sfb_person *person;
+	gchar *key;
+
+	if (!uri) return;
+	if (!session->sfb_people)
+		session->sfb_people = g_hash_table_new_full(g_str_hash, g_str_equal,
+							    g_free, sfb_person_free);
+	key = g_ascii_strdown(uri, -1);
+	if (sipe_strequal(state, "deleted")) {
+		g_hash_table_remove(session->sfb_people, key);
+		g_free(key);
+		return;
+	}
+	person = g_hash_table_lookup(session->sfb_people, key);
+	if (person) {
+		g_free(key);
+	} else {
+		person = g_new0(struct sfb_person, 1);
+		person->uri = g_strdup(uri);
+		g_hash_table_insert(session->sfb_people, key, person);
+	}
+	/* only a part of the user leaves the devices it does not name as they were */
+	if (!sipe_strequal(state, "partial")) {
+		g_slist_free_full(person->mics, sfb_person_mic_free);
+		person->mics = NULL;
+	}
+	for (endpoint = sipe_xml_child(user, "endpoint"); endpoint; endpoint = sipe_xml_twin(endpoint)) {
+		const gchar *entity = sipe_xml_attribute(endpoint, "entity");
+		struct sfb_person_mic *mic = NULL;
+		gboolean connected;
+		gchar *status;
+		GSList *entry;
+
+		if (!entity ||
+		    !sipe_strequal(sipe_xml_attribute(endpoint, "session-type"), "audio-video"))
+			continue;
+		for (entry = person->mics; entry && !mic; entry = entry->next)
+			if (sipe_strequal(((struct sfb_person_mic *) entry->data)->entity, entity))
+				mic = entry->data;
+		status = sipe_xml_data(sipe_xml_child(endpoint, "status"));
+		connected = sipe_strequal(status, "connected") &&
+			!sipe_strequal(sipe_xml_attribute(endpoint, "state"), "deleted");
+		g_free(status);
+		if (!connected) {
+			if (mic) {
+				person->mics = g_slist_remove(person->mics, mic);
+				sfb_person_mic_free(mic);
+			}
+			continue;
+		}
+		for (media = sipe_xml_child(endpoint, "media"); media; media = sipe_xml_twin(media)) {
+			gchar *type = sipe_xml_data(sipe_xml_child(media, "type"));
+			guint id = sipe_xml_int_attribute(media, "id", 0);
+			if (sipe_strequal(type, "audio") && id) {
+				if (!mic) {
+					mic = g_new0(struct sfb_person_mic, 1);
+					mic->entity = g_strdup(entity);
+					person->mics = g_slist_append(person->mics, mic);
+				}
+				mic->id = id;
+#ifdef HAVE_VV
+				mic->blocked = sfb_media_is_blocked(media, NULL);
+#endif
+			}
+			g_free(type);
+		}
+	}
+}
+
 void
 sipe_process_conference(struct sipe_core_private *sipe_private,
 			struct sipmsg *msg)
@@ -1778,6 +2253,14 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 
 	if (!session) {
 		SIPE_DEBUG_INFO("sipe_process_conference: unable to find conf session with focus=%s", focus_uri);
+		return;
+	}
+
+	if (session->sfb_plan) {
+		gchar *link = sipe_xml_data(sipe_xml_child(xn_conference_info, "conference-description/join-url"));
+		sfb_conf_plan_done(sipe_private, session, link, NULL);
+		g_free(link);
+		sipe_xml_free(xn_conference_info);
 		return;
 	}
 
@@ -1835,6 +2318,7 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 		node = sipe_xml_child(xn_conference_info, "conference-description/join-url");
 		if (node) {
 			session->chat_session->join_url = sipe_xml_data(node);
+			sfb_conf_link(session->chat_session->backend, session->chat_session->join_url);
 		}
 	}
 
@@ -1851,8 +2335,11 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 		sfb_conf_presenting(session->chat_session->backend, NULL, FALSE);
 #endif
 	if (sipe_strequal(sipe_xml_attribute(xn_conference_info, "state"), "full"))
+	{
 		sfb_conf_attendee(session->chat_session->backend, NULL, NULL,
 				  FALSE, FALSE, FALSE, FALSE, 0, 0);
+		if (session->sfb_people) g_hash_table_remove_all(session->sfb_people);
+	}
 	/* users */
 	for (node = sipe_xml_child(xn_conference_info, "users/user"); node; node = sipe_xml_twin(node)) {
 		const gchar *user_uri = sipe_xml_attribute(node, "entity");
@@ -1866,6 +2353,9 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 		sfb_conf_screen_of_user(session->chat_session->backend, node, self);
 #endif
 		sfb_conf_attendee_of_user(session->chat_session->backend, node);
+		sfb_conf_people_of_user(session, node);
+		if (role && user_uri && !sipe_strequal(state, "deleted"))
+			sfb_conf_role_told(session->chat_session->backend, user_uri, is_operator);
 		if (sipe_strequal("deleted", state)) {
 			if (sipe_backend_chat_find(session->chat_session->backend, user_uri)) {
 				sipe_backend_chat_remove(session->chat_session->backend,
@@ -1952,6 +2442,16 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 
 		const sipe_xml *xn_type = sipe_xml_child(node, "entity-state/media/entry/type");
 		gchar *tmp = NULL;
+		/* SfbMac: the lock is of the focus; its view has no media */
+		if (sipe_strcase_equal(sipe_xml_attribute(node, "entity"), focus_uri)) {
+			gchar *locked = sipe_xml_data(sipe_xml_child(node, "entity-state/locked"));
+			if (locked) {
+				session->sfb_focus_locks = TRUE;
+				sfb_conf_lock_told(session->chat_session->backend, sipe_strequal(locked, "true"));
+			}
+			g_free(locked);
+			continue;
+		}
 		if (xn_type && sipe_strequal("chat", (tmp = sipe_xml_data(xn_type)))) {
 			const sipe_xml *xn_locked = sipe_xml_child(node, "entity-state/locked");
 			if (xn_locked) {
@@ -1969,6 +2469,8 @@ sipe_process_conference(struct sipe_core_private *sipe_private,
 
 				SIPE_DEBUG_INFO("sipe_process_conference: session->locked=%s",
 						session->locked ? "TRUE" : "FALSE");
+				if (!session->sfb_focus_locks)
+					sfb_conf_lock_told(session->chat_session->backend, session->locked);
 				g_free(locked);
 			}
 		}

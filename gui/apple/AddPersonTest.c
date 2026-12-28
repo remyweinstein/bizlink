@@ -11,7 +11,7 @@ dispatch_queue_t sfb_queue(void);
 struct sfb_client { struct sipe_core_public *public; /* and more */ };
 
 static sfb_client *client;
-static gboolean refuse, leave, camera, follow, cross, theirs, microphone;
+static gboolean refuse, leave, camera, follow, cross, theirs, microphone, meet, linked, heard, manage, plan;
 static gchar *recording;
 static struct sipe_media_call *meeting;
 static void *direct;
@@ -29,6 +29,12 @@ static gboolean is_call(G_GNUC_UNUSED gpointer key, gpointer value, gpointer cal
 static void finish(void)
 {
 	later(500, ^{ printf("DONE\n"); fflush(stdout); exit(0); });
+}
+
+/* The new meeting is there, with its audio if it was asked for. */
+static void met(void)
+{
+	if (meet && !manage && linked && heard) finish();
 }
 
 /* We are in the conference they made: the direct call goes on until it is ended. */
@@ -148,14 +154,17 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 			g_free(sipe_private->focus_factory_uri);
 			sipe_private->focus_factory_uri = g_strdup("sip:test@example.org;gruu;opaque=app:conf:focusfactory");
 			sipe_private->conf_mcu_types = g_slist_append(sipe_private->conf_mcu_types, g_strdup("audio-video"));
-			sfb_call_start(client, "sip:anna@example.org", false);
+			if (plan) sfb_conf_plan(client, "A&B <100%s>", 1767225600, 7);
+			else if (meet) sfb_conf_new(client, !heard);
+			else sfb_call_start(client, "sip:anna@example.org", false);
 		});
 		break;
 	case SFB_EV_CALL: {
 		gboolean conference = strstr(ev->a, "app:conf:audio-video") != NULL;
 		printf("CALL %s %d\n", conference ? "conference" : ev->a, (int) ev->n1);
 		if (recording && ev->n1 == SFB_CALL_ENDED) finish();
-		if (ev->n1 == SFB_CALL_OUTGOING) {
+		if (meet && !heard) { heard = TRUE; met(); }
+		if (ev->n1 == SFB_CALL_OUTGOING && !meet) {
 			if (!conference) direct = call;
 			later(50, ^{ answered(call, conference); });
 		}
@@ -213,8 +222,29 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 		break;
 	case SFB_EV_NOTIFY_ERROR:
 		printf("ERROR %s: %s\n", ev->a, ev->b);
+		if (meet && !manage) finish();
+		break;
+	case SFB_EV_CONF_PLANNED:
+		printf("PLANNED %d %s %s %s\n", (int) ev->n1, ev->a ? ev->a : "-", ev->b ? ev->b : "-", ev->c ? ev->c : "-");
+		finish();
 		break;
 	case SFB_EV_CHAT_OPEN:   printf("CHAT open\n"); break;
+	case SFB_EV_CHAT_LINK:   printf("LINK %s\n", ev->a); if (!linked) { linked = TRUE; met(); } break;
+	case SFB_EV_CHAT_ROLE:
+		printf("ROLE %s %d\n", ev->a, (int) ev->n1);
+		if (manage && strstr(ev->a, "nna@")) {
+			sfb_conf_mute(client, ev->ptr, "anna@example.org");
+			sfb_conf_role(client, ev->ptr, "anna@example.org", true);
+			sfb_conf_role(client, ev->ptr, "anna@example.org", false);
+			sfb_conf_remove(client, ev->ptr, "nobody@example.org");   /* not there */
+			sfb_conf_remove(client, ev->ptr, "anna@example.org");
+			sfb_conf_lock(client, ev->ptr, true);
+		}
+		break;
+	case SFB_EV_CHAT_LOCKED:
+		printf("LOCKED %d\n", (int) ev->n1);
+		if (manage && ev->n1) finish();
+		break;
 	case SFB_EV_CHAT_CLOSED: printf("CHAT closed\n"); break;
 	case SFB_EV_LOG: fprintf(stderr, "%s\n", ev->a); break;
 	default: break;
@@ -232,6 +262,10 @@ int main(int argc, char **argv)
 	theirs = g_str_equal(argv[2], "theirs");
 	camera = g_str_has_prefix(argv[2], "camera");
 	microphone = g_str_equal(argv[2], "microphone");
+	meet = g_str_has_prefix(argv[2], "meet");
+	plan = g_str_has_prefix(argv[2], "plan");
+	manage = g_str_equal(argv[2], "meet-manage");
+	heard = g_str_equal(argv[2], "meet-silent");   /* no audio to wait for */
 	if (g_str_equal(argv[2], "record"))
 		recording = g_strdup_printf("%s/bizlink-call-%u.wav", g_get_tmp_dir(), g_random_int());
 	const sfb_config config = {

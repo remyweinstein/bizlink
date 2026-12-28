@@ -224,6 +224,16 @@ ColumnLayout {
             text:chat.person.returning?qsTr("Connecting…"):chat.person.meeting?qsTr("Return to the meeting"):qsTr("Return to the chat")
             onClicked:biz.returnTo(dropZone.peerId)
         }
+        IconButton {
+            objectName:"meetingParticipants"; visible:!!chat.person.multi && !!chat.person.attendees?.length
+            glyph:"group"; iconSize:22; tip:qsTr("Participants and actions"); onClicked:page.manageMeeting(dropZone.peerId)
+        }
+        IconButton {
+            readonly property string link:chat.person.joinLink||""
+            readonly property bool copied:!!link && page.copiedLink===link
+            objectName:"copyMeetingLink"; visible:!!link
+            glyph:copied?"tick":"link"; tip:copied?qsTr("Copied"):qsTr("Copy the meeting link"); onClicked:page.copyLink(link)
+        }
         IconButton { visible:!chat.person.audioConference && (!chat.person.multi || !!chat.person.live); objectName:"addPerson"; glyph:"team"; iconSize:27; tip:qsTr("Add a participant"); onClicked:chat.person.multi?page.invitePerson(dropZone.peerId):page.prompt("new",qsTr("Create a group chat?"),"") }
         IconButton { visible:!chat.person.audioConference && (!chat.person.multi || !!chat.person.live); glyph:"call"; tip:qsTr("Audio call"); enabled:!!biz.data.media; onClicked:biz.media(chat.person.multi?"conference":"audio",dropZone.peerId) }
         IconButton { visible:!chat.person.audioConference; glyph:"screen"; tip:qsTr("Share the screen"); enabled:!!biz.data.media && !chat.person.multi; onClicked:page.pickScreen(dropZone.peerId,qsTr("Share the screen with %1").arg(chat.person.title)) }
@@ -336,7 +346,10 @@ ColumnLayout {
                         readOnly:true; selectByMouse:true; textFormat:linked?TextEdit.RichText:TextEdit.PlainText
                         color:bubble.ink; font.pixelSize:win.messageFont; wrapMode:TextEdit.Wrap
                         text:linked?Links.html(plain,row.m.mine?"white":win.blue):plain
-                        onLinkActivated:link=>{ if (Links.safe(link)) Qt.openUrlExternally(link) }
+                        onLinkActivated:link=>{
+                            if (biz.canJoin(link)) page.askToJoin(link)
+                            else if (Links.safe(link)) Qt.openUrlExternally(link)
+                        }
                         HoverHandler { enabled:body.linked; cursorShape:body.hoveredLink?Qt.PointingHandCursor:Qt.IBeamCursor }
                     }
                     Image {

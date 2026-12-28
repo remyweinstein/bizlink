@@ -19,10 +19,10 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   off automatic sign-in.
 - Click a contact to see the card, double-click to chat. Ctrl+F or ⌘F searches
   the list, Ctrl+Shift+F or ⌘⇧F searches messages; search is also in the
-  right-click menu on a contact's name. Click your status to change it.
-  The Theme and Sign out buttons are at the bottom of the left pane; Theme
+  right-click menu on a contact's name. Your photo is at the
+  top of the left pane: click it to change your status or note (Enter saves
+  the note). The Theme and Settings buttons are at the bottom; Theme
   switches light and dark, and its right-click menu has "Like the system".
-  Appearance and sign-out are also available by clicking your own name.
   Enter sends a message, Shift+Enter adds a line. Hover over the send time to
   see the SIP confirmation; a message that timed out gets a "?" mark and is
   not resent automatically: it may have been delivered, and a late confirmation
@@ -88,10 +88,36 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - Files are always accepted automatically. Files from contacts from 1 byte to
   100 MiB inclusive are saved to `BizLink` in the Downloads folder; otherwise
   the client asks first. Received files are never opened automatically.
-- The Meetings tab shows the next seven days. The client also matches the names
+- The Meetings tab shows the next 30 days. The client also matches the names
   of audio conferences in the call log and chats against the calendar for the
   previous seven days. The EWS address must use HTTPS and match the SIP domain
   or a subdomain of it. Links in invitation text depend on the platform.
+- The card of a meeting shows the pictures of its invitation, those in the text and attached ones,
+  below the text. Pictures the text loads from the internet are not shown.
+- "Start a meeting" in the Meetings tab opens a new Skype meeting at once, with or without audio.
+  Invite people with the "Add a participant" button in its header or by its link. It does not
+  appear in the calendar.
+- "Schedule" in the Meetings tab makes a meeting for later: the subject, the day and time, the place, the people
+  and a description. With "Skype meeting" on, BizLink creates one on the server and puts its link in your Exchange
+  calendar; without it the meeting is an ordinary one. Naming a place turns it off, and you can turn it on again.
+  Exchange sends the invitations, the calendar reminds 15 minutes before. The link lets in people with an account
+  in your or a partner organization, not guests without one. To move or cancel the meeting use Outlook or the web mail. When BizLink says that Exchange
+  did not confirm the meeting, look in the calendar first: a second try could invite everybody twice.
+- "Participants and actions" in the header of a meeting and on the call bar lists who is there and
+  invites by email. Presenters can also mute one person or everyone (they can unmute themselves),
+  change roles, remove people and lock the meeting for newcomers.
+- "Join by link" in the Meetings tab joins a Skype meeting by the address from its invitation,
+  with or without audio. A link to such a meeting in a message opens the same question,
+  which can also open it in the browser.
+- The chain button in the header of a meeting or a group chat and on the call bar copies the
+  link to invite others by; the card of a meeting has "Copy the link". When the server gave no
+  web address, a `conf:` address is copied: BizLink and Skype for Business open it, a browser does not.
+- BizLink opens `conf:` links from the browser and mail: it asks how to join, or, if you are
+  not signed in yet, asks right after you are. On macOS and with the `.deb` package this works at
+  once; on Windows and for the AppImage turn on "Open meeting links in BizLink" in the settings.
+  On a Mac with Skype for Business, BizLink takes the links at its first start; turn the same
+  setting off to give them back. If Skype for Business is installed on Windows or Linux too,
+  choose the program for the links in the system settings.
 - A meeting or a group chat you have left stays in the list. "Return to the meeting" in
   its header joins it again, and people can be added there as before. The server
   keeps such meetings for a limited time; if it is gone, BizLink says so.

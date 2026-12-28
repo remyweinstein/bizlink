@@ -59,6 +59,8 @@ Item {
         tick1: "M5 12.5 L9.5 17 L19 7.5",
         ticks: "M1 12.5 L5.5 17 L15 7.5 M10.5 16 L11.5 17 L21.5 7",
         folder: "M2 6 Q2 4 4 4 H9 L11 7 H20 Q22 7 22 9 V18 Q22 20 20 20 H4 Q2 20 2 18 Z",
+        unlock: "M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 M7 10 V7 A5 5 0 0 1 16.6 5 M12 14 V17",
+        more: "M5 12 H5.1 M12 12 H12.1 M19 12 H19.1",
         lock: "M6 10 H18 Q20 10 20 12 V19 Q20 21 18 21 H6 Q4 21 4 19 V12 Q4 10 6 10 M7 10 V7 A5 5 0 0 1 17 7 V10 M12 14 V17"
     })
     readonly property var symbols:({
@@ -71,7 +73,8 @@ Item {
         video:"video",paper:"paperclip",smile:"face.smiling",send:"paperplane.fill",
         search:"magnifyingglass",pointer:"cursorarrow",down:"chevron.down",log:"doc.text.magnifyingglass",
         heart:"heart",reply:"arrowshape.turn.up.left",reload:"arrow.clockwise",link:"link",info:"info.circle",
-        sidebar:"sidebar.left",logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc"
+        sidebar:"sidebar.left",logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc",
+        lock:"lock.fill",unlock:"lock.open.fill",more:"ellipsis"
     })
     Image {
         id:nativeIcon; scale:root.name==="bubbles" || root.name==="book"?1.2:1.07

@@ -190,6 +190,18 @@ Item {
         width:84; height:parent.height; color:win.dark?"#172b45":"#124573"
         Column {
             width:parent.width; y:win.titleInset+8; spacing:4
+            AbstractButton {
+                id:me; objectName:"ownButton"
+                width:84; height:56; hoverEnabled:true
+                Accessible.name:biz.data.name+" · "+win.activity(biz.presence)
+                ToolTip.text:Accessible.name; ToolTip.visible:hovered && !ownCard.visible; ToolTip.delay:550
+                background:Rectangle { color:me.down?"#36ffffff":me.hovered || me.visualFocus || ownCard.visible?"#20ffffff":"transparent" }
+                contentItem:Item {
+                    Avatar { id:ownAvatar; objectName:"ownAvatar"; anchors.centerIn:parent; width:40; height:40; person:({title:biz.data.name,uri:biz.account,status:biz.presence,photo:biz.data.photo}) }
+                }
+                onClicked:ownCard.visible?ownCard.close():ownCard.open()
+                OwnCard { id:ownCard; x:me.width+6; y:0 }
+            }
             Repeater {
                 model:[qsTr("Chats"),qsTr("Meetings"),qsTr("Calls"),qsTr("Contacts")]
                 AbstractButton {
@@ -245,69 +257,24 @@ Item {
     }
     ColumnLayout {
         anchors.fill:listPanel; spacing:0
-        Avatar {
-            id:foldedAvatar; objectName:"foldedAvatar"
-            visible:sidebar.folded
-            Layout.preferredWidth:40; Layout.preferredHeight:40; Layout.alignment:Qt.AlignHCenter
-            Layout.topMargin:Math.max(12,win.titleInset+12-listPanel.inset)
-            person:ownAvatar.person
-            HoverHandler { id:ownHover }
-            ToolTip.visible:ownHover.hovered && !statuses.visible; ToolTip.delay:400; ToolTip.text:biz.data.name+" · "+statusButton.text
-            TapHandler { onTapped:statuses.popup(foldedAvatar,foldedAvatar.width+6,0) }
-        }
-        FoldButton { objectName:"unfoldList"; visible:sidebar.folded; Layout.alignment:Qt.AlignHCenter; Layout.topMargin:6; Layout.bottomMargin:6 }
+        FoldButton { objectName:"unfoldList"; visible:sidebar.folded; Layout.alignment:Qt.AlignHCenter; Layout.topMargin:12; Layout.bottomMargin:6 }
         RowLayout {
-            visible:!sidebar.folded
-            Layout.fillWidth:true; Layout.margins:12; Layout.topMargin:Math.max(12,win.titleInset+12-listPanel.inset); Layout.bottomMargin:0; spacing:10
-            Avatar { id:ownAvatar; objectName:"ownAvatar"; Layout.preferredWidth:40; Layout.preferredHeight:40; person:({title:biz.data.name,uri:biz.account,status:biz.presence,photo:biz.data.photo}) }
-            ColumnLayout {
-                Layout.fillWidth:true; spacing:1
-                Caption { objectName:"ownName"; text:biz.data.name; font.weight:Font.Bold; Layout.fillWidth:true }
-                AbstractButton {
-                    id:statusButton; objectName:"statusButton"
-                    text:win.activity(biz.presence)
-                    hoverEnabled:true
-                    readonly property color ink:hovered || visualFocus?win.blue:win.sub
-                    contentItem:Row {
-                        spacing:2
-                        Caption { text:statusButton.text; font.pixelSize:11; color:statusButton.ink }
-                        Glyph { width:10; height:14; name:"down"; tint:statusButton.ink }
-                    }
-                    onClicked:statuses.popup(statusButton,-4,statusButton.height+3)
-                    BizMenu {
-                        id:statuses; objectName:"statusMenu"
-                        MenuCommand { objectName:"onlineStatus"; text:qsTr("Available"); onTriggered:biz.status(1,note.text) }
-                        MenuCommand { objectName:"busyStatus"; text:qsTr("Busy"); onTriggered:biz.status(4,note.text) }
-                        MenuCommand { text:qsTr("Do not disturb"); onTriggered:biz.status(6,note.text) }
-                        MenuCommand { text:qsTr("Be right back"); onTriggered:biz.status(7,note.text) }
-                        MenuCommand { text:qsTr("Away"); onTriggered:biz.status(8,note.text) }
-                        MenuCommand { text:qsTr("Appear offline"); onTriggered:biz.status(11,note.text) }
-                    }
+            visible:!sidebar.folded; spacing:6
+            Layout.fillWidth:true; Layout.margins:12; Layout.bottomMargin:8
+            Field {
+                id:filter; objectName:"filter"; Layout.fillWidth:true; Layout.preferredHeight:28; leftPadding:29
+                placeholderTextColor:win.dark?win.sub:"#aaaaaa"
+                background:Rectangle {
+                    color:win.dark?(win.wallpaperOn?"#7a39393d":"#1affffff"):"#8cdedede"
+                    radius:9; border.color:filter.activeFocus?win.blue:"transparent"
                 }
+                placeholderText:[qsTr("Search chats"),qsTr("Search meetings"),qsTr("Search calls"),qsTr("Search contacts")][page.tab]
+                Glyph { x:9; anchors.verticalCenter:parent.verticalCenter; name:"search"; width:14; height:14; tint:win.sub }
+                onTextChanged:lookup.restart()
+                Timer { id:lookup; interval:400; onTriggered:if(page.tab===3) { win.directoryQuery=filter.text; biz.search(filter.text) } }
+                Connections { target:page; function onTabChanged() { sidebar.selectedGroup=""; filter.clear(); win.directoryQuery=""; biz.search("") } }
             }
-            FoldButton { objectName:"foldList"; visible:!sidebar.folded && page.tab!==1; Layout.alignment:Qt.AlignTop }
-        }
-        Field {
-            visible:!sidebar.folded
-            Layout.leftMargin:12; Layout.rightMargin:12; Layout.topMargin:3; Layout.bottomMargin:9
-            id:note; Layout.fillWidth:true; Layout.preferredHeight:24; padding:0; leftPadding:0
-            text:biz.data.note; placeholderText:qsTr("What's happening today?"); background:null; placeholderTextColor:win.muted; font.pixelSize:12
-            onAccepted:{ biz.status(biz.presence || 1,text); focus=false }
-        }
-        Rectangle { Layout.fillWidth:true; Layout.leftMargin:12; Layout.rightMargin:Layout.leftMargin; height:1; color:win.dark?"#30ffffff":"#22000000" }
-        Field {
-            visible:!sidebar.folded
-            id:filter; objectName:"filter"; Layout.margins:12; Layout.topMargin:10; Layout.bottomMargin:8; Layout.fillWidth:true; Layout.preferredHeight:28; leftPadding:29
-            placeholderTextColor:win.dark?win.sub:"#aaaaaa"
-            background:Rectangle {
-                color:win.dark?(win.wallpaperOn?"#7a39393d":"#1affffff"):"#8cdedede"
-                radius:9; border.color:filter.activeFocus?win.blue:"transparent"
-            }
-            placeholderText:[qsTr("Search chats"),qsTr("Search meetings"),qsTr("Search calls"),qsTr("Search contacts")][page.tab]
-            Glyph { x:9; anchors.verticalCenter:parent.verticalCenter; name:"search"; width:14; height:14; tint:win.sub }
-            onTextChanged:lookup.restart()
-            Timer { id:lookup; interval:400; onTriggered:if(page.tab===3) { win.directoryQuery=filter.text; biz.search(filter.text) } }
-            Connections { target:page; function onTabChanged() { sidebar.selectedGroup=""; filter.clear(); win.directoryQuery=""; biz.search("") } }
+            FoldButton { objectName:"foldList"; visible:!sidebar.folded && page.tab!==1 }
         }
         RowLayout {
             objectName:"contactsView"
@@ -463,7 +430,19 @@ Item {
                     }
                 }
             }
-            Caption { visible:!list.count && !sidebar.folded; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings this week")):filter.text?qsTr("Nothing found"):page.tab===2 && sidebar.callFilter?(sidebar.callFilter==="missed"?qsTr("No missed calls"):sidebar.callFilter==="incoming"?qsTr("No incoming calls"):qsTr("No outgoing calls")):qsTr("The list is empty") }
+            Caption { visible:!list.count && !sidebar.folded; width:parent.width-30; x:15; y:20; horizontalAlignment:Text.AlignHCenter; wrapMode:Text.Wrap; color:win.sub; text:page.tab===1?(biz.data.calendarError||qsTr("No meetings in the next 30 days")):filter.text?qsTr("Nothing found"):page.tab===2 && sidebar.callFilter?(sidebar.callFilter==="missed"?qsTr("No missed calls"):sidebar.callFilter==="incoming"?qsTr("No incoming calls"):qsTr("No outgoing calls")):qsTr("The list is empty") }
+        }
+        RowLayout {
+            visible:page.tab===1; spacing:8
+            Layout.leftMargin:12; Layout.rightMargin:12; Layout.topMargin:8; Layout.bottomMargin:4
+            FooterButton {
+                objectName:"startMeeting"; enabled:biz.state==="online"; Layout.preferredWidth:1
+                glyph:"team"; text:qsTr("Start a meeting"); onClicked:page.prompt("meet",qsTr("Start a meeting now?"),"")
+            }
+            FooterButton {
+                objectName:"planMeeting"; enabled:biz.state==="online"; Layout.preferredWidth:1
+                glyph:"calendar"; text:qsTr("Schedule"); onClicked:page.planMeeting()
+            }
         }
         RowLayout {
             visible:page.tab===1; Layout.leftMargin:12; Layout.rightMargin:8; spacing:1

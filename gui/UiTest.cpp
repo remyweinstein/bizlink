@@ -1,5 +1,8 @@
 // Offline interaction checks. GPLv2+
 #include "Client.h"
+#include "LinkWatch.h"
+#include "LinkPass.h"
+#include "LinkScheme.h"
 #include "VideoSurface.h"
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
@@ -11,11 +14,13 @@
 #include "Dictation.h"
 #include "I18n.h"
 #include "ShareOverlay.h"
+#include <QBuffer>
 #include <QLabel>
 #include <QAbstractButton>
 #include <QJsonArray>
 #include <QCryptographicHash>
 #include <QProcess>
+#include <QThread>
 #include <QJsonObject>
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
@@ -542,6 +547,168 @@ private Q_SLOTS:
 #endif
     }
 
+    // The link of a meeting we are in shows it, instead of joining a second time.
+    void meetingLinks()
+    {
+        Client client;
+        const QString link="https://meet.example.org/owner/LINK1";
+        QVERIFY(!client.canJoin(link));   // not connected
+        client.mode="online";
+        QVERIFY(client.canJoin(link));
+        QVERIFY(client.canJoin("https://pool.example.org/meet/owner/LINK1"));
+        for (const char *other:{"http://meet.example.org/owner/LINK1","https://example.org/docs/page","https://meet.example.org/","mailto:a@example.org"})
+            QVERIFY(!client.canJoin(other));
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #2",nullptr,"conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:LINK1",nullptr,2,0,reinterpret_cast<void *>(7)});
+        client.append("anna@example.org","Привет",false);
+        client.select("anna@example.org");
+        QSignalSpy shown(&client,&Client::showChat);
+        client.meeting("https://meet.example.org/owner/OTHER",false);
+        client.meeting("https://meet.example.org/another/LINK1",false);
+        QCOMPARE(shown.size(),0);
+        QCOMPARE(client.selected(),QString("anna@example.org"));
+        client.meeting(link,false);
+        QCOMPARE(shown.size(),1);
+        QCOMPARE(client.selected(),QString("chat:7"));
+    }
+
+    // What is copied to invite others: the web address when somebody told it, else the address of the server.
+    void meetingLinkToCopy()
+    {
+        Client client;
+        client.mode="online";
+        auto *chat=reinterpret_cast<void *>(7);
+        const auto link=[&]{ return client.personFor("chat:7")["joinLink"].toString(); };
+        client.handleExtra({SFB_EV_CHAT_OPEN,"Chat #2",nullptr,"sip:owner@example.org;gruu;opaque=app:conf:focus:id:COPY1",nullptr,2,0,chat});
+        QCOMPARE(link(),QString("conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:COPY1"));
+        client.setMeetings({QVariantMap{{"link","https://meet.example.org/owner/COPY1"},{"title","План"},
+                                        {"end",QDateTime::currentSecsSinceEpoch()+3600}}});
+        QCOMPARE(link(),QString("https://meet.example.org/owner/COPY1"));
+        client.handleExtra({SFB_EV_CHAT_LINK,"javascript:alert(1)",nullptr,nullptr,nullptr,0,0,chat});
+        QCOMPARE(link(),QString("https://meet.example.org/owner/COPY1"));
+        client.handleExtra({SFB_EV_CHAT_LINK,"https://join.example.org/meet/owner/COPY1",nullptr,nullptr,nullptr,0,0,chat});
+        QCOMPARE(link(),QString("https://join.example.org/meet/owner/COPY1"));
+        Client::Person old;   // of the history of an older version
+        old.multi=true; old.conferenceKey="owner@example.org/old1";
+        QCOMPARE(client.joinLink(old),QString("conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:OLD1"));
+        QVERIFY(client.personFor("anna@example.org")["joinLink"].toString().isEmpty());
+    }
+
+    // A link opened in the browser waits until there is a connection to join through.
+    void linkFromAnotherProgram()
+    {
+        Client client;
+        QSignalSpy raised(&client,&Client::raiseWindow), opened(&client,&Client::linkOpened);
+        LinkWatch links([&client](const QUrl &url){ client.openLink(url); });
+        qApp->installEventFilter(&links);
+        const auto open=[](const char *address){
+            QFileOpenEvent event(QUrl(QString::fromLatin1(address)));
+            QCoreApplication::sendEvent(qApp,&event);
+        };
+        const QString meeting="conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:WEB1";
+        open("conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:WEB1%3Frequired-media=audio");
+        QCOMPARE(raised.size(),1);
+        QCOMPARE(opened.size(),1);
+        QVERIFY(client.takeLink().isEmpty());   // not signed in
+        client.mode="online";
+        QCOMPARE(client.takeLink(),meeting);
+        QVERIFY(client.takeLink().isEmpty());   // asked about once
+        open("conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:WEB1?required-media=audio");
+        QCOMPARE(client.takeLink(),meeting);
+        QVERIFY(client.error().isEmpty());
+        open("conf:sip:owner@example.org");
+        QVERIFY(client.takeLink().isEmpty());
+        QVERIFY(!client.error().isEmpty());
+        QCOMPARE(opened.size(),2);
+    }
+
+    // Windows and Linux: the copy started for a link gives it to the one that runs.
+    void linkIsPassedOn()
+    {
+        char program[]="bizlink", demo[]="--demo", link[]="CONF:sip:a@example.org;x", slipped[]="-platformpluginpath", place[]="/tmp";
+        char *arguments[]={program,demo,link,slipped,place,nullptr};
+        int count=5;
+        QCOMPARE(LinkPass::takeFrom(count,arguments),QByteArray("CONF:sip:a@example.org;x"));
+        QCOMPARE(count,2);
+        QVERIFY(!arguments[2]);
+        QVERIFY(LinkPass::takeFrom(count,arguments).isEmpty());
+        QCOMPARE(count,2);
+        QVERIFY(LinkPass::nameFor(true)!=LinkPass::nameFor(false));
+
+        const auto name=LinkPass::nameFor(true)+"-t"+QString::number(QCoreApplication::applicationPid());
+        QVERIFY(!LinkPass::send(name,"conf:one"));   // nobody there
+        QList<QPair<QByteArray,QByteArray>> got;
+        LinkPass first([&](const QByteArray &a,const QByteArray &b){ got.append({a,b}); });
+        QVERIFY(first.listen(name));
+        const auto pass=[&](const QByteArray &a,const QByteArray &b) {
+            bool sent=false;
+            auto *copy=QThread::create([&]{ sent=LinkPass::send(name,a,b); });
+            copy->start();
+            const bool ended=QTest::qWaitFor([&]{ return copy->isFinished(); },8000);
+            copy->wait();
+            delete copy;
+            return ended && sent;
+        };
+        QVERIFY(pass("conf:one","token"));
+        QVERIFY(pass("conf:two",{}));
+        QCOMPARE(got.size(),2);
+        QCOMPARE(got[0],qMakePair(QByteArray("conf:one"),QByteArray("token")));
+        QCOMPARE(got[1],qMakePair(QByteArray("conf:two"),QByteArray()));
+        QVERIFY(!LinkPass::send(name,"conf:one\ntwo"));
+#ifndef Q_OS_WIN
+        LinkPass second([](const QByteArray &,const QByteArray &){});
+        QVERIFY(!second.listen(name));   // the first one keeps it
+        // What a crash leaves does not stop the next start.
+        const auto stale=name+"-s";
+        QFile file(stale); QVERIFY(file.open(QIODevice::WriteOnly)); file.close();
+        QVERIFY(second.listen(stale));
+#endif
+    }
+
+    // Registered for the links, and back, with the program that was there before.
+    void linkProgram()
+    {
+        using namespace LinkScheme;
+        QTemporaryDir dir;
+#ifdef Q_OS_WIN
+        const QString base="HKEY_CURRENT_USER\\Software\\BizLinkUiTest-links";
+        QSettings software(base,QSettings::NativeFormat);
+#else
+        QSettings software(dir.filePath("software.ini"),QSettings::IniFormat);
+#endif
+        software.clear();
+        const QString program="C:/Program Files/BizLink/BizLink.exe", moved="D:/BizLink/BizLink.exe";
+        const auto command=[&]{ return software.value(commandKey).toString(); };
+        QVERIFY(ownProgram(software).isEmpty());
+        add(software,program);
+        QCOMPARE(command(),commandFor(program));
+        QVERIFY(command().endsWith("BizLink.exe\" \"%1\""));
+        QCOMPARE(QDir::fromNativeSeparators(ownProgram(software)),program);
+        add(software,moved);
+        QCOMPARE(QDir::fromNativeSeparators(ownProgram(software)),moved);
+        drop(software);
+        QVERIFY(software.allKeys().isEmpty());
+
+        const QString other="\"C:\\Skype\\lync.exe\" \"%1\"";
+        software.setValue(commandKey,other);
+        add(software,program);
+        add(software,moved);
+        QCOMPARE(QDir::fromNativeSeparators(ownProgram(software)),moved);
+        drop(software);
+        QCOMPARE(command(),other);
+        add(software,program);
+        software.setValue(commandKey,"lync.exe %1");   // installed after BizLink
+        QVERIFY(ownProgram(software).isEmpty());
+        drop(software);
+        QCOMPARE(command(),QString("lync.exe %1"));
+        software.clear();
+
+        const QString image=QString::fromUtf8("/home/a/Мои $файлы/100% \"Biz\\Link\".AppImage");
+        const auto entry=desktopEntry(image);
+        QCOMPARE(entryProgram(entry),image);
+        QVERIFY(entryProgram("[Desktop Entry]\nExec=other %u\n").isEmpty());
+        QVERIFY(entry.contains(QString::fromUtf8("\nExec=\"/home/a/Мои \\\\$файлы/100%% \\\\\"Biz\\\\\\\\Link\\\\\".AppImage\" %u\n").toUtf8()));
+    }
+
     // A meeting of the history is joined again: the same row, with its messages.
     void returningToAMeeting()
     {
@@ -693,8 +860,19 @@ private Q_SLOTS:
         QVERIFY(client.personFor("chat:7").value("attendees").toList().first().toMap()["muted"].toBool());
         told("sip:anna@example.org",nullptr,0,0);
         QCOMPARE(titles(),QStringList({"Телефон","Аааа"}));
+        // Roles and the lock come with the roster and go with it.
+        const auto role=[&](const char *uri,int presenter) { client.handleExtra({SFB_EV_CHAT_ROLE,uri,nullptr,nullptr,nullptr,presenter,0,chat}); };
+        QVERIFY(!client.personFor("chat:7").value("leading").toBool());
+        role("sip:me@example.org",1);
+        QVERIFY(client.personFor("chat:7").value("leading").toBool());
+        role("sip:me@example.org",0);
+        QVERIFY(!client.personFor("chat:7").value("leading").toBool());
+        role("sip:me@example.org",1);
+        client.handleExtra({SFB_EV_CHAT_LOCKED,nullptr,nullptr,nullptr,nullptr,1,0,chat});
+        QVERIFY(client.personFor("chat:7").value("locked").toBool());
+        QCOMPARE(Client::organizerOf(client.peers["chat:7"]),QString("owner@example.org"));
         told(nullptr,nullptr,0,0);
-        QVERIFY(titles().isEmpty());
+        QVERIFY(titles().isEmpty() && !client.personFor("chat:7").value("leading").toBool());
         told("sip:anna@example.org","A. Belova",1,1);
         // The members are shown by name, also when the meeting is over; an address only for the unnamed.
         client.ownName="Я сам";
@@ -1874,6 +2052,177 @@ private Q_SLOTS:
         QVERIFY(!error.isEmpty());
     }
 
+    void plannedMeeting()
+    {
+        const QStringList people{"anna@example.org","m&m@example.org"};
+        QVariantMap meeting{{"title","План %1 & <бюджет>"},{"start",1767261600},{"end",1767263400},{"text","Раз\n<b>два</b> %2"},
+            {"link","https://meet.example.org/test/AB?x=1&y=2"},{"conference","sip:test@example.org;gruu;opaque=app:conf:focus:id:AB"},{"people",people}};
+        // What Exchange reads: the element names in their order, and the texts of the last one of each name.
+        const auto read=[](const QByteArray &body,QStringList &order,QMap<QString,QStringList> &texts) {
+            QXmlStreamReader xml(body);
+            bool inside=false;
+            while (!xml.atEnd()) {
+                xml.readNext();
+                if (!xml.isStartElement()) continue;
+                const auto name=xml.name().toString();
+                for (const auto &a:xml.attributes()) texts["@"+a.name().toString()].append(a.value().toString());
+                if (name=="CalendarItem") { inside=true; continue; }
+                if (!inside) continue;
+                if (!order.contains(name)) order.append(name);
+                if (QStringList{"ExtendedProperty","RequiredAttendees","Attendee","Mailbox"}.contains(name)) continue;
+                texts[name].append(xml.readElementText());
+            }
+            return !xml.hasError();
+        };
+        QStringList order;
+        QMap<QString,QStringList> texts;
+        QVERIFY(read(Calendar::createRequest(meeting),order,texts));
+        QCOMPARE(order,(QStringList{"Subject","Body","ReminderIsSet","ReminderMinutesBeforeStart","ExtendedProperty","ExtendedFieldURI","Value","Start","End",
+            "LegacyFreeBusyStatus","Location","RequiredAttendees","Attendee","Mailbox","EmailAddress"}));
+        QCOMPARE(texts["Subject"],QStringList{"План %1 & <бюджет>"});
+        QCOMPARE(texts["Start"],QStringList{"2026-01-01T10:00:00Z"});
+        QCOMPARE(texts["End"],QStringList{"2026-01-01T10:30:00Z"});
+        QCOMPARE(texts["EmailAddress"],people);
+        QCOMPARE(texts["@SendMeetingInvitations"],QStringList{"SendToAllAndSaveCopy"});
+        QCOMPARE(texts["Value"],(QStringList{meeting["link"].toString(),"conf:"+meeting["conference"].toString()}));
+        QCOMPARE(Calendar::conferenceKey(texts["Value"].last()),QString("test@example.org/ab"));
+        QVERIFY(!texts["Location"].first().isEmpty());
+        const auto html=texts["Body"].first();
+        QVERIFY(html.contains("Раз<br>&lt;b&gt;два&lt;/b&gt; %2"));
+        QVERIFY(html.contains("href=\"https://meet.example.org/test/AB?x=1&amp;y=2\""));
+        // Nobody to invite: only the calendar.
+        meeting.remove("people"); meeting["location"]="Переговорная";
+        order.clear(); texts.clear();
+        QVERIFY(read(Calendar::createRequest(meeting),order,texts));
+        QVERIFY(!order.contains("RequiredAttendees"));
+        QCOMPARE(texts["@SendMeetingInvitations"],QStringList{"SendToNone"});
+        QCOMPARE(texts["Location"],QStringList{"Переговорная"});
+        {
+            // Without Skype nothing speaks of it.
+            auto plain=meeting;
+            plain.remove("link"); plain.remove("conference");
+            order.clear(); texts.clear();
+            QVERIFY(read(Calendar::createRequest(plain),order,texts));
+            QVERIFY(!order.contains("ExtendedProperty"));
+            QCOMPARE(texts["Location"],QStringList{"Переговорная"});
+            QCOMPARE(texts["ReminderIsSet"],QStringList{"true"});
+            QCOMPARE(texts["Body"],QStringList{"<p>Раз<br>&lt;b&gt;два&lt;/b&gt; %2</p>"});
+            plain.remove("location"); plain.remove("text");
+            order.clear(); texts.clear();
+            QVERIFY(read(Calendar::createRequest(plain),order,texts));
+            QCOMPARE(texts["Location"],QStringList{""});
+            QCOMPARE(texts["Body"],QStringList{""});
+        }
+
+        QString error;
+        QVERIFY(Calendar::created("<R><ResponseCode>NoError</ResponseCode><Items/></R>",error));
+        QVERIFY(!Calendar::created("<R><MessageText>Нет прав</MessageText><ResponseCode>ErrorAccessDenied</ResponseCode></R>",error));
+        QCOMPARE(error,QString("Exchange · Нет прав"));
+        QVERIFY(!Calendar::created("",error));
+        QVERIFY(error.isEmpty());
+        QCOMPARE(Calendar::fault("<s:E xmlns:s=\"u\"><s:Fault><faultstring xml:lang=\"en\">Bad zone</faultstring></s:Fault></s:E>"),QString("Bad zone"));
+
+        // From the answer of the conference on: nobody is invited without a link, and a doubtful answer says so.
+        Client client;
+        client.mode="online"; client.plan={{"state","busy"}}; client.planned=meeting; client.planSerial=3;
+        client.handleExtra({SFB_EV_CONF_PLANNED,"sip:x",nullptr,"old",nullptr,2,0,nullptr});   // of another request
+        QCOMPARE(client.plan["state"].toString(),QString("busy"));
+        client.handleExtra({SFB_EV_CONF_PLANNED,"sip:x",nullptr,nullptr,nullptr,3,0,nullptr});
+        QCOMPARE(client.plan["state"].toString(),QString("failed"));
+        QVERIFY(client.exchangeAnswers.isEmpty());
+        client.planned=meeting; client.plan={{"state","busy"}};
+        client.handleExtra({SFB_EV_CONF_PLANNED,nullptr,nullptr,"No more meetings",nullptr,3,0,nullptr});
+        QVERIFY(client.plan["error"].toString().endsWith("No more meetings"));
+        QVERIFY(client.exchangeAnswers.isEmpty() && client.planned.isEmpty());
+        for (const auto &[body,problem,state]:{std::tuple<QByteArray,QString,QString>{"<R><ResponseCode>NoError</ResponseCode></R>","","done"},
+                                               {"","Exchange · timeout","failed"},{"<R><ResponseCode>ErrorQuotaExceeded</ResponseCode></R>","","failed"}}) {
+            client.planned=meeting; client.plan={{"state","busy"}};
+            client.handleExtra({SFB_EV_CONF_PLANNED,"sip:x","https://meet.example.org/test/AB",nullptr,nullptr,3,0,nullptr});
+            QCOMPARE(client.exchangeAnswers.size(),1);
+            QCOMPARE(client.plan["state"].toString(),QString("busy"));
+            client.exchangeAnswered(client.exchangeSerial,body,problem);
+            QCOMPARE(client.plan["state"].toString(),state);
+            if (!problem.isEmpty()) QVERIFY(client.plan["error"].toString().startsWith(problem+"\n"));
+        }
+        // An ordinary one goes straight to Exchange.
+        client.plan.clear();
+        client.ews="https://mail.example.org/ews";
+        client.planMeeting({{"title","Обед"},{"start",QDateTime::currentSecsSinceEpoch()+3600},{"end",QDateTime::currentSecsSinceEpoch()+7200},{"location","Кафе"}});
+        QCOMPARE(client.planSerial,3);   // no conference was asked for
+        QCOMPARE(client.exchangeAnswers.size(),1);
+        client.exchangeAnswered(client.exchangeSerial,"<R><ResponseCode>NoError</ResponseCode></R>");
+        QCOMPARE(client.plan["state"].toString(),QString("done"));
+        QVERIFY(client.plan["link"].toString().isEmpty());
+        // Cut off while Exchange was at it.
+        client.plan={{"state","busy"}};
+        client.closeMedia();
+        QCOMPARE(client.plan["state"].toString(),QString("failed"));
+        QVERIFY(client.plan["error"].toString().contains('\n'));
+        client.mode="login";
+    }
+
+    void invitationPictures()
+    {
+        const auto file=[](const char *id,const char *cid,const char *type,int size,bool isInline) {
+            return QString("<t:FileAttachment><t:AttachmentId Id=\"%1\"/><t:Name>image001.jpg</t:Name><t:ContentType>%3</t:ContentType>"
+                           "<t:ContentId>%2</t:ContentId><t:Size>%4</t:Size><t:IsInline>%5</t:IsInline></t:FileAttachment>")
+                .arg(id,cid,type).arg(size).arg(isInline?"true":"false");
+        };
+        const auto item=[](const QString &files,const QString &html) {
+            return QString("<s:Envelope xmlns:s=\"http://schemas.xmlsoap.org/soap/envelope/\" xmlns:t=\"urn:t\"><s:Body><t:CalendarItem>"
+                           "<t:Body BodyType=\"HTML\">%2</t:Body><t:Attachments>%1</t:Attachments></t:CalendarItem></s:Body></s:Envelope>")
+                .arg(files,html.toHtmlEscaped()).toUtf8();
+        };
+        const auto files=file("old","image001.jpg@1","image/jpeg",10,true)+file("two","image002.jpg@2","image/jpeg",10,true)
+            +file("one","image001.jpg@2","application/octet-stream",10,true)+file("photo","","image/png",10,false)
+            +file("text","","text/plain",10,false)+file("huge","","image/png",6*1024*1024,false);
+        // In the order of the text, each once; the leftovers of an earlier text are not shown.
+        QCOMPARE(Calendar::parsePictures(item(files,"<p>Текст</p><img width=5 src=\"cid:image001.jpg@2\"><IMG SRC='cid:image002.jpg%402'>"
+                                                    "<img src=\"cid:image001.jpg@2\"><img src=\"https://example.org/pixel.png\">")),
+                 (QStringList{"one","two","photo"}));
+        QVERIFY(Calendar::parsePictures(item({},"Текст")).isEmpty());
+        QVERIFY(Calendar::parsePictures("<broken").isEmpty());
+        QVERIFY(Calendar::picturesRequest("A&B").contains("A&amp;B"));
+        QVERIFY(Calendar::attachmentsRequest({"A&B","C"}).contains("<t:AttachmentId Id=\"A&amp;B\"/><t:AttachmentId Id=\"C\"/>"));
+
+        QByteArray png;
+        QBuffer buffer(&png);
+        buffer.open(QIODevice::WriteOnly);
+        QImage wide(2880,100,QImage::Format_RGB32);
+        wide.fill(Qt::red);
+        QVERIFY(wide.save(&buffer,"PNG"));
+        const auto source=Client::pictureSource(png);
+        QVERIFY(source.startsWith("data:image/jpeg;base64,"));
+        QCOMPARE(QImage::fromData(QByteArray::fromBase64(source.section(',',1).toLatin1())).size(),QSize(1440,50));
+        QVERIFY(Client::pictureSource("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"9\" height=\"9\"/>").isEmpty());
+        QVERIFY(Client::pictureSource("not a picture").isEmpty());
+
+        // The answers are given here instead of a server.
+        Client client;
+        client.ews="https://127.0.0.1:1/";
+        const auto detach=qScopeGuard([&]{ client.exchangeAnswers.clear(); });
+        const auto reply=[&](const QByteArray &body) {
+            const auto done=client.exchangeAnswers.take(client.exchangeAnswers.firstKey());
+            done(body);
+        };
+        const QByteArray content="<R><Content>"+png.toBase64()+"</Content><Content>YWJj</Content></R>";
+        client.askPictures("a");
+        reply(item(files,"<img src=\"cid:image001.jpg@2\">"));
+        reply(content);
+        QCOMPARE(client.invitationPictures(),QStringList{source});
+        client.askPictures("a");   // the calendar was read again
+        QVERIFY(client.exchangeAnswers.isEmpty());
+        QCOMPARE(client.invitationPictures().size(),1);
+        client.askPictures("b");
+        QVERIFY(client.invitationPictures().isEmpty());
+        client.askPictures("c");
+        reply(item(files,"<img src=\"cid:image001.jpg@2\">"));   // of "b", too late
+        QCOMPARE(client.exchangeAnswers.size(),1);
+        reply({});   // an error: asked again next time
+        client.askPictures("c");
+        QCOMPARE(client.exchangeAnswers.size(),1);
+    }
+
     void organization()
     {
         QVERIFY(Organization::request("smtp:a&b@example.org").contains("smtp:a&amp;b@example.org"));
@@ -2743,12 +3092,22 @@ private Q_SLOTS:
             drag(QPoint(750,top+50));
             QVERIFY(window->position()!=origin);
             window->setPosition(origin);
-            auto statusButton=item("statusButton");
-            drag(statusButton->mapToScene(statusButton->boundingRect().center()).toPoint());
+            auto foldButton=item("foldList");
+            drag(foldButton->mapToScene(foldButton->boundingRect().center()).toPoint());
             QCOMPARE(window->position(),origin);
             drag(QPoint(30,360));
             QCOMPARE(window->position(),origin);
         }
+        // The photo in the left pane opens the card with my status and note.
+        const auto cardOpen=[&]{ auto name=item("ownName"); return name && name->isVisible(); };
+        click(item("ownButton"));
+        QTRY_VERIFY(cardOpen());
+        capture("own-card");
+        click(item("ownButton"));
+        QTRY_VERIFY(!cardOpen());
+        click(item("ownButton"));
+        QTRY_VERIFY(cardOpen());
+        QTest::qWait(150);
         click(item("statusButton"));
         QTRY_VERIFY(item("onlineStatus") && item("onlineStatus")->isVisible());
         auto online=item("onlineStatus");
@@ -2757,10 +3116,21 @@ private Q_SLOTS:
         capture("status-menu");
         click(item("busyStatus"));
         QCOMPARE(client.presence(),4);
+        QTRY_VERIFY(!item("busyStatus") || !item("busyStatus")->isVisible());
+        QVERIFY(cardOpen());
         click(item("statusButton"));
         QTRY_VERIFY(item("onlineStatus") && item("onlineStatus")->isVisible());
         click(item("onlineStatus"));
         QCOMPARE(client.presence(),1);
+        QTRY_VERIFY(!item("onlineStatus") || !item("onlineStatus")->isVisible());
+        click(item("ownNote"));
+        QTRY_VERIFY(item("ownNote")->hasActiveFocus());
+        const auto noteBefore=client.data()["note"].toString();
+        item("ownNote")->setProperty("text","На встрече");
+        QTest::keyClick(window,Qt::Key_Return);
+        QTRY_VERIFY(!cardOpen());
+        QCOMPARE(client.data()["note"].toString(),QString("На встрече"));
+        client.status(1,noteBefore);
         click(item("preview4"));
         auto viewer=window->findChild<QObject*>("viewer");
         QVERIFY(viewer);
@@ -2811,6 +3181,100 @@ private Q_SLOTS:
         QVERIFY(item("thread")->isVisible());
         QTRY_COMPARE(item("people")->property("count").toInt(), 2);
         capture("meetings");
+        {
+            // A new meeting: asked how to enter it, and then it is open.
+            const auto before=client.selected();
+            const auto ask=[&]{
+                click(item("startMeeting"));
+                QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+                QTest::qWait(150);
+            };
+            ask();
+            QCOMPARE(item("promptOk")->property("text").toString(),QString("Начать"));
+            QVERIFY(item("joinSilently")->isVisible() && !item("promptEntry")->isVisible());
+            capture("start-meeting");
+            click(item("promptCancel"));
+            QTRY_VERIFY(!item("promptOk") || !item("promptOk")->isVisible());
+            QCOMPARE(client.selected(),before);
+            QTest::qWait(150);
+            for (const auto &button:{"promptOk","joinSilently"}) {
+                ask();
+                click(item(button));
+                QTRY_COMPARE(client.selected(),QString("chat:meeting"));
+                QCOMPARE(client.current()["title"].toString(),QString("Нет других участников"));   // named after those who come
+                QTRY_VERIFY(item("addPerson")->isVisible());
+                capture("meeting-started");
+                client.select(before);
+                client.peers.remove("chat:meeting");
+                Q_EMIT client.peopleChanged();
+                click(item("tab1"));
+                QTest::qWait(200);
+            }
+        }
+        {
+            // A meeting for later: with a day, a person and a link.
+            click(item("planMeeting"));
+            QTRY_VERIFY(item("planTitle") && item("planTitle")->isVisible());
+            QTest::qWait(150);
+            QVERIFY(!item("planSend")->isEnabled());   // no subject
+            item("planTitle")->setProperty("text","Обсуждение бюджета");
+            QTRY_VERIFY(item("planSend")->isEnabled());
+            const auto day=QDate::currentDate().addDays(1);
+            click(item("planDay"));
+            QTest::qWait(200);
+            capture("plan-day");
+            const auto cell=[&]{ return item(("day"+day.toString("yyyyMMdd")).toUtf8().constData()); };
+            if (!cell()) click(item("monthAfter"));
+            QTRY_VERIFY(cell());
+            click(cell());
+            QTest::qWait(200);
+            item("planStart")->setProperty("text","10:00");
+            item("planEnd")->setProperty("text","9:30");
+            QTRY_VERIFY(!item("planSend")->isEnabled());
+            QVERIFY(item("planNote")->isVisible());
+            item("planEnd")->setProperty("text","11:15");
+            QTRY_VERIFY(item("planSend")->isEnabled());
+            click(item("planAdd"));
+            QTRY_VERIFY(item("personQuery") && item("personQuery")->isVisible());
+            QTest::qWait(150);
+            item("personQuery")->setProperty("text","Ирина");
+            QTest::qWait(100);
+            item("personQuery")->forceActiveFocus();
+            QTest::keyClick(window,Qt::Key_Return);
+            QTRY_VERIFY(item("planPerson0"));
+            QTest::qWait(200);
+            capture("plan-meeting");
+            // A place means an ordinary meeting, until the user says otherwise.
+            const auto skype=[&]{ return item("planSkype")->property("checked").toBool(); };
+            QVERIFY(skype());
+            item("planPlace")->setProperty("text","Переговорная");
+            QVERIFY(!skype());
+            QTest::qWait(100);
+            capture("plan-place");
+            item("planPlace")->setProperty("text","");
+            QVERIFY(skype());
+            click(item("planSkype")); click(item("planSkype"));
+            item("planPlace")->setProperty("text","Переговорная");
+            QVERIFY(skype());
+            click(item("planSkype"));
+            QVERIFY(!skype());
+            click(item("planSend"));
+            QTRY_VERIFY(item("planClose")->isVisible());
+            QTest::qWait(100);
+            capture("plan-done");
+            const auto row=client.meetings.last().toMap();
+            QCOMPARE(row["title"].toString(),QString("Обсуждение бюджета"));
+            QCOMPARE(row["location"].toString(),QString("Переговорная"));
+            QVERIFY(row["link"].toString().isEmpty() && !item("planCopy")->isVisible());
+            QCOMPARE(QDateTime::fromSecsSinceEpoch(row["start"].toLongLong()),QDateTime(day,QTime(10,0)));
+            QCOMPARE(row["end"].toLongLong()-row["start"].toLongLong(),75*60);
+            click(item("planClose"));
+            QTest::qWait(200);
+            QVERIFY(client.plan.isEmpty());
+            client.meetings.removeLast();
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(item("people")->property("count").toInt(), 2);
+        }
         auto bubble=item("bubble2");
         QVERIFY(bubble);
         QTest::mouseClick(window,Qt::RightButton,Qt::NoModifier,
@@ -2823,6 +3287,25 @@ private Q_SLOTS:
         QVERIFY(!item("thread")->isVisible());
         QCOMPARE(client.data()["invitation"].toMap()["required"].toStringList().size(),1);
         capture("meeting-card");
+        {
+            QImage wide(1440,400,QImage::Format_RGB32);
+            wide.fill(QColor("#4080c0"));
+            QByteArray png;
+            QBuffer buffer(&png);
+            buffer.open(QIODevice::WriteOnly);
+            QVERIFY(wide.save(&buffer,"PNG"));
+            client.pictures={Client::pictureSource(png)};
+            Q_EMIT client.invitationPicturesChanged();
+            QTRY_VERIFY(item("invitationPicture0"));
+            auto picture=item("invitationPicture0");
+            QTRY_VERIFY(picture->height()>0);
+            QVERIFY(picture->width()<=picture->parentItem()->width());
+            QVERIFY(qAbs(picture->width()/picture->height()-3.6)<0.05);
+            QTest::qWait(100);
+            capture("meeting-picture");
+            client.pictures.clear();
+            Q_EMIT client.invitationPicturesChanged();
+        }
         click(item("tab2"));
         QTRY_COMPARE(item("people")->property("count").toInt(), 2);
         client.clearCalls("anna@example.org");
@@ -3389,6 +3872,65 @@ private Q_SLOTS:
             client.calls["demo"].remove("muted");
             Q_EMIT client.peopleChanged();
             QTRY_VERIFY(!off(anna) && !off(client.user));
+            {
+                // A presenter manages the others; everybody else only sees who is there.
+                const auto shown=[&](const QString &name) { auto it=callItem(name); return it && it->isVisible(); };
+                const auto state=[&](const QString &who) { return callItem("attendeeState:"+who)->property("text").toString(); };
+                room.focus="sip:guest@example.org;gruu;opaque=app:conf:focus:id:MANAGE";
+                Q_EMIT client.peopleChanged();
+                click(callItem("callParticipants"));
+                QTRY_VERIFY(shown("attendeeList") && shown("attendeeState:"+anna));
+                QVERIFY(!shown("muteAll") && !shown("attendAll") && !shown("lockMeeting") && !shown("manage:"+anna));
+                QVERIFY(shown("inviteByMail"));
+                room.presenters={client.user,anna,guest};
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(shown("muteAll") && shown("lockMeeting") && shown("manage:"+anna) && !shown("manage:"+client.user));
+                QCOMPARE(state(anna),QString("Выступающий"));
+                QCOMPARE(state(guest),QString("Организатор"));
+                QTest::qWait(200);
+                shot("meeting-panel.png");
+                click(callItem("muteAll"));
+                QTRY_VERIFY(room.attendees[anna].muted && room.attendees[guest].muted && !room.attendees[client.user].muted);
+                QTRY_COMPARE(state(anna),QString("Выступающий · микрофон выключен"));
+                QVERIFY(!callItem("muteAll")->isEnabled());
+                click(callItem("attendAll"));
+                QCOMPARE(room.presenters,QSet<QString>({client.user,guest}));   // not the organizer
+                click(callItem("lockMeeting"));
+                QTRY_VERIFY(room.locked && shown("meetingLocked"));
+                if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
+                    client.setting("look","dark");
+                    shot("meeting-panel-dark.png");
+                    client.setting("look","light");
+                    QTest::qWait(100);
+                }
+                click(callItem("lockMeeting"));
+                QTRY_VERIFY(!room.locked && !shown("meetingLocked"));
+                const auto command=[&](const char *name) {
+                    click(callItem("manage:"+anna));
+                    QTRY_VERIFY(shown(name));
+                    QTest::qWait(150);
+                    shot("meeting-person-menu.png");
+                    click(callItem(name));
+                };
+                command("attendeeRole");
+                QTRY_VERIFY(room.presenters.contains(anna));
+                QTest::qWait(200);
+                command("attendeeRemove");
+                QTRY_VERIFY(shown("promptOk"));
+                QVERIFY(room.attendees.contains(anna));   // asked first
+                QTest::qWait(150);
+                click(callItem("promptOk"));
+                QTRY_VERIFY(!room.attendees.contains(anna) && room.attendees.size()==2);
+                QTest::qWait(200);
+                click(callItem("meetingPanelClose"));
+                QTRY_VERIFY(!shown("attendeeList"));
+                room.attendees.insert(anna,{"Анна",true,true,1,2});
+                room.attendees[guest].muted=false;
+                room.presenters.clear(); room.focus.clear();
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(callItem("tile:"+anna));
+                QTest::qWait(150);
+            }
             speaks(4);
             QTRY_VERIFY(framed(guest) && !framed(anna));
             shot("call-attendees.png");
@@ -3670,10 +4212,10 @@ private Q_SLOTS:
             client.peers["oleg@example.org"].unread=3;
             Q_EMIT client.peopleChanged();
             click(item("foldList"));
-            QTRY_VERIFY(inSight("foldedAvatar") && inSight("foldedPerson0"));
+            QTRY_VERIFY(inSight("ownAvatar") && inSight("foldedPerson0"));
             QTRY_VERIFY(item("listPanel")->width()<70);
             QVERIFY(!inSight("filter") && !inSight("ownName"));
-            for (const auto name:{"foldedAvatar","unfoldList","foldedPerson0"})
+            for (const auto name:{"unfoldList","foldedPerson0"})
                 QVERIFY(qAbs(on(name).center().x()-on("listPanel").center().x())<=1);
             QCOMPARE(client.settings().value("chatList").toString(),QString("folded"));
             QTest::qWait(200);
@@ -3992,10 +4534,85 @@ private Q_SLOTS:
             QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,body->mapToScene(place.center()+QPointF(2,0)).toPoint());
             QDesktopServices::unsetUrlHandler("https");
             QCOMPARE(receiver.last,QUrl("https://example.org/docs?a=1&b=2"));
+            {
+                // The link of a meeting asks how to join; the browser only when chosen.
+                const QString link="https://meet.example.org/owner/ABC123";
+                const auto at=QString::number(client.messages().size());
+                client.append(client.selected(),link,false);
+                QTRY_VERIFY(item("messageText"+at));
+                QTest::qWait(150);
+                auto message=item("messageText"+at);
+                UrlReceiver browser;
+                QDesktopServices::setUrlHandler("https",&browser,"record");
+                const auto follow=[&]{
+                    QRectF spot;
+                    QVERIFY(QMetaObject::invokeMethod(message,"positionToRectangle",Q_RETURN_ARG(QRectF,spot),Q_ARG(int,12)));
+                    QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,message->mapToScene(spot.center()+QPointF(2,0)).toPoint());
+                    QTRY_VERIFY(item("joinInBrowser") && item("joinInBrowser")->isVisible());
+                    QTest::qWait(150);
+                };
+                follow();
+                QVERIFY(browser.last.isEmpty());
+                QCOMPARE(item("promptEntry")->property("text").toString(),link);
+                QCOMPARE(item("promptOk")->property("text").toString(),QString("Присоединиться"));
+                QVERIFY(item("joinSilently")->isVisible());
+                capture("join-link");
+                click(item("promptCancel"));
+                QTRY_VERIFY(!item("joinInBrowser") || !item("joinInBrowser")->isVisible());
+                QVERIFY(browser.last.isEmpty());
+                QTest::qWait(150);
+                follow();
+                click(item("joinInBrowser"));
+                QTRY_COMPARE(browser.last,QUrl(link));
+                QDesktopServices::unsetUrlHandler("https");
+                QTest::qWait(250);
+                // From another program: the same question, without the browser it came from;
+                // it waits for the question that is already there.
+                Q_EMIT client.question("held","Другой вопрос",{},{});
+                QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+                QTest::qWait(150);
+                const QString outside="conf:sip:owner@example.org;gruu;opaque=app:conf:focus:id:WEB2";
+                client.openLink(QUrl(outside));
+                QTest::qWait(100);
+                QVERIFY(!item("promptEntry") || !item("promptEntry")->isVisible());
+                click(item("promptCancel"));
+                QTRY_VERIFY(item("promptEntry") && item("promptEntry")->isVisible());
+                QTest::qWait(150);
+                QCOMPARE(item("promptEntry")->property("text").toString(),outside);
+                QVERIFY(!item("joinInBrowser")->isVisible());
+                click(item("promptCancel"));
+                QTest::qWait(250);
+                // The header of a meeting has its link to copy, a person has none.
+                QVERIFY(!item("copyMeetingLink")->isVisible());
+                const auto person=client.selected();
+                auto &room=client.peers["chat:link"];
+                room.multi=true; room.name="Планёрка"; room.link=link;
+                client.select("chat:link");
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(item("copyMeetingLink")->isVisible());
+                QTest::qWait(150);
+                QGuiApplication::clipboard()->clear();
+                click(item("copyMeetingLink"));
+                QCOMPARE(QGuiApplication::clipboard()->text(),link);
+                QCOMPARE(item("copyMeetingLink")->property("glyph").toString(),QString("tick"));
+                capture("copy-link");
+                client.select(person);
+                client.peers.remove("chat:link");
+                Q_EMIT client.peopleChanged();
+                QTest::qWait(150);
+                // The bubbles were made anew.
+                QTRY_VERIFY(item("messageText"+linked));
+                body=item("messageText"+linked);
+            }
             // My name no longer opens a menu; the look is chosen in View.
+            click(item("ownButton"));
+            QTRY_VERIFY(item("ownName") && item("ownName")->isVisible());
+            QTest::qWait(150);
             click(item("ownName"));
             QTest::qWait(100);
             QVERIFY(!item("statusMenu") || !item("statusMenu")->isVisible());
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTRY_VERIFY(!item("ownName") || !item("ownName")->isVisible());
             auto wallpaper=item("wallpaper");
             QVERIFY(wallpaper && !wallpaper->isVisible());
             // Settings: colour theme cards, font size, own picture and look.
@@ -4061,6 +4678,9 @@ private Q_SLOTS:
             QVERIFY(logging);   // on by default
 #endif
             QCOMPARE(protocolLog->property("checked").toBool(),logging);
+#ifdef SFB_QT_MAC
+            QVERIFY(!client.settings().contains("openLinks"));   // the test is not a bundle macOS could open links with
+#endif
             auto page=protocolLog->parentItem();
             while (page && !page->inherits("QQuickFlickable")) page=page->parentItem();
             QVERIFY(page);

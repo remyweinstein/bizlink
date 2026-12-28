@@ -2,7 +2,7 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 
-// Whom to add to a call or a group chat: found by name among the contacts and in
+// Whom to add to a call, a group chat or a meeting being scheduled: found by name among the contacts and in
 // the address book of the server, or an address typed in full.
 Popup {
     id:picker
@@ -11,8 +11,11 @@ Popup {
     property string chatId
     readonly property var call:biz.data.calls.find(item=>item.key===callKey) || null
     readonly property var chat:biz.people.find(p=>p.uri===chatId && p.multi) || null
-    readonly property bool useful:!!(chatId?chat:call)
+    property var chosen:null   // for a form: those it has already, and what to do with one more
+    property var take:null
+    readonly property bool useful:!!(chosen || (chatId?chat:call))
     readonly property var present: {
+        if (chosen) return chosen
         if (chatId) return chat?.members || []
         if (!call) return []
         const room=biz.people.find(p=>p.uri===call.person)
@@ -43,12 +46,13 @@ Popup {
     // The list of contacts may show an answer of the address book too: give it back.
     onClosed:{ lookup.stop(); if (asked) biz.search(win.directoryQuery); asked="" }
     function start() { query.text=""; lookup.stop(); open(); query.forceActiveFocus() }
-    function show(key) { chatId=""; callKey=key; start() }
-    function showChat(id) { callKey=""; chatId=id; start() }
+    function show(key) { chosen=null; chatId=""; callKey=key; start() }
+    function showChat(id) { chosen=null; callKey=""; chatId=id; start() }
+    function choose(others,done) { callKey=""; chatId=""; take=done; chosen=others; start() }
     function add(uri) {
-        const room=chatId
+        const room=chatId, done=chosen?take:null
         close()
-        if (room) biz.group("invite",room,uri); else biz.addToCall(callKey,uri)
+        if (done) done(uri); else if (room) biz.group("invite",room,uri); else biz.addToCall(callKey,uri)
     }
     Timer {
         id:lookup; interval:400
@@ -57,7 +61,7 @@ Popup {
     background:Rectangle { radius:12; color:win.paper; border.color:win.line }
     contentItem:ColumnLayout {
         spacing:12
-        Caption { text:picker.chatId?qsTr("Invite a participant"):qsTr("Add a person to the call"); Layout.fillWidth:true; font.weight:Font.DemiBold; font.pixelSize:14 }
+        Caption { text:picker.chatId || picker.chosen?qsTr("Invite a participant"):qsTr("Add a person to the call"); Layout.fillWidth:true; font.weight:Font.DemiBold; font.pixelSize:14 }
         Field {
             id:query
             objectName:"personQuery"

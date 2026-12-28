@@ -33,7 +33,7 @@ BizLink 是非官方客户端，与微软没有关联。
 - 录制通话和会议，并将录音转为文字，显示时间和发言人，在您的电脑上完成，不使用云服务
 - 可在直接通话或会议中查看对方从 Skype for Business 共享的单个窗口（RDP）；经对方同意后还可以控制它
 - 您的屏幕也可以通过 RDP 显示：对方的程序不接受视频时，或由您选择时。经您允许后对方可以控制屏幕，您可以随时终止
-- 来自 Exchange（EWS）的未来一周会议及提醒
+- 来自 Exchange（EWS）的未来 30 天会议及提醒；可安排带 Skype 链接的会议
 - 通知，Dock 图标上的未读消息数，断开连接时图标上有标记（macOS）；
   Windows 和 Linux 上托盘图标变灰
 - 可自选新消息和来电的提示音
@@ -80,7 +80,7 @@ BizLink 会检查新版本，并在您同意后安装，见[更新](docs/usage.z
 | 单人和群组聊天 | 支持 | 支持 | 支持 |
 | 语音和视频通话 | 支持 | 支持 | 支持，取决于插件的构建选项 |
 | 屏幕共享 | 支持 | 支持 | 支持，取决于插件的构建选项 |
-| Exchange 日历 | 未来一周的会议和提醒 | 支持 | 用于在线状态 |
+| Exchange 日历 | 未来 30 天的会议、安排会议和提醒 | 支持 | 用于在线状态 |
 | Kerberos / 单点登录 | Kerberos，使用系统票据 | 支持 | 支持，取决于系统 |
 | 许可证 | GPLv2+，开源 | 专有 | GPLv2+，开源 |
 | 维护情况 | 新版本见 [Releases](../../releases) | 2016 和 2019 客户端[已于 2025 年 10 月 14 日终止支持](https://techcommunity.microsoft.com/blog/skype_for_business_blog/support-for-skype-for-business-server-2015-and-skype-for-business-server-2019-en/4460729)；[Mac 客户端](https://www.microsoft.com/en-us/download/details.aspx?id=54108)于 2026 年 8 月更新 | 最新版本 [1.25.0](https://sipe.sourceforge.io/) 发布于 2019 年 10 月 |

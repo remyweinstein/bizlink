@@ -30,13 +30,21 @@ add_custom_command(OUTPUT "${bridge}"
         -module-name AppleBridge -I "${CMAKE_CURRENT_BINARY_DIR}"
         "${kit}/Video.swift" "${kit}/Calendar.swift" "${kit}/Keychain.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/apple/Bridge.swift" "${CMAKE_CURRENT_SOURCE_DIR}/apple/ShareOverlay.swift"
-        "${CMAKE_CURRENT_SOURCE_DIR}/apple/ScreenInput.swift" -o "${bridge}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/ScreenInput.swift" "${CMAKE_CURRENT_SOURCE_DIR}/apple/LinkProgram.swift" -o "${bridge}"
     DEPENDS "${kit}/Video.swift" "${kit}/Calendar.swift" "${kit}/Keychain.swift"
-        apple/Bridge.swift apple/ShareOverlay.swift apple/ScreenInput.swift ../Sources/CSipe/include/csipe.h VERBATIM)
+        apple/Bridge.swift apple/ShareOverlay.swift apple/ScreenInput.swift apple/LinkProgram.swift ../Sources/CSipe/include/csipe.h VERBATIM)
 target_sources(qt_sipe PRIVATE "${bridge}")
 target_link_directories(qt_sipe INTERFACE "${swiftbin}/../lib/swift/macosx" /usr/lib/swift)
 
 if(BUILD_TESTING)
+    set(calendar_test "${CMAKE_CURRENT_BINARY_DIR}/CalendarTest")
+    add_custom_command(OUTPUT "${calendar_test}"
+        COMMAND xcrun swiftc -target ${CMAKE_SYSTEM_PROCESSOR}-apple-macosx14.0 -parse-as-library
+            -module-name CalendarTest -I "${CMAKE_CURRENT_BINARY_DIR}"
+            "${kit}/Calendar.swift" "${CMAKE_CURRENT_SOURCE_DIR}/apple/CalendarTest.swift" -o "${calendar_test}"
+        DEPENDS "${kit}/Calendar.swift" apple/CalendarTest.swift ../Sources/CSipe/include/csipe.h VERBATIM)
+    add_custom_target(CalendarTestBinary ALL DEPENDS "${calendar_test}")
+    add_test(NAME calendar-details COMMAND "${calendar_test}")
     # sipe-media.c is part of the test, see there: the library's copy is not linked.
     add_executable(AddPersonTest apple/AddPersonTest.c)
     target_compile_definitions(AddPersonTest PRIVATE HAVE_CONFIG_H)
@@ -45,7 +53,7 @@ if(BUILD_TESTING)
         ../vendor/sipe/src/api ../vendor/sipe/src/core)
     target_link_libraries(AddPersonTest PRIVATE qt_sipe)
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record microphone)
+    foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record microphone meet meet-silent meet-refused meet-failed meet-manage plan plan-refused plan-failed plan-lost plan-linkless)
         add_test(NAME add-person-${scenario} COMMAND ${Python3_EXECUTABLE}
             "${PROJECT_SOURCE_DIR}/scripts/test_add_person.py" $<TARGET_FILE:AddPersonTest> ${scenario})
         set_tests_properties(add-person-${scenario} PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")

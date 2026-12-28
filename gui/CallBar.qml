@@ -109,6 +109,20 @@ Item {
             onClicked:bar.addRequested()
         }
         ControlButton {
+            objectName:"callParticipants"
+            visible:!bar.incoming && !bar.call.screen && !!bar.call.chat && biz.people && !!biz.personFor(bar.call.chat).attendees?.length
+            glyph:"group"; tip:qsTr("Participants and actions"); size:20; preferred:36
+            onClicked:page.manageMeeting(bar.call.chat)
+        }
+        ControlButton {
+            readonly property string link:bar.call.chat && biz.people?biz.personFor(bar.call.chat).joinLink||"":""
+            readonly property bool copied:!!link && page.copiedLink===link
+            objectName:"copyCallLink"
+            visible:!!link && !bar.incoming && !bar.call.screen && !bar.narrow
+            glyph:copied?"tick":"link"; tip:copied?qsTr("Copied"):qsTr("Copy the meeting link")
+            onClicked:page.copyLink(link)
+        }
+        ControlButton {
             objectName:"shareCall"
             visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
             enabled:bar.active
