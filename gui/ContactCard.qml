@@ -102,10 +102,15 @@ Flickable {
     component Colleague:Rectangle {
         id:colleague
         required property var person
+        property bool above:false   // a manager of the person on the card
         readonly property bool opens:!!person.uri && !person.self && !person.own
         width:parent?parent.width:0; height:52; radius:8
-        color:person.self?Qt.alpha(win.blue,.14):overPerson.hovered && opens?Qt.alpha(win.ink,.07):"transparent"
-        Avatar { id:face; x:8; width:36; height:36; anchors.verticalCenter:parent.verticalCenter; person:colleague.person; presence:false }
+        color:overPerson.hovered && opens?Qt.alpha(win.ink,.07):"transparent"
+        Glyph {
+            x:6; width:16; anchors.verticalCenter:parent.verticalCenter; visible:colleague.above || !!colleague.person.self
+            name:"arrow"; rotation:colleague.above?-90:0; tint:colleague.above?win.sub:win.blue
+        }
+        Avatar { id:face; x:30; width:36; height:36; anchors.verticalCenter:parent.verticalCenter; person:colleague.person; presence:false }
         Column {
             anchors.left:face.right; anchors.leftMargin:12; anchors.right:parent.right; anchors.rightMargin:8
             anchors.verticalCenter:parent.verticalCenter; spacing:2
@@ -138,19 +143,23 @@ Flickable {
             HoverHandler { id:overTitle; cursorShape:Qt.PointingHandCursor }
             TapHandler { onTapped:profile.expanded=!profile.expanded }
         }
-        Caption { x:8; visible:!profile.expanded && !!profile.staff.manager; text:qsTr("Manager:"); color:win.sub }
+        component Heading:Caption { x:30; topPadding:8; color:win.sub }
+        Heading { visible:profile.expanded?!!profile.staff.chain?.length:!!profile.staff.manager; text:qsTr("Manager") }
         Loader {
             width:parent.width; active:!profile.expanded && !!profile.staff.manager; visible:active
-            sourceComponent:Colleague { objectName:"manager"; person:profile.staff.manager||({}) }
+            sourceComponent:Colleague { objectName:"manager"; person:profile.staff.manager||({}); above:true }
         }
         Repeater {
             model:profile.expanded?profile.staff.chain||[]:[]
+            Colleague { required property var modelData; person:modelData; above:true }
+        }
+        Heading { visible:profile.expanded && !!profile.staff.peers?.length; text:qsTr("Same manager") }
+        Repeater {
+            objectName:"peers"
+            model:profile.expanded?profile.staff.peers||[]:[]
             Colleague { required property var modelData; person:modelData }
         }
-        Caption {
-            x:8; topPadding:8; visible:profile.expanded && !!profile.staff.people?.length; color:win.sub
-            text:qsTr("Employees (%1)").arg((profile.staff.people||[]).length)
-        }
+        Heading { visible:profile.expanded && !!profile.staff.people?.length; text:qsTr("Employees") }
         Repeater {
             objectName:"employees"
             model:profile.expanded?profile.staff.people||[]:[]

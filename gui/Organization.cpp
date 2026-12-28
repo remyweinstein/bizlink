@@ -181,9 +181,9 @@ void Client::organizationStep()
         const auto above = managers(key);
         for (int i = 0; i < above.size() && (!i || staffWhole); ++i) want(above[i].address);
         if (staffWhole && staff.contains(key)) {
-            auto people = reports(key);
-            if (people.isEmpty() && !above.isEmpty()) people = reports(above.first().address.toLower());
-            for (const auto &report : people) want(report.address);
+            if (!above.isEmpty())
+                for (const auto &peer : reports(above.first().address.toLower())) want(peer.address);
+            for (const auto &report : reports(key)) want(report.address);
         }
     }
     Q_EMIT organizationChanged();
@@ -245,21 +245,26 @@ QVariantMap Client::organizationInfo() const
     const auto above = managers(key);
     QVariantMap shown{{"uri", staffOf}, {"loading", !staffAsked.isEmpty()}};
     if (!above.isEmpty()) shown["manager"] = staffRow(above.first());
-    auto team = reports(key);
+    const auto team = reports(key);
     shown["known"] = !above.isEmpty() || !team.isEmpty();
     shown["person"] = staffRow({{}, key});
     if (!staffWhole) return shown;
-    QVariantList chain, people;
+    const auto rows = [this](const QList<Organization::Mailbox> &list) {
+        QVariantList people;
+        for (const auto &box : list) people.append(staffRow(box));
+        std::sort(people.begin(), people.end(), [](const QVariant &a, const QVariant &b) {
+            return a.toMap()["title"].toString().localeAwareCompare(b.toMap()["title"].toString()) < 0;
+        });
+        return people;
+    };
+    QVariantList chain, peers;
     for (const auto &manager : above) chain.prepend(staffRow(manager));
-    // Whoever leads nobody is shown among the colleagues.
-    if (!team.isEmpty()) chain.append(staffRow({{}, key}));
-    else if (!above.isEmpty()) team = reports(above.first().address.toLower());
-    for (const auto &report : team) people.append(staffRow(report));
-    std::sort(people.begin(), people.end(), [](const QVariant &a, const QVariant &b) {
-        return a.toMap()["title"].toString().localeAwareCompare(b.toMap()["title"].toString()) < 0;
-    });
+    // Everybody with the same manager, the person too; nobody but the person is no list.
+    if (!above.isEmpty()) peers = rows(reports(above.first().address.toLower()));
+    if (peers.size() == 1 && peers.first().toMap()["self"].toBool()) peers.clear();
     shown["chain"] = chain;
-    shown["people"] = people;
+    shown["peers"] = peers;
+    shown["people"] = rows(team);
     return shown;
 }
 

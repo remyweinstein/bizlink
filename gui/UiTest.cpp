@@ -1945,7 +1945,19 @@ private Q_SLOTS:
         shown=client.organizationInfo();
         QCOMPARE(shown["chain"].toList().size(),2);
         QCOMPARE(shown["chain"].toList()[0].toMap()["title"].toString(),QString("Вера"));
+        // Everybody the manager leads, without the manager; the person is marked.
+        const auto peers=shown["peers"].toList();
+        QCOMPARE(peers.size(),2);
+        QVERIFY(std::none_of(peers.cbegin(),peers.cend(),[](const QVariant &p) { return p.toMap()["title"]=="Олег"; }));
+        QCOMPARE(std::count_if(peers.cbegin(),peers.cend(),[](const QVariant &p) { return p.toMap()["self"].toBool(); }),1);
+        QVERIFY(shown["people"].toList().isEmpty());
+        // The only one under a manager has no colleagues to show.
+        client.organization("oleg@example.org",true);
+        shown=client.organizationInfo();
+        QCOMPARE(shown["chain"].toList().size(),1);
+        QVERIFY(shown["peers"].toList().isEmpty());
         QCOMPARE(shown["people"].toList().size(),2);
+        client.exchangeAnswers.clear(); client.staffAsked.clear();   // of "max", asked anew
         // The head leads themself in Active Directory; the card knows them by the SIP address,
         // Exchange by the mail address. Shown once.
         client.organization("boss@sip.example.org",true);
@@ -1953,7 +1965,8 @@ private Q_SLOTS:
         shown=client.organizationInfo();
         QVERIFY(!shown.contains("manager"));
         QCOMPARE(shown["person"].toMap()["job"].toString(),QString("Директор"));
-        QCOMPARE(shown["chain"].toList().size(),1);
+        QVERIFY(shown["chain"].toList().isEmpty());
+        QVERIFY(shown["peers"].toList().isEmpty());
         QCOMPARE(shown["people"].toList().size(),1);
         QCOMPARE(shown["people"].toList()[0].toMap()["title"].toString(),QString("max"));
         client.exchangeAnswers.clear(); client.staffAsked.clear();
@@ -2848,9 +2861,10 @@ private Q_SLOTS:
             const auto down=[&]{ card->setProperty("contentY",qMax(0.0,card->property("contentHeight").toReal()-card->height())); QTest::qWait(100); };
             down();
             click(item("organizationToggle"));
-            QTRY_COMPARE(client.organizationInfo()["people"].toList().size(),4);
+            QTRY_COMPARE(client.organizationInfo()["peers"].toList().size(),4);
             QCOMPARE(client.organizationInfo()["chain"].toList().size(),2);
-            QTRY_COMPARE(item("employees")->property("count").toInt(),4);
+            QTRY_COMPARE(item("peers")->property("count").toInt(),4);
+            QCOMPARE(item("employees")->property("count").toInt(),0);
             QTest::qWait(150);
             down();
             capture("organization-open");
@@ -2861,6 +2875,14 @@ private Q_SLOTS:
             QTRY_COMPARE(client.selected(),QString("oleg@example.org"));
             QVERIFY(item("contactCard")->isVisible());
             QTRY_COMPARE(client.organizationInfo()["manager"].toMap()["uri"].toString(),QString("vera@example.org"));
+            // The employees of whoever leads somebody.
+            down();
+            click(item("organizationToggle"));
+            QTRY_COMPARE(item("employees")->property("count").toInt(),4);
+            QCOMPARE(item("peers")->property("count").toInt(),0);
+            QTest::qWait(150);
+            down();
+            capture("organization-lead");
             client.select("anna@example.org");
         }
         capture("contacts");
