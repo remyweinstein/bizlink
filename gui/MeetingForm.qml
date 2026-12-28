@@ -72,7 +72,7 @@ Popup {
     function repeatName(value) {
         return value==="daily"?qsTr("Every day"):value==="workdays"?qsTr("Every working day"):value==="weekly"?qsTr("Every week: %1").arg(Qt.locale().standaloneDayName(day.getDay()))
             :value==="fortnightly"?qsTr("Every two weeks: %1").arg(Qt.locale().standaloneDayName(day.getDay()))
-            :value==="monthly"?qsTr("Every month: day %1").arg(day.getDate()):value==="yearly"?qsTr("Every year: %1").arg(Qt.locale().toString(day,qsTr("d MMMM"))):qsTr("Never")
+            :value==="monthly"?qsTr("Every month: day %1").arg(day.getDate()):value==="yearly"?qsTr("Every year: %1").arg(day.toLocaleDateString(Qt.locale(),qsTr("d MMMM"))):qsTr("Never")
     }
     function reminderName(value) {
         return value<0?qsTr("No reminder"):value===0?qsTr("At the start"):value<60?qsTr("%1 min").arg(value):value<1440?qsTr("%1 h").arg(value/60):qsTr("1 day")
@@ -247,7 +247,7 @@ Popup {
                     ActionButton {
                         id:dayButton; objectName:"planDay"
                         Layout.fillWidth:true; implicitHeight:31
-                        text:Qt.locale().toString(form.day,qsTr("dddd, d MMMM"))+(form.day.getFullYear()===new Date().getFullYear()?"":" "+form.day.getFullYear())
+                        text:form.day.toLocaleDateString(Qt.locale(),qsTr("dddd, d MMMM"))+(form.day.getFullYear()===new Date().getFullYear()?"":" "+form.day.getFullYear())
                         onClicked:calendar.choose(false)
                     }
                     Field {
@@ -289,7 +289,7 @@ Popup {
                                 width:Math.min(chips.width,chipName.implicitWidth+48); height:28; hoverEnabled:true
                                 background:Rectangle { radius:14; color:win.panel; border.color:chip.hovered || chip.visualFocus?win.blue:"transparent" }
                                 Accessible.name:chipName.text+", "+status
-                                ToolTip.visible:hovered; ToolTip.text:status+"\n"+qsTr("Click to see the schedule"); ToolTip.delay:300
+                                ToolTip.visible:hovered && !schedule.visible; ToolTip.text:status+"\n"+qsTr("Click to see the schedule"); ToolTip.delay:300
                                 onClicked:schedule.show(modelData)
                                 Rectangle { x:10; width:8; height:8; radius:4; anchors.verticalCenter:parent.verticalCenter; color:form.standingColor(parent.standing.kind) }
                                 Caption { id:chipName; x:24; width:parent.width-48; anchors.verticalCenter:parent.verticalCenter; elide:Text.ElideRight; text:biz.personFor(modelData).title||modelData }
@@ -325,7 +325,7 @@ Popup {
                         Label { text:qsTr("Until") }
                         ActionButton {
                             id:untilButton; objectName:"planUntil"; Layout.fillWidth:true; implicitHeight:31
-                            text:Qt.locale().toString(form.until,qsTr("d MMMM"))+" "+form.until.getFullYear()
+                            text:form.until.toLocaleDateString(Qt.locale(),qsTr("d MMMM"))+" "+form.until.getFullYear()
                             onClicked:calendar.choose(true)
                         }
                     }

@@ -36,7 +36,7 @@ Popup {
                 objectName:"scheduleBefore"; glyph:"down"; rotation:90; iconSize:12; tip:qsTr("Previous day")
                 enabled:form.midnight(form.day)>form.midnight(new Date()); onClicked:schedule.turn(-1)
             }
-            Caption { Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter; text:Qt.locale().toString(form.day,qsTr("dddd, d MMMM")) }
+            Caption { Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter; text:form.day.toLocaleDateString(Qt.locale(),qsTr("dddd, d MMMM")) }
             IconButton { objectName:"scheduleAfter"; glyph:"down"; rotation:-90; iconSize:12; tip:qsTr("Next day"); onClicked:schedule.turn(1) }
         }
         Flickable {

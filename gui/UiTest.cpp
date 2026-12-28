@@ -3708,6 +3708,7 @@ private Q_SLOTS:
             QTRY_VERIFY(cell());
             click(cell());
             QTest::qWait(200);
+            QVERIFY(item("planDay")->property("text").toString().startsWith(QLocale(QLocale::Russian).toString(day,"dddd, d MMMM")));
             item("planStart")->setProperty("text","10:00");
             item("planEnd")->setProperty("text","9:30");
             QTRY_VERIFY(!item("planSend")->isEnabled());
