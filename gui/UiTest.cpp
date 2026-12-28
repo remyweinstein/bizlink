@@ -635,6 +635,9 @@ private Q_SLOTS:
         QVERIFY(LinkPass::nameFor(true)!=LinkPass::nameFor(false));
 
         const auto name=LinkPass::nameFor(true)+"-t"+QString::number(QCoreApplication::applicationPid());
+#ifdef Q_OS_MACOS
+        QVERIFY(QDir().mkpath(QFileInfo(name).path()));   // of the test mode: a new computer has none
+#endif
         QVERIFY(!LinkPass::send(name,"conf:one"));   // nobody there
         QList<QPair<QByteArray,QByteArray>> got;
         LinkPass first([&](const QByteArray &a,const QByteArray &b){ got.append({a,b}); });
