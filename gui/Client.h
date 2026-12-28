@@ -102,10 +102,13 @@ public:
     Q_INVOKABLE void meeting(QString link, bool audio);
     Q_INVOKABLE void startMeeting(bool audio);   // a new one, with nobody invited yet
     // A meeting for later in the calendar, with a link to a new Skype meeting if "skype": "title", "start", "end" (Unix time),
-    // "location", "text", "people" (addresses), "wanted" (whether they are asked for a reply). How it goes is in data.plan: "state" (busy, done, failed),
+    // the rest as Calendar::createRequest() takes it. How it goes is in data.plan: "state" (busy, done, failed),
     // "error", "link".
     Q_INVOKABLE void planMeeting(QVariantMap meeting);
     Q_INVOKABLE void forgetPlan();
+    // When these people are busy between two moments (Unix time), into data.availability: by their uri, "state"
+    // (checking, known, unknown) and "slots". Asked once for each until the time changes; nobody clears it.
+    Q_INVOKABLE void checkPeople(QStringList people, double from, double to);
     // My answer to the invitation: "accept", "tentative" or "decline". The organizer gets it by mail, with the text.
     // How it goes is in data.reply: "id" of the meeting, "state" (busy, failed), "error".
     Q_INVOKABLE void answerMeeting(QString id, QString answer, QString text = {});
@@ -333,6 +336,8 @@ private:
     void exchangeAnswered(int serial, const QByteArray &body, const QString &problem = {});
     QVariantMap plan, planned;   // for the form; the meeting on its way to the calendar
     qint64 planSerial=0;
+    QVariantMap availability;
+    qint64 availabilityFrom=0;
     QVariantMap reply;     // my answer to an invitation, on its way or failed
     QVariantMap replied;   // the meeting answered: Exchange may give it another id
     void meetingAnswered(const QString &id, const QString &answer);

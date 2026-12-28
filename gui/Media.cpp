@@ -379,6 +379,7 @@ void Client::closeMedia()
     delete exchange; exchange=nullptr;
     delete staffNet; staffNet=nullptr;
     exchangeAnswers.clear();
+    availability.clear();
     reply.clear(); replied.clear();
     if (plan.value("state")=="busy") {
         const bool sent=planned.isEmpty();
@@ -627,7 +628,12 @@ void Client::planMeeting(QVariantMap meeting)
         const auto link=skype?QStringLiteral("https://meet.example.org/demo/PLANNED"):QString();
         auto place=meeting.value("location").toString().trimmed();
         meetings.append(QVariantMap{{"id","planned"+QString::number(++planSerial)},{"title",title},{"organizer",ownName},
-            {"start",start},{"end",end},{"allDay",false},{"reminder",15},{"isMeeting",!people.isEmpty()},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
+            {"start",start},{"end",end},{"allDay",false},{"recurring",!meeting.value("repeat").toString().isEmpty()},{"isMeeting",!people.isEmpty()},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
+        if (const auto minutes=meeting.value("reminder",15).toInt(); minutes>=0) {
+            auto row=meetings.last().toMap();
+            row["reminder"]=minutes;
+            meetings.last()=row;
+        }
         std::sort(meetings.begin(),meetings.end(),[](const QVariant &a,const QVariant &b){
             return a.toMap()["start"].toLongLong()<b.toMap()["start"].toLongLong();
         });
@@ -645,7 +651,10 @@ void Client::planMeeting(QVariantMap meeting)
     planned=meeting;
     const auto token=++planSerial;
     // The link works for two weeks more, for those who come back to the notes or move the meeting.
-    sfb_conf_plan(client,title.toUtf8(),end+14*86400,token);
+    auto last=end;
+    if (const auto until=QDate::fromString(meeting.value("until").toString(),Qt::ISODate); !meeting.value("repeat").toString().isEmpty() && until.isValid())
+        last=qMax(last,until.endOfDay().toSecsSinceEpoch());
+    sfb_conf_plan(client,title.toUtf8(),last+14*86400,token);
     QTimer::singleShot(45000,this,[this,token]{
         if (token==planSerial && !planned.isEmpty())
             planFailed(tr("Could not create the Skype meeting")+" · "+tr("The server does not answer"));
@@ -657,6 +666,37 @@ void Client::forgetPlan()
 {
     if (plan.isEmpty() || plan.value("state")=="busy") return;
     plan.clear();
+    Q_EMIT peopleChanged();
+}
+
+void Client::checkPeople(QStringList people,double from,double to)
+{
+    const auto start=qint64(from);
+    if (mode!="online") people.clear();
+    if (people.isEmpty() || start!=availabilityFrom) {
+        if (people.isEmpty() && availability.isEmpty()) return;
+        availability.clear();
+        availabilityFrom=start;
+    }
+    QStringList asked,addresses;
+    for (const auto &id:people) {
+        if (availability.contains(id)) continue;
+        asked.append(id);
+        addresses.append(staffKey(id));
+        availability[id]=QVariantMap{{"state",ews.isEmpty()?"unknown":"checking"}};
+        if (offlineDemo) availability[id]=QVariantMap{{"state","known"},{"slots",QVariantList{
+            QVariantMap{{"start",start+13*3600},{"end",start+14*3600},{"kind","busy"}},
+            QVariantMap{{"start",start+16*3600},{"end",start+17*3600},{"kind","tentative"}}}}};
+    }
+    if (!asked.isEmpty() && !offlineDemo && !ews.isEmpty())
+        askExchange(Calendar::availabilityRequest(addresses,start,qint64(to)),[this,asked,start](const QByteArray &body) {
+            if (start!=availabilityFrom) return;
+            const auto rows=Calendar::parseAvailability(body,start);
+            for (int i=0;i<asked.size();++i)
+                if (availability.contains(asked[i]))
+                    availability[asked[i]]=rows.size()==asked.size()?rows[i]:QVariant(QVariantMap{{"state","unknown"}});
+            Q_EMIT peopleChanged();
+        });
     Q_EMIT peopleChanged();
 }
 

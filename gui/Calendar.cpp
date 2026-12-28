@@ -274,6 +274,27 @@ QList<QByteArray> Calendar::parseAttachments(const QByteArray &body)
     return files;
 }
 
+// The days are those of the time zone the meeting is made in.
+static QString recurrence(const QString &repeat,QDate first,QDate last)
+{
+    static const char *const days[]={"Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"};
+    static const char *const months[]={"January","February","March","April","May","June","July","August","September","October","November","December"};
+    const auto day=QLatin1String(days[first.dayOfWeek()-1]);
+    QString pattern;
+    if (repeat=="daily") pattern="<t:DailyRecurrence><t:Interval>1</t:Interval></t:DailyRecurrence>";
+    else if (repeat=="workdays") pattern="<t:WeeklyRecurrence><t:Interval>1</t:Interval><t:DaysOfWeek>Monday Tuesday Wednesday Thursday Friday</t:DaysOfWeek></t:WeeklyRecurrence>";
+    else if (repeat=="weekly" || repeat=="fortnightly")
+        pattern=QStringLiteral("<t:WeeklyRecurrence><t:Interval>%1</t:Interval><t:DaysOfWeek>%2</t:DaysOfWeek></t:WeeklyRecurrence>").arg(repeat=="weekly"?1:2).arg(day);
+    else if (repeat=="monthly")
+        pattern=QStringLiteral("<t:AbsoluteMonthlyRecurrence><t:Interval>1</t:Interval><t:DayOfMonth>%1</t:DayOfMonth></t:AbsoluteMonthlyRecurrence>").arg(first.day());
+    else if (repeat=="yearly")
+        pattern=QStringLiteral("<t:AbsoluteYearlyRecurrence><t:DayOfMonth>%1</t:DayOfMonth><t:Month>%2</t:Month></t:AbsoluteYearlyRecurrence>")
+            .arg(first.day()).arg(QLatin1String(months[first.month()-1]));
+    if (pattern.isEmpty() || !last.isValid()) return {};
+    return QStringLiteral("<t:Recurrence>%1<t:EndDateRecurrence><t:StartDate>%2</t:StartDate><t:EndDate>%3</t:EndDate></t:EndDateRecurrence></t:Recurrence>")
+        .arg(pattern,first.toString(Qt::ISODate),qMax(first,last).toString(Qt::ISODate));
+}
+
 QByteArray Calendar::createRequest(const QVariantMap &meeting)
 {
     const auto text=[&](const char *key) { return meeting.value(key).toString().trimmed(); };
@@ -288,11 +309,10 @@ QByteArray Calendar::createRequest(const QVariantMap &meeting)
     const auto link=text("link");
     const auto title=QCoreApplication::translate("Calendar","Skype meeting");
     // The properties are for the calendar, but not every program shows them: the link is in the text too.
-    QString html;
-    if (const auto words=text("text"); !words.isEmpty())
-        html="<p>"+words.toHtmlEscaped().replace('\n',"<br>")+"</p>";
+    auto html=text("html");
     if (!link.isEmpty()) html+=(html.isEmpty()?QString():QStringLiteral("<hr>"))+QStringLiteral("<p><b>%1</b><br><a href=\"%2\">%2</a></p>")
         .arg(QCoreApplication::translate("Calendar","Join the Skype meeting").toHtmlEscaped(),link.toHtmlEscaped());
+    if (!html.isEmpty()) html="<div style=\"font-family:Calibri,Arial,sans-serif;font-size:11pt\">"+html+"</div>";
 
     QString people;
     for (const auto &address:meeting.value("people").toStringList())
@@ -305,15 +325,24 @@ QByteArray Calendar::createRequest(const QVariantMap &meeting)
     const auto context=zone.isEmpty() ? QString()
         : "<t:TimeZoneContext><t:TimeZoneDefinition Id=\""+zone.toHtmlEscaped()+"\"/></t:TimeZoneContext>";
 
+    const int reminder=meeting.value("reminder",15).toInt();
+    const auto shown=text("show");
+    const auto status=shown=="free"?QStringLiteral("Free"):shown=="tentative"?QStringLiteral("Tentative"):shown=="oof"?QStringLiteral("OOF"):QStringLiteral("Busy");
+    const auto start=QDateTime::fromSecsSinceEpoch(meeting.value("start").toLongLong());
+    auto series=recurrence(text("repeat"),(zone.isEmpty()?start.toUTC():start).date(),QDate::fromString(text("until"),Qt::ISODate));
+    // A series keeps its hour when the clocks change, so Exchange must know whose clocks.
+    if (!series.isEmpty() && !zone.isEmpty())
+        series+=QStringLiteral("<t:StartTimeZone Id=\"%1\"/><t:EndTimeZone Id=\"%1\"/>").arg(zone.toHtmlEscaped());
+
     // One arg() for all: the words of the user may have a "%1" of their own. The order is that of the schema.
-    const auto item=QStringLiteral("<t:CalendarItem><t:Subject>%1</t:Subject><t:Body BodyType=\"HTML\">%2</t:Body>"
-        "<t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>%3"
-        "<t:Start>%4</t:Start><t:End>%5</t:End><t:LegacyFreeBusyStatus>Busy</t:LegacyFreeBusyStatus>"
-        "<t:Location>%6</t:Location>%7%8</t:CalendarItem>")
-        .arg(text("title").toHtmlEscaped(),html.toHtmlEscaped(),
-             link.isEmpty()?QString():property("OnlineMeetingExternalLink",link)+property("OnlineMeetingConfLink","conf:"+text("conference")),
-             time("start"),time("end"),(place.isEmpty() && !link.isEmpty()?title:place).toHtmlEscaped(),
-             !invite?QString():QStringLiteral("<t:IsResponseRequested>%1</t:IsResponseRequested>").arg(meeting.value("wanted",true).toBool()?"true":"false"),people);
+    const auto item=QStringLiteral("<t:CalendarItem><t:Subject>%1<t:Body BodyType=\"HTML\">%2</t:Body>"
+        "%3<t:Start>%4</t:Start><t:End>%5</t:End>%6<t:Location>%7</t:Location>%8%9</t:CalendarItem>")
+        .arg(text("title").toHtmlEscaped()+"</t:Subject>"+(meeting.value("private").toBool()?"<t:Sensitivity>Private</t:Sensitivity>":""),html.toHtmlEscaped(),
+             (reminder<0?QStringLiteral("<t:ReminderIsSet>false</t:ReminderIsSet>")
+                 :QStringLiteral("<t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>%1</t:ReminderMinutesBeforeStart>").arg(reminder))
+             +(link.isEmpty()?QString():property("OnlineMeetingExternalLink",link)+property("OnlineMeetingConfLink","conf:"+text("conference"))),
+             time("start"),time("end"),"<t:LegacyFreeBusyStatus>"+status+"</t:LegacyFreeBusyStatus>",(place.isEmpty() && !link.isEmpty()?title:place).toHtmlEscaped(),
+             !invite?QString():QStringLiteral("<t:IsResponseRequested>%1</t:IsResponseRequested>").arg(meeting.value("wanted",true).toBool()?"true":"false"),people+series);
     return QStringLiteral(R"xml(<?xml version="1.0" encoding="utf-8"?>
       <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
           xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"
@@ -324,6 +353,64 @@ QByteArray Calendar::createRequest(const QVariantMap &meeting)
           <m:Items>%3</m:Items>
         </m:CreateItem></s:Body>
       </s:Envelope>)xml").arg(context,invite?QStringLiteral("SendToAllAndSaveCopy"):QStringLiteral("SendToNone"),item).toUtf8();
+}
+
+QByteArray Calendar::availabilityRequest(const QStringList &people,qint64 from,qint64 to)
+{
+    // The times are in UTC, there and back.
+    const auto time=[](qint64 value) { return QDateTime::fromSecsSinceEpoch(value).toUTC().toString("yyyy-MM-dd'T'HH:mm:ss"); };
+    const auto rule=QStringLiteral("<t:Bias>0</t:Bias><t:Time>00:00:00</t:Time><t:DayOrder>0</t:DayOrder><t:Month>0</t:Month><t:DayOfWeek>Sunday</t:DayOfWeek>");
+    QString list;
+    for (const auto &address:people)
+        list+="<t:MailboxData><t:Email><t:Address>"+address.toHtmlEscaped()+"</t:Address></t:Email>"
+              "<t:AttendeeType>Required</t:AttendeeType><t:ExcludeConflicts>false</t:ExcludeConflicts></t:MailboxData>";
+    return envelope("<m:GetUserAvailabilityRequest><t:TimeZone><t:Bias>0</t:Bias><t:StandardTime>"+rule+"</t:StandardTime><t:DaylightTime>"+rule
+        +"</t:DaylightTime></t:TimeZone><m:MailboxDataArray>"+list+"</m:MailboxDataArray><t:FreeBusyViewOptions><t:TimeWindow><t:StartTime>"
+        +time(from)+"</t:StartTime><t:EndTime>"+time(to)+"</t:EndTime></t:TimeWindow>"
+        "<t:MergedFreeBusyIntervalInMinutes>15</t:MergedFreeBusyIntervalInMinutes><t:RequestedView>FreeBusyMerged</t:RequestedView>"
+        "</t:FreeBusyViewOptions></m:GetUserAvailabilityRequest>");
+}
+
+QVariantList Calendar::parseAvailability(const QByteArray &body,qint64 from)
+{
+    QXmlStreamReader xml(body);
+    QVariantList rows,busy;
+    QVariantMap slot;
+    QString code,view,merged;
+    const auto time=[](const QString &text) {
+        auto value=QDateTime::fromString(text,Qt::ISODate);
+        if (value.timeSpec()==Qt::LocalTime) value=QDateTime(value.date(),value.time(),QTimeZone::utc());
+        return value.isValid()?value.toSecsSinceEpoch():0;
+    };
+    while (!xml.atEnd()) {
+        xml.readNext();
+        const auto tag=xml.name().toString();
+        if (xml.isEndElement() && tag=="CalendarEvent") {
+            const auto kind=slot.value("kind").toString();
+            if (kind=="tentative" || kind=="busy" || kind=="oof") busy.append(slot);
+        }
+        if (xml.isEndElement() && tag=="FreeBusyResponse") {
+            // Of people elsewhere there may be only a digit for every quarter of an hour.
+            if (view=="MergedOnly") for (int i=0;i<merged.size();++i) {
+                const auto digit=merged[i];
+                const auto kind=digit=='1'?"tentative":digit=='2'?"busy":digit=='3'?"oof":nullptr;
+                if (kind) busy.append(QVariantMap{{"start",from+i*900},{"end",from+(i+1)*900},{"kind",kind}});
+            }
+            const bool nothing=view.isEmpty() || view=="None" || (view=="MergedOnly" && merged.count('4')==merged.size());
+            const bool known=code=="NoError" && !nothing;
+            rows.append(QVariantMap{{"state",known?"known":"unknown"},{"slots",known?busy:QVariantList()}});
+        }
+        if (!xml.isStartElement()) continue;
+        if (tag=="FreeBusyResponse") { busy.clear(); code.clear(); view.clear(); merged.clear(); }
+        else if (tag=="ResponseCode") code=xml.readElementText();
+        else if (tag=="FreeBusyViewType") view=xml.readElementText();
+        else if (tag=="MergedFreeBusy") merged=xml.readElementText();
+        else if (tag=="CalendarEvent") slot.clear();
+        else if (tag=="StartTime" && !slot.contains("start")) slot["start"]=time(xml.readElementText());
+        else if (tag=="EndTime" && !slot.contains("end")) slot["end"]=time(xml.readElementText());
+        else if (tag=="BusyType") slot["kind"]=xml.readElementText().toLower();
+    }
+    return xml.hasError()?QVariantList():rows;
 }
 
 QByteArray Calendar::changeKeyRequest(const QString &id)

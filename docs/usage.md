@@ -108,7 +108,7 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   previous seven days. The EWS address must use HTTPS and match the SIP domain
   or a subdomain of it. Links in invitation text depend on the platform.
 - The bar on the left and the label in the list of meetings tell the kind of the entry: blue is a "Skype meeting",
-  purple a "Meeting" without a Skype link, orange a "Reminder", an entry with nobody invited. The time of a
+  purple a "Meeting" without a Skype link, orange "Personal", an entry with nobody invited. The time of a
   meeting in progress is green. An outlined bar means that the invitation is not accepted: a reply
   is requested, tentative or declined. The ↻ icon marks a meeting of a series.
 - The card of a meeting answers its invitation: "Accept", "Tentative" or "Decline" with a comment. Exchange
@@ -119,11 +119,15 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - "Start a meeting" in the Meetings tab opens a new Skype meeting at once, with or without audio.
   Invite people with the "Add a participant" button in its header or by its link. It does not
   appear in the calendar.
-- "Schedule" in the Meetings tab makes a meeting for later: the subject, the day and time, the place, the people
-  and a description. With "Skype meeting" on, BizLink creates one on the server and puts its link in your Exchange
+- "Schedule" in the Meetings tab makes a meeting for later: the subject, the day and time, the place, the people,
+  the repetition with its last day, the reminder, how the time is shown to others, and a description with formatting (fonts,
+  colours, lists; pictures cannot be put in). With "Skype meeting" on, BizLink creates one on the server and puts its link in your Exchange
   calendar; without it the meeting is an ordinary one. Naming a place turns it off, and you can turn it on again.
+  "Mark as private" gives the entry the private mark of Exchange: those who can see your calendar usually see only that the time is taken.
   "Ask for a reply to the invitation" tells the people that an answer is expected; Exchange cannot make them answer.
-  Exchange sends the invitations, the calendar reminds 15 minutes before. The link lets in people with an account
+  Exchange tells whether the people added are free: the dot at the name is green, orange (tentative), red (busy) or purple (out of office),
+  and their busy time is in its tooltip. A click on the name opens their day: a click on a free hour there moves the meeting to it, the arrows change the day. Grey means that Exchange gave no data. For a repeated meeting only the first day is checked.
+  Exchange sends the invitations. The link lets in people with an account
   in your or a partner organization, not guests without one. To move or cancel the meeting use Outlook or the web mail. When BizLink says that Exchange
   did not confirm the meeting, look in the calendar first: a second try could invite everybody twice.
 - "Participants and actions" in the header of a meeting and on the call bar lists who is there and

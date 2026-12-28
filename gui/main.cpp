@@ -23,6 +23,7 @@
 #include <QJsonObject>
 #include "CallSounds.h"
 #include "VideoSurface.h"
+#include "RichText.h"
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
 #include "EmojiFont.h"
@@ -128,6 +129,7 @@ int main(int argc, char **argv)
     QObject::connect(&client,&Client::soundRequested,&app,[&](QString kind,QString id){ callSounds.preview(kind,id); });
     qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
     qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+    qmlRegisterType<RichText>("BizLink",1,0,"RichText");
     Updates updates; // outlives the QML engine that uses it
     Dictation dictation;
     QQmlApplicationEngine engine;

@@ -272,7 +272,7 @@ ApplicationWindow {
     function meetingKind(m) {
         const kind=m.link?[qsTr("Skype meeting"),"skype",win.blue]
             :m.isMeeting?[qsTr("Meeting"),"team",dark?"#c58af9":"#8e44c9"]
-            :[qsTr("Reminder"),"clock",dark?"#ffb340":"#b86a00"]   // nobody is invited
+            :[qsTr("Personal"),"clock",dark?"#ffb340":"#b86a00"]   // nobody is invited
         return m.cancelled?[kind[0],kind[1],win.muted]:kind
     }
     // My answer to an invitation, while it is not a plain yes.

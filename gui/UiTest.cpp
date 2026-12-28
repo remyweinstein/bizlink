@@ -4,6 +4,7 @@
 #include "LinkPass.h"
 #include "LinkScheme.h"
 #include "VideoSurface.h"
+#include "RichText.h"
 #include "ThreadModel.h"
 #include "GlyphImageProvider.h"
 #include "EmojiFont.h"
@@ -359,6 +360,7 @@ private Q_SLOTS:
         QCoreApplication::setOrganizationName("BizLinkLanguageTest");
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
         qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        qmlRegisterType<RichText>("BizLink",1,0,"RichText");
         const QMap<QString,QString> demo{{"en","BizLink · Demo"},{"de","BizLink · Demo"},{"es","BizLink · Demo"},{"fr","BizLink · Démo"},{"pt_BR","BizLink · Demonstração"},{"ru","BizLink · Демо"},{"zh_CN","BizLink · 演示"}};
         for (const auto &language:Languages::available()) {
             qputenv("BIZLINK_LANGUAGE",language.toUtf8());
@@ -2276,7 +2278,7 @@ private Q_SLOTS:
     void plannedMeeting()
     {
         const QStringList people{"anna@example.org","m&m@example.org"};
-        QVariantMap meeting{{"title","План %1 & <бюджет>"},{"start",1767261600},{"end",1767263400},{"text","Раз\n<b>два</b> %2"},
+        QVariantMap meeting{{"title","План %1 & <бюджет>"},{"start",1767261600},{"end",1767263400},{"html","<div>Раз<br>&lt;b&gt;два&lt;/b&gt; %2</div>"},
             {"link","https://meet.example.org/test/AB?x=1&y=2"},{"conference","sip:test@example.org;gruu;opaque=app:conf:focus:id:AB"},{"people",people}};
         // What Exchange reads: the element names in their order, and the texts of the last one of each name.
         const auto read=[](const QByteArray &body,QStringList &order,QMap<QString,QStringList> &texts) {
@@ -2332,12 +2334,44 @@ private Q_SLOTS:
             QVERIFY(!order.contains("ExtendedProperty"));
             QCOMPARE(texts["Location"],QStringList{"Переговорная"});
             QCOMPARE(texts["ReminderIsSet"],QStringList{"true"});
-            QCOMPARE(texts["Body"],QStringList{"<p>Раз<br>&lt;b&gt;два&lt;/b&gt; %2</p>"});
-            plain.remove("location"); plain.remove("text");
+            QCOMPARE(texts["Body"],QStringList{"<div style=\"font-family:Calibri,Arial,sans-serif;font-size:11pt\"><div>Раз<br>&lt;b&gt;два&lt;/b&gt; %2</div></div>"});
+            QCOMPARE(texts["ReminderMinutesBeforeStart"],QStringList{"15"});
+            QCOMPARE(texts["LegacyFreeBusyStatus"],QStringList{"Busy"});
+            QVERIFY(!order.contains("Sensitivity"));
+            plain["reminder"]=-1; plain["show"]="oof"; plain["private"]=true;
+            order.clear(); texts.clear();
+            QVERIFY(read(Calendar::createRequest(plain),order,texts));
+            QCOMPARE(texts["ReminderIsSet"],QStringList{"false"});
+            QVERIFY(!order.contains("ReminderMinutesBeforeStart") && !order.contains("Recurrence"));
+            QCOMPARE(texts["Sensitivity"],QStringList{"Private"});
+            QCOMPARE(order.mid(0,3),(QStringList{"Subject","Sensitivity","Body"}));
+            QCOMPARE(texts["LegacyFreeBusyStatus"],QStringList{"OOF"});
+            plain.remove("location"); plain.remove("html");
             order.clear(); texts.clear();
             QVERIFY(read(Calendar::createRequest(plain),order,texts));
             QCOMPARE(texts["Location"],QStringList{""});
             QCOMPARE(texts["Body"],QStringList{""});
+        }
+
+        {
+            // A series: after the people, with its last day and the clocks it goes by.
+            auto series=meeting;
+            series["people"]=people; series["until"]="2026-03-31";
+            const auto noon=QDateTime(QDate(2026,1,1),QTime(12,0));   // a Thursday
+            series["start"]=noon.toSecsSinceEpoch(); series["end"]=noon.toSecsSinceEpoch()+1800;
+            for (const auto &[repeat,pattern]:{std::pair<QString,QByteArray>{"daily","<t:DailyRecurrence><t:Interval>1</t:Interval></t:DailyRecurrence>"},
+                    {"workdays","<t:DaysOfWeek>Monday Tuesday Wednesday Thursday Friday</t:DaysOfWeek>"},{"weekly","<t:Interval>1</t:Interval><t:DaysOfWeek>Thursday</t:DaysOfWeek>"},
+                    {"fortnightly","<t:Interval>2</t:Interval><t:DaysOfWeek>Thursday</t:DaysOfWeek>"},{"monthly","<t:DayOfMonth>1</t:DayOfMonth></t:AbsoluteMonthlyRecurrence>"},
+                    {"yearly","<t:DayOfMonth>1</t:DayOfMonth><t:Month>January</t:Month>"}}) {
+                series["repeat"]=repeat;
+                const auto body=Calendar::createRequest(series);
+                QVERIFY2(body.contains(pattern),body.constData());
+                QVERIFY(body.contains("<t:EndDateRecurrence><t:StartDate>2026-01-01</t:StartDate><t:EndDate>2026-03-31</t:EndDate></t:EndDateRecurrence></t:Recurrence>"));
+                QVERIFY(body.indexOf("</t:RequiredAttendees>")<body.indexOf("<t:Recurrence>"));
+                QXmlStreamReader xml(body);
+                while (!xml.atEnd()) xml.readNext();
+                QVERIFY(!xml.hasError());
+            }
         }
 
         QString error;
@@ -2385,6 +2419,107 @@ private Q_SLOTS:
         QCOMPARE(client.plan["state"].toString(),QString("failed"));
         QVERIFY(client.plan["error"].toString().contains('\n'));
         client.mode="login";
+    }
+
+    void peopleAvailability()
+    {
+        const qint64 day=1767225600;   // 2026-01-01T00:00:00Z
+        const auto body=Calendar::availabilityRequest({"a&b@example.org","c@example.org"},day,day+86400);
+        QVERIFY(body.contains("<t:Address>a&amp;b@example.org</t:Address>"));
+        QVERIFY(body.contains("<t:StartTime>2026-01-01T00:00:00</t:StartTime><t:EndTime>2026-01-02T00:00:00</t:EndTime>"));
+        const QByteArray ok="<ResponseMessage><ResponseCode>NoError</ResponseCode></ResponseMessage>";
+        const QByteArray answer="<R><FreeBusyResponse>"+ok+"<FreeBusyView><FreeBusyViewType>FreeBusyMerged</FreeBusyViewType><MergedFreeBusy>0022</MergedFreeBusy><CalendarEventArray>"
+            "<CalendarEvent><StartTime>2026-01-01T10:00:00</StartTime><EndTime>2026-01-01T11:00:00</EndTime><BusyType>Busy</BusyType></CalendarEvent>"
+            "<CalendarEvent><StartTime>2026-01-01T12:00:00</StartTime><EndTime>2026-01-01T13:00:00</EndTime><BusyType>Free</BusyType></CalendarEvent>"
+            "</CalendarEventArray><WorkingHours><TimeZone><StandardTime><Time>00:00:00</Time></StandardTime></TimeZone></WorkingHours></FreeBusyView></FreeBusyResponse>"
+            "<FreeBusyResponse><ResponseMessage><ResponseCode>ErrorMailRecipientNotFound</ResponseCode></ResponseMessage><FreeBusyView><FreeBusyViewType>None</FreeBusyViewType></FreeBusyView></FreeBusyResponse>"
+            "<FreeBusyResponse>"+ok+"<FreeBusyView><FreeBusyViewType>MergedOnly</FreeBusyViewType><MergedFreeBusy>0130</MergedFreeBusy></FreeBusyView></FreeBusyResponse></R>";
+        const auto rows=Calendar::parseAvailability(answer,day);
+        QCOMPARE(rows.size(),3);
+        QCOMPARE(rows[0].toMap()["state"].toString(),QString("known"));
+        QCOMPARE(rows[0].toMap()["slots"].toList(),(QVariantList{QVariantMap{{"start",day+36000},{"end",day+39600},{"kind","busy"}}}));
+        QCOMPARE(rows[1].toMap()["state"].toString(),QString("unknown"));
+        QCOMPARE(rows[2].toMap()["slots"].toList(),(QVariantList{QVariantMap{{"start",day+900},{"end",day+1800},{"kind","tentative"}},
+            QVariantMap{{"start",day+1800},{"end",day+2700},{"kind","oof"}}}));
+        QVERIFY(Calendar::parseAvailability("<broken",day).isEmpty());
+
+        Client client;
+        const auto done=qScopeGuard([&]{ client.exchangeAnswers.clear(); client.mode="login"; });
+        client.mode="online"; client.ews="https://127.0.0.1:1/";
+        const auto state=[&](const char *who) { return client.availability.value(who).toMap()["state"].toString(); };
+        client.checkPeople({"a","b","c"},day,day+86400);
+        QCOMPARE(state("a"),QString("checking"));
+        client.checkPeople({"a","b","c","d"},day,day+86400);   // only the new one is asked about
+        QCOMPARE(client.exchangeAnswers.size(),2);
+        client.exchangeAnswered(client.exchangeAnswers.firstKey(),answer);
+        QCOMPARE(state("a"),QString("known")); QCOMPARE(state("b"),QString("unknown")); QCOMPARE(state("d"),QString("checking"));
+        client.exchangeAnswered(client.exchangeAnswers.firstKey(),{},"Exchange · timeout");
+        QCOMPARE(state("d"),QString("unknown"));
+        // An answer about another day comes too late.
+        client.checkPeople({"a"},day,day+86400*2);
+        client.checkPeople({"a","b","c"},day+86400,day+86400*2);
+        client.exchangeAnswered(client.exchangeAnswers.firstKey(),answer);
+        QCOMPARE(state("a"),client.exchangeAnswers.isEmpty()?QString("known"):QString("checking"));
+        client.checkPeople({},0,0);
+        QVERIFY(client.availability.isEmpty());
+    }
+
+    void richText()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData("import QtQuick\nTextEdit { textFormat:TextEdit.RichText }",{});
+        const std::unique_ptr<QObject> edit(component.create());
+        QVERIFY(edit);
+        RichText rich;
+        rich.setDocument(edit->property("textDocument").value<QQuickTextDocument*>());
+        auto text=rich.document()->textDocument();
+        const auto select=[&](int from,int to) {
+            rich.setProperty("selectionStart",from); rich.setProperty("selectionEnd",to); rich.setProperty("cursor",to);
+        };
+        const auto type=[&](const QString &words) {
+            QTextCursor cursor(text);
+            cursor.movePosition(QTextCursor::End);
+            cursor.insertText(words);
+            const int end=text->characterCount()-1;
+            select(end,end);
+        };
+        QCOMPARE(rich.html(),QString());
+        type("Раз <b> &  два");
+        QCOMPARE(rich.html(),QString("<div>Раз &lt;b&gt; &amp;\u00a0 два</div>"));
+        select(0,3); rich.toggle("bold"); rich.put("color","#e03131");
+        QVERIFY(rich.state()["bold"].toBool());
+        QVERIFY(rich.html().startsWith("<div><span style=\"color:#e03131;\"><b>Раз</b></span> &lt;b&gt;"));
+        rich.put("color",""); rich.toggle("bold"); rich.put("size",17);
+        QVERIFY(rich.html().startsWith("<div><span style=\"font-size:14pt;\">Раз</span> &lt;"));
+        text->clear(); select(0,0);
+        // With nothing selected: for what is typed next.
+        type("a");
+        rich.toggle("italic");
+        QVERIFY(rich.state()["italic"].toBool());
+        type("b"); type("c");
+        QCOMPARE(rich.html(),QString("<div>a<i>b</i><i>c</i></div>").replace("</i><i>",""));
+        rich.toggle("italic"); type("d");
+        QCOMPARE(rich.html(),QString("<div>a<i>bc</i>d</div>"));
+        // Lists, one inside another.
+        text->clear(); select(0,0);
+        type("one\ntwo\nthree\nafter\n\n");
+        select(0,12); rich.toggle("numbers");
+        QCOMPARE(rich.html(),QString("<ol><li>one</li><li>two</li><li>three</li></ol><div>after</div>"));
+        select(5,5); rich.indent(1); rich.toggle("bullets");
+        QCOMPARE(rich.html(),QString("<ol><li>one<ul><li>two</li></ul></li><li>three</li></ol><div>after</div>"));
+        rich.indent(-1); rich.toggle("numbers");
+        QCOMPARE(rich.html(),QString("<ol><li>one</li><li>two</li><li>three</li></ol><div>after</div>"));
+        select(0,12); rich.toggle("numbers");
+        QCOMPARE(rich.html(),QString("<div>one</div><div>two</div><div>three</div><div>after</div>"));
+        select(0,0); rich.indent(1);
+        QVERIFY(rich.html().startsWith("<div style=\"margin-left:40px\">one</div>"));
+        // Nothing of a page but the words and their look.
+        QTextDocument page;
+        page.setHtml("<style>p{color:red}</style><script>x()</script><p>Text <img src='https://example.org/spy.png'><a href='javascript:x()'>bad</a> <a href=\"https://example.org/?a=1&amp;b=2\">good</a></p>");
+        const auto clean=RichText::clean(page,false);
+        QVERIFY(!clean.contains("img") && !clean.contains("script") && !clean.contains("spy"));
+        QVERIFY2(clean.contains("<a href=\"https://example.org/?a=1&amp;b=2\">good</a>"),qPrintable(clean));
     }
 
     void meetingAnswer()
@@ -2969,6 +3104,7 @@ private Q_SLOTS:
 
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
         qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        qmlRegisterType<RichText>("BizLink",1,0,"RichText");
         QQmlApplicationEngine engine;
         engine.addImageProvider("glyphs", new GlyphImageProvider);
         engine.rootContext()->setContextProperty("biz", &client);
@@ -3152,6 +3288,7 @@ private Q_SLOTS:
         client.setting("look","light");
         qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
         qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        qmlRegisterType<RichText>("BizLink",1,0,"RichText");
         Updates updates; // outlives the QML engine that uses it
         Dictation dictation;
         QQmlApplicationEngine engine;
@@ -3509,7 +3646,7 @@ private Q_SLOTS:
             }
             Q_EMIT client.peopleChanged();
             QTRY_VERIFY(item("meetingKind2") && item("meetingKind2")->isVisible());
-            QCOMPARE(kind(2),QString("Уведомление"));
+            QCOMPARE(kind(2),QString("Личное"));
             QVERIFY(bar(0)!=bar(1) && bar(1)!=bar(2) && bar(0)!=bar(2));
             QTRY_VERIFY(item("meetingKind6") && item("meetingKind6")->isVisible());
             QCOMPARE(kind(3),QString("Собрание"));
@@ -3587,7 +3724,75 @@ private Q_SLOTS:
             QTest::keyClick(window,Qt::Key_Return);
             QTRY_VERIFY(item("planPerson0"));
             QTest::qWait(200);
+            // The time of the person is looked up: free then, busy at one o'clock.
+            const auto times=[&]{ return item("planTimes")->property("text").toString(); };
+            QTRY_COMPARE(times(),QString("В это время все свободны"));
             capture("plan-meeting");
+            item("planEnd")->setProperty("text","13:30");
+            QTRY_VERIFY(times().startsWith("Заняты в это время: Ирина"));
+            capture("plan-busy");
+            item("planEnd")->setProperty("text","11:15");
+            // The day of the person: a click on another hour moves the meeting there.
+            click(item("planPerson0"));
+            QTRY_VERIFY(item("scheduleMeeting") && item("scheduleMeeting")->isVisible());
+            QTest::qWait(200);
+            const auto hour=[&](int minutes) {
+                QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,item("scheduleHours")->mapToScene(QPointF(120,(minutes+10)*44/60.)).toPoint());
+            };
+            hour(12*60+30);
+            QCOMPARE(item("planStart")->property("text").toString(),QString("12:30"));
+            QCOMPARE(item("planEnd")->property("text").toString(),QString("13:45"));
+            QTRY_VERIFY(times().startsWith("Заняты в это время: Ирина"));
+            capture("plan-schedule");
+            const auto dayText=item("planDay")->property("text").toString();
+            click(item("scheduleAfter"));
+            QVERIFY(item("planDay")->property("text").toString()!=dayText);
+            QTRY_VERIFY(times().startsWith("Заняты в это время: Ирина"));   // asked anew
+            click(item("scheduleBefore"));
+            QCOMPARE(item("planDay")->property("text").toString(),dayText);
+            hour(10*60);
+            QCOMPARE(item("planEnd")->property("text").toString(),QString("11:15"));
+            QTRY_COMPARE(times(),QString("В это время все свободны"));
+            click(item("scheduleClose"));
+            QTest::qWait(250);
+            const auto choose=[&](const char *box,int row) {
+                QVERIFY(QMetaObject::invokeMethod(item(box),"activated",Q_ARG(int,row)));
+            };
+            QVERIFY(!item("planPrivate")->property("checked").toBool());
+            click(item("planPrivate"));
+            QVERIFY(item("planPrivate")->property("checked").toBool());
+            choose("planRepeat",3); choose("planReminder",5); choose("planShown",1);
+            QTRY_VERIFY(item("planUntil")->isVisible());
+            QCOMPARE(item("planReminder")->property("displayText").toString(),QString("30 мин"));
+            QCOMPARE(item("planShown")->property("displayText").toString(),QString("Под вопросом"));
+            // Formatted as it is typed.
+            item("planText")->forceActiveFocus();
+            click(item("richBold"));
+            QVERIFY(item("planText")->hasActiveFocus());
+            for (const char c:{'H','i'}) QTest::keyClick(window,c);
+            click(item("richBold"));
+            QTest::keyClick(window,'!');
+            QTest::keyClick(window,Qt::Key_Return);
+            click(item("richBullets"));
+            for (const char c:{'o','n','e'}) QTest::keyClick(window,c);
+            QTest::keyClick(window,Qt::Key_Return);
+            for (const char c:{'t','w','o'}) QTest::keyClick(window,c);
+            QTest::keyClick(window,Qt::Key_Return);
+            QTest::keyClick(window,Qt::Key_Return);   // out of the list
+            QTest::keyClick(window,'z');
+            {
+                const auto document=item("planText")->property("textDocument").value<QQuickTextDocument*>();
+                QCOMPARE(RichText::clean(*document->textDocument(),true).toLower(),QString("<div><b>hi</b>!</div><ul><li>one</li><li>two</li></ul><div>z</div>"));
+            }
+            capture("plan-rich");
+            client.setting("look","dark");
+            capture("plan-dark");
+            client.setting("look","light");
+            click(item("richSize")); capture("plan-sizes"); click(item("richSize"));
+            click(item("richColor")); capture("plan-colors"); click(item("richColor"));
+            click(item("planRepeat")); capture("plan-repeat"); click(item("planRepeat"));
+            window->resize(760,560); capture("plan-small"); window->resize(1348,848);
+            QTest::qWait(200);
             QVERIFY(item("planWanted")->isVisible() && item("planWanted")->property("checked").toBool());
             click(item("planWanted"));
             QVERIFY(!item("planWanted")->property("checked").toBool());
@@ -3615,6 +3820,8 @@ private Q_SLOTS:
             QVERIFY(row["link"].toString().isEmpty() && !item("planCopy")->isVisible());
             QCOMPARE(QDateTime::fromSecsSinceEpoch(row["start"].toLongLong()),QDateTime(day,QTime(10,0)));
             QCOMPARE(row["end"].toLongLong()-row["start"].toLongLong(),75*60);
+            QCOMPARE(row["reminder"].toInt(),30);
+            QVERIFY(row["recurring"].toBool());
             click(item("planClose"));
             QTest::qWait(200);
             QVERIFY(client.plan.isEmpty());

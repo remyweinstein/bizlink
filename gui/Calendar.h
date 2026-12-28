@@ -16,9 +16,15 @@ QList<QByteArray> parseAttachments(const QByteArray &body);
 QVariantList parse(const QByteArray &body,QString &error);
 QString conferenceKey(QString link);
 QString conferenceTitle(QString title);
-// A new meeting ("title", "start", "end", "location", "text", "people": addresses; "wanted": whether they are asked for a reply), with a Skype conference
-// if it has "link", the web address, and "conference", the uri. Exchange sends the invitations.
+// A new meeting: "title", "start", "end", "location", "html" (its text), "people" (addresses), "wanted" (whether they are asked
+// for a reply); "private" (others see only the time); "reminder" (minutes before, -1 for none), "show" (free, tentative, busy, oof); "repeat" (daily, workdays, weekly,
+// fortnightly, monthly, yearly) with "until", the last day as yyyy-MM-dd. With a Skype conference if it has "link", the web address,
+// and "conference", the uri. Exchange sends the invitations.
 QByteArray createRequest(const QVariantMap &meeting);
+// When people are busy between two moments (Unix time). For each address, in the same order: "state" (known, unknown)
+// and "slots" with "start", "end" and "kind" (tentative, busy, oof).
+QByteArray availabilityRequest(const QStringList &people,qint64 from,qint64 to);
+QVariantList parseAvailability(const QByteArray &body,qint64 from);
 // My answer to an invitation, "accept", "tentative" or "decline", with a comment for the organizer.
 // It names the version of the meeting, which is asked for first.
 QByteArray changeKeyRequest(const QString &id);
