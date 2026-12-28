@@ -74,6 +74,13 @@ void sipe_digest_hmac_sha1(const guchar *key, gsize key_length,
 	HMAC(EVP_sha1(), key, key_length, data, data_length, digest, NULL);
 }
 
+void sipe_digest_hmac_sha256(const guchar *key, gsize key_length,
+			     const guchar *data, gsize data_length,
+			     guchar *digest)
+{
+	HMAC(EVP_sha256(), key, key_length, data, data_length, digest, NULL);
+}
+
 /* Stream HMAC(SHA1) digest for file transfer */
 gpointer sipe_digest_ft_start(const guchar *sha1_digest)
 {
@@ -159,6 +166,32 @@ void sipe_digest_sha1_end(gpointer context, guchar *digest)
 }
 
 void sipe_digest_sha1_destroy(gpointer context)
+{
+	g_free(context);
+}
+
+gpointer sipe_digest_sha256_start(void)
+{
+	SHA256_CTX *ctx = g_malloc(sizeof(SHA256_CTX));
+	SHA256_Init(ctx);
+	return(ctx);
+}
+
+void sipe_digest_sha256_update(gpointer context, const guchar *data, gsize length)
+{
+	SHA256_Update(context, data, length);
+}
+
+void sipe_digest_sha256_end(gpointer context, guchar *digest)
+{
+	/* save context to ensure this function can be called multiple times */
+	SHA256_CTX *orig_ctx = context;
+	SHA256_CTX saved_ctx = *orig_ctx;
+	SHA256_Final(digest, orig_ctx);
+	*orig_ctx = saved_ctx;
+}
+
+void sipe_digest_sha256_destroy(gpointer context)
 {
 	g_free(context);
 }

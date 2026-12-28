@@ -79,6 +79,23 @@ if(BUILD_TESTING)
     add_test(NAME credentials COMMAND CredentialsTest)
     set_tests_properties(credentials PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
 
+    # The handshake inside SIP, with OpenSSL as the server.
+    pkg_check_modules(SSL REQUIRED IMPORTED_TARGET libssl)
+    add_executable(TlsDskTest portable/tls-dsk-test.c)
+    target_include_directories(TlsDskTest PRIVATE Sources/CSipe/config Sources/CSipe/backend
+        vendor/sipe/src/api vendor/sipe/src/core)
+    target_link_libraries(TlsDskTest PRIVATE bizlink_core PkgConfig::SSL)
+    add_test(NAME tls-dsk COMMAND TlsDskTest)
+    set_tests_properties(tls-dsk PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
+
+    # Skipped where GIO has no TLS module.
+    add_executable(ConnectTimeoutTest portable/connect-timeout-test.c)
+    target_include_directories(ConnectTimeoutTest PRIVATE Sources/CSipe/config Sources/CSipe/backend
+        vendor/sipe/src/api vendor/sipe/src/core)
+    target_link_libraries(ConnectTimeoutTest PRIVATE bizlink_core)
+    add_test(NAME connect-timeout COMMAND ConnectTimeoutTest)
+    set_tests_properties(connect-timeout PROPERTIES TIMEOUT 20 SKIP_RETURN_CODE 77 ENVIRONMENT "G_DEBUG=fatal-criticals")
+
     # Includes sipe-buddy.c, which is then not taken from the library.
     add_executable(ContactNameTest portable/contact-name-test.c portable/contact-name-answer.c)
     target_include_directories(ContactNameTest PRIVATE Sources/CSipe/config Sources/CSipe/backend
@@ -117,7 +134,7 @@ if(BUILD_TESTING)
     add_test(NAME privacy COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_privacy.py $<TARGET_FILE:sfb-smoke>)
     set_tests_properties(privacy PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
-    foreach(scenario IN ITEMS bye typing reopened order late replaced crossed crossed-text refused silent important)
+    foreach(scenario IN ITEMS bye typing reopened order late replaced crossed crossed-text refused forbidden partner silent important)
         add_test(NAME fate-${scenario} COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_message_fate.py $<TARGET_FILE:sfb-smoke> ${scenario})
         set_tests_properties(fate-${scenario} PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")

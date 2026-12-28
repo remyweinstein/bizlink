@@ -75,8 +75,17 @@ void sipe_user_present_message_undelivered(struct sipe_core_private *sipe_privat
 	 * repeated (it is still in the chat, right above). */
 	const char *label;
 	gchar *text;
+	const gchar *address = session->with ? session->with : who;
+	const gchar *domain = address ? strchr(address, '@') : NULL;
+	gboolean elsewhere = domain && !sipe_strcase_equal(domain + 1, SIPE_CORE_PUBLIC->sip_domain);
 	if (sip_error == 606 && sip_warning == 309) { /* Message contents not allowed by policy */
 		label = "The message was not delivered: it contains a link or other content blocked by the administrator";
+	} else if (sip_error == 403) {
+		label = "The message for %s was not delivered: the server does not allow messages to this person";
+	} else if (sip_error == 404) {
+		label = "The message for %s was not delivered: the server does not know this person";
+	} else if (elsewhere && (sip_error == 502 || sip_error == 503 || sip_error == 504)) {
+		label = "The message for %s was not delivered: the server has no connection with the person's organization";
 	} else if (sip_error == 500 || sip_error == 503 || sip_error == 504 || sip_error == 603) {
 		label = "The message for %s was not delivered: the service is unavailable";
 	} else if (sip_error == 486) { /* Busy Here */

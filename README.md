@@ -100,7 +100,7 @@ Checked in December 2026.
 | Licence | GPLv2+, open source | Proprietary | GPLv2+, open source |
 | Support | New versions in [Releases](../../releases) | 2016 and 2019 clients [ended on 14 October 2025](https://techcommunity.microsoft.com/blog/skype_for_business_blog/support-for-skype-for-business-server-2015-and-skype-for-business-server-2019-en/4460729); the [Mac client](https://www.microsoft.com/en-us/download/details.aspx?id=54108) was updated in August 2026 | Latest version, [1.25.0](https://sipe.sourceforge.io/), is from October 2019 |
 
-Choose the official client if you need sign-in through a browser (ADFS, MFA) or vendor support.
+Choose the official client if you need vendor support.
 Choose Pidgin if you want several chat networks in one window.
 
 ## FAQ
@@ -137,8 +137,8 @@ With Kerberos, yes: choose it under "Advanced" → "Authentication", and BizLink
 in with the domain account of the computer, without a password. The computer needs a
 Kerberos ticket and access to a domain controller, so outside the office a VPN is
 usually needed. This was checked with a test Kerberos server, not yet with a real
-Skype for Business Server. Sign-in through a browser (ADFS, Entra ID, MFA) is not
-supported. Otherwise BizLink uses a SIP address, a password and, if needed, a domain
+Skype for Business Server. Sign-in through a browser (ADFS, Entra ID, MFA)
+is the "Browser" method in the same place, new and [not yet checked with a real server](docs/usage.md). Otherwise BizLink uses a SIP address, a password and, if needed, a domain
 login (`DOMAIN\user`), with NTLM or TLS-DSK.
 
 ### Where are my password and messages stored?
@@ -156,7 +156,8 @@ Contacts, replies, calls and meetings are simulated on your computer.
 
 ## Known limitations
 
-- No sign-in through a browser (ADFS, Entra ID, MFA).
+- With the sign-in through a browser (ADFS, Entra ID, MFA) there is no Exchange calendar; on Windows and Linux
+  it needs an application ID from the administrator.
 - A screen that comes as video cannot be controlled. BizLink itself shares the whole screen, not a single window:
   as video (VbSS), and nobody can control it then, or over RDP, if you choose
   so or the other person's program declines the video.

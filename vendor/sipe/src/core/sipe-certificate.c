@@ -279,6 +279,9 @@ static void certprov_webticket(struct sipe_core_private *sipe_private,
 					    NULL);
 		}
 
+	} else if (sipe_private->sfb_http_auth_failed && failure_msg) {
+		/* SfbMac: said in full already, see sipe-webticket.c */
+		certificate_failure(sipe_private, "%s", failure_msg, NULL);
 	} else if (auth_uri) {
 		certificate_failure(sipe_private,
 				    _("Web ticket request to %s failed"),

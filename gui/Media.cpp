@@ -1,5 +1,7 @@
 // GPLv2+
 #include "Client.h"
+#include <QCryptographicHash>
+#include <QSettings>
 #include "Calendar.h"
 #include "FilePolicy.h"
 #ifdef Q_OS_WIN
@@ -67,6 +69,8 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("Wrong login or password"),
         QT_TR_NOOP("No valid Kerberos ticket. Sign in to the domain or get a ticket with kinit."),
         QT_TR_NOOP("The server did not accept the Kerberos sign-in"),
+        QT_TR_NOOP("The server did not accept the browser sign-in"),
+        QT_TR_NOOP("The server does not offer sign-in through a browser"),
         QT_TR_NOOP("This build has no Kerberos support"),
         // files
         QT_TR_NOOP("Could not open the file"),
@@ -107,6 +111,9 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("The message for %1 was not delivered: the person asked not to be disturbed"),
         QT_TR_NOOP("The message for %1 was not delivered: their program does not support such messages"),
         QT_TR_NOOP("The message for %1 was not delivered: the person is offline"),
+        QT_TR_NOOP("The message for %1 was not delivered: the server does not allow messages to this person"),
+        QT_TR_NOOP("The message for %1 was not delivered: the server does not know this person"),
+        QT_TR_NOOP("The message for %1 was not delivered: the server has no connection with the person's organization"),
         QT_TR_NOOP("No confirmation from the server. The message was not sent again."),
         // questions of the core
         QT_TR_NOOP("%1 wants to invite you to a conference call"),
@@ -206,7 +213,9 @@ void Client::demoExtras()
         auto t=QDate::currentDate().startOfDay().toSecsSinceEpoch()+(i?22*3600:0);
         meetings.append(QVariantMap{{"id",QString::number(i)},{"title",i?tr("Presentation review"):tr("Week planning")},
             {"organizer",tr("Anna Volkova")},{"start",t},{"end",t+(i?3600:86400)},{"allDay",!i},{"isMeeting",true},{"location",""},{"link",i?"":"https://meet.example.org/demo"}});
-        recentCalls.append(QVariantMap{{"uri",i?"ira@example.org":"anna@example.org"},{"start",now()-3600*(i+1)},{"kind",i?"missed":"outgoing"}});
+        QVariantMap call{{"uri",i?"ira@example.org":"anna@example.org"},{"start",now()-3600*(i+1)},{"kind",i?"missed":"outgoing"}};
+        if (!i) call["duration"]=325;
+        recentCalls.append(call);
     }
     recordLog(tr("Demo mode · no connection to the server"));
 }
@@ -387,7 +396,8 @@ void Client::closeMedia()
 void Client::refreshCalendar()
 {
     if (!client || mode!="online") return;
-    if (ews.isEmpty()) calendarError=tr("The server did not give an Exchange address.");
+    if (browser) calendarError=tr("With the sign-in through a browser Exchange is not available yet.");
+    else if (ews.isEmpty()) calendarError=tr("The server did not give an Exchange address.");
     else {
         calendarError=tr("Updating…");
         nextRefresh=now()+300;
@@ -617,7 +627,7 @@ void Client::planMeeting(QVariantMap meeting)
         const auto link=skype?QStringLiteral("https://meet.example.org/demo/PLANNED"):QString();
         auto place=meeting.value("location").toString().trimmed();
         meetings.append(QVariantMap{{"id","planned"+QString::number(++planSerial)},{"title",title},{"organizer",ownName},
-            {"start",start},{"end",end},{"allDay",false},{"isMeeting",!people.isEmpty()},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
+            {"start",start},{"end",end},{"allDay",false},{"reminder",15},{"isMeeting",!people.isEmpty()},{"location",place.isEmpty() && skype?tr("Skype meeting"):place},{"link",link}});
         std::sort(meetings.begin(),meetings.end(),[](const QVariant &a,const QVariant &b){
             return a.toMap()["start"].toLongLong()<b.toMap()["start"].toLongLong();
         });
@@ -625,7 +635,7 @@ void Client::planMeeting(QVariantMap meeting)
         Q_EMIT peopleChanged();
         return;
     }
-    if (ews.isEmpty()) { planFailed(tr("The server did not give an Exchange address.")); return; }
+    if (ews.isEmpty()) { planFailed(browser?tr("With the sign-in through a browser Exchange is not available yet."):tr("The server did not give an Exchange address.")); return; }
     plan={{"state","busy"}};
     if (!meeting.value("skype").toBool()) {
         sendPlan(meeting);
@@ -748,16 +758,33 @@ void Client::activateNotification(QString target)
     Q_EMIT raiseWindow();
 }
 
+// Once, at the time set for the meeting in Exchange; without a reminder there, not at all.
 void Client::checkReminders(qint64 timestamp)
 {
     for (const auto &v:meetings) {
         const auto m=v.toMap();
+        if (!m.contains("reminder") || m.value("cancelled").toBool()) continue;
         const auto start=m.value("start").toLongLong();
+        const auto due=start-m.value("reminder").toLongLong()*60;
+        // Missed while BizLink was closed, it still comes before the start. One set for the start itself has five minutes.
+        if (timestamp<due || timestamp>=qMax(start,due+300)) continue;
         const auto id=m.value("id").toString();
-        const auto key=id+"|"+QString::number(start);
-        if (start<=timestamp || start>timestamp+300 || m.value("cancelled").toBool() || reminded.contains(key)) continue;
+        const auto key=QString::fromLatin1(QCryptographicHash::hash((id+"|"+QString::number(start)+"|"+QString::number(due)).toUtf8(),
+            QCryptographicHash::Sha1).toHex());
+        if (reminded.contains(key)) continue;
         reminded.insert(key);
-        const auto time=QDateTime::fromSecsSinceEpoch(start).toString("HH:mm");
+        if (!offlineDemo) {
+            // Kept, so that a restart does not repeat it.
+            QSettings prefs;
+            auto kept=prefs.value("reminded").toMap();
+            if (kept.contains(key)) continue;
+            for (auto it=kept.begin();it!=kept.end();)
+                if (it.value().toLongLong()+86400<timestamp) it=kept.erase(it); else ++it;
+            kept.insert(key,start);
+            prefs.setValue("reminded",kept);
+        }
+        const auto when=QDateTime::fromSecsSinceEpoch(start);
+        const auto time=when.toString(when.date()==QDateTime::fromSecsSinceEpoch(timestamp).date()?"HH:mm":"dd.MM HH:mm");
         Q_EMIT notification(tr("Meeting at %1").arg(time),m.value("title").toString(),"meeting:"+id);
     }
 }
@@ -1376,17 +1403,20 @@ void Client::handleMedia(const sfb_event &e)
             const auto started=c.value("started").toLongLong();
             const auto ended=now();
             QString note=c["incoming"].toBool()?"Missed call":"The call did not take place";
+            QVariantMap entry{{"start",c["start"]},{"kind",c["kind"]}};
             if (started>0) {
                 note="Call ended";
-                if (ended>=started)
+                if (ended>=started) {
                     note=finishedCallNotice(ended-started);
+                    entry["duration"]=ended-started;
+                }
             }
             const auto thread=room.isEmpty()?c["uri"].toString():room;
             if (!thread.isEmpty()) append(thread,note,false,{},"notice");
             // a group call is listed by its conference, not by the room, whose key is reused
-            const auto person=conferenceAudio && peers.value(room).multi && !callRooms.values().contains(room)
+            entry["uri"]=conferenceAudio && peers.value(room).multi && !callRooms.values().contains(room)
                 ? c["uri"] : c.value("person",c["uri"]);
-            recentCalls.prepend(QVariantMap{{"uri",person},{"start",c["start"]},{"kind",c["kind"]}});
+            recentCalls.prepend(entry);
             if (recentCalls.size()>500) recentCalls.removeLast();
             saveSoon();
         }

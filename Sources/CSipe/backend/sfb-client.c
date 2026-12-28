@@ -13,6 +13,7 @@
 
 #include "sipe-nls.h"
 
+#include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/provider.h>
 #ifndef SFB_PORTABLE
@@ -147,17 +148,61 @@ void sfb_global_init(void)
 #endif
 }
 
+/* ---- tokens of the sign-in through a browser ---- */
+
+struct sfb_token {
+	gchar *value;
+	gint64 expires;
+};
+
+static void token_free(gpointer data)
+{
+	struct sfb_token *token = data;
+	OPENSSL_cleanse(token->value, strlen(token->value));
+	g_free(token->value);
+	g_free(token);
+}
+
+void sfb_client_set_token(sfb_client *c, const char *resource, const char *token, int64_t expires)
+{
+	SFB_SYNC({
+		struct sfb_token *t = g_new0(struct sfb_token, 1);
+		t->value = g_strdup(token);
+		t->expires = expires;
+		g_hash_table_replace(c->tokens, g_strdup(resource), t);
+	});
+}
+
+/* sipe-webticket.c */
+gboolean sfb_backend_browser(struct sipe_core_public *sipe_public);
+gboolean sfb_backend_browser(struct sipe_core_public *sipe_public)
+{
+	sfb_client *c = sfb_client_of(sipe_public);
+	return c && c->browser;
+}
+
+const gchar *sfb_backend_token(struct sipe_core_public *sipe_public, const gchar *resource, const gchar *page);
+const gchar *sfb_backend_token(struct sipe_core_public *sipe_public, const gchar *resource, const gchar *page)
+{
+	sfb_client *c = sfb_client_of(sipe_public);
+	const struct sfb_token *t = c ? g_hash_table_lookup(c->tokens, resource) : NULL;
+	if (t && t->expires > time(NULL)) return t->value;
+	sfb_emit(c, SFB_EV_SIGN_IN, page, resource, NULL, NULL, 0, 0, NULL);
+	return NULL;
+}
+
 static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 				  void *ctx, const gchar **err)
 {
 	struct sipe_core_public *pub;
 	const gchar *login = (config->login && *config->login) ? config->login : NULL;
 	const gboolean kerberos = config->auth == SFB_AUTH_KERBEROS;
+	const gboolean browser = config->auth == SFB_AUTH_BROWSER;
 
 	global_debug = config->debug;
 	if (kerberos && !sfb_kerberos_ready(err)) return NULL;
 	pub = sipe_core_allocate(config->signin,
-				 kerberos,
+				 kerberos || browser,   /* nobody has a password */
 				 login,
 				 config->password,
 				 NULL, NULL, /* EWS email / URL: autodiscover */
@@ -173,7 +218,9 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	c->debug = config->debug;
 	c->transport = config->transport;
 	/* with SSO the core itself goes from Kerberos to TLS-DSK (sip-transport.c) */
-	c->auth = kerberos ? SFB_AUTH_AUTOMATIC : config->auth;
+	c->auth = kerberos ? SFB_AUTH_AUTOMATIC : browser ? SFB_AUTH_TLS_DSK : config->auth;
+	c->browser = browser;
+	c->tokens = g_hash_table_new_full(g_str_hash, g_str_equal, g_free, token_free);
 	c->server = (config->server && *config->server) ? g_strdup(config->server) : NULL;
 	c->port = (config->port && *config->port) ? g_strdup(config->port) : NULL;
 	c->user_agent = (config->user_agent && *config->user_agent) ? g_strdup(config->user_agent) : NULL;
@@ -182,7 +229,7 @@ static sfb_client *allocate_client(const sfb_config *config, sfb_event_cb cb,
 	c->next_search_token = 1;
 	log_cb = cb; log_ctx = ctx;
 	g_free(log_secret);
-	log_secret = kerberos ? NULL : g_strdup(config->password);
+	log_secret = kerberos || browser ? NULL : g_strdup(config->password);
 	if (config->debug) log_file_open();
 	return c;
 }
@@ -259,6 +306,7 @@ void sfb_client_free(sfb_client *c)
 		g_free(c->server);
 		g_free(c->port);
 		g_free(c->user_agent);
+		g_hash_table_destroy(c->tokens);
 		g_free(c->note);
 		g_free(c);
 	});

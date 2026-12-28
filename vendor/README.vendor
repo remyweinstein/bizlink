@@ -197,6 +197,17 @@ Qt desktop:
   Negotiate only without a password. sip-transport.c: the automatic order is Kerberos, TLS-DSK with SSO and
   TLS-DSK, NTLM with a password; with SSO a refusal is told as such, in sipe-lync-autodiscover.c too.
   Checked by scripts/test_kerberos.py with a KDC of its own, not with a real Skype for Business Server.
+- Sign-in through a browser (SfbMac): sipe-webticket.c, sipe-svc.[ch] — with SFB_AUTH_BROWSER the web ticket is asked for at
+  the port "OAuth" ([MS-OCAUTHWS]) with an access token in the Authorization header; the policy of that port names the
+  sign-in page, and the backend gives the token or asks the user. Then TLS-DSK as usual. sip-transport.c,
+  sipe-certificate.c, sipe-lync-autodiscover.c: a refusal is told as such.
+  Checked by portable/credentials-test.c, not with a real Skype for Business Server.
+- TLS 1.2 in TLS-DSK (SfbMac): sipe-tls.c offers TLS 1.2 with AES-CBC and SHA-256, and takes 1.1 and 1.0 from an old
+  server; the export cipher is gone, RC4 is the last choice. sip-sec-tls-dsk.c signs with HMAC-SHA256 then ([MS-SIPAE]
+  3.2.5.1), sipe-digest-openssl.c and sipe-crypt-openssl.c have what it needs (the NSS files do not). No ECDHE and no GCM.
+  Random numbers of sipe-tls.c come from OpenSSL, not from rand(); lengths in the messages of the server are checked;
+  the secrets of the handshake are not logged. Checked by portable/tls-dsk-test.c with OpenSSL as the server, not with
+  a real Skype for Business Server.
 - Where the password goes (SfbMac): sipe-http-request.c refuses to sign in without TLS, and at an address given by
   somebody else (sfb_http_request_untrusted(): a contact's card, a link to a meeting, a redirect that came without TLS)
   outside the user's domains, unless it is the Exchange server already found. sipe-http-transport.c: a plain
@@ -215,3 +226,8 @@ Qt desktop:
   Checked by scripts/test_add_person.py (plan, plan-refused, plan-failed, plan-lost, plan-linkless).
 - sipe-notify.c, sipe-buddy.h (SfbMac): an update of a contact without a state (a note alone) keeps the time of the last
   one. Checked by portable/presence-time-test.c.
+- sipe-media.c (SfbMac): the credentials of the media relays are asked for anew after three quarters of their term, a
+  refusal keeps the old ones; a relay without a UDP port is not dropped; the video line has the upper port of its own
+  range, not of the audio one. Checked by gui/apple/RelayTest.c, not with a real Edge.
+- sipe-user.c (SfbMac): 403, 404 and, for another domain, 502-504 have reasons of their own instead of "offline".
+  Checked by scripts/test_message_fate.py (forbidden, partner).

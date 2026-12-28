@@ -49,6 +49,11 @@ static QString hashOf(QString s)
     return QCryptographicHash::hash(s.toUtf8(),QCryptographicHash::Sha256).toHex();
 }
 
+QString Client::slotFor(const QString &id, const QString &name, const QString &host, const QString &port, bool browser)
+{
+    return hashOf(id+"\n"+name+"\n"+host+"\n"+port+(browser?"\nbrowser":""));
+}
+
 static QByteArray passwordFor(QString account, const QByteArray *save = nullptr)
 {
     QByteArray result;
@@ -98,6 +103,7 @@ QVariantMap Client::settings() const
     map["keychain"]=true;
 #endif
     map["kerberos"]=sfb_kerberos_supported();
+    map["signInWindow"]=SignIn::ownWindow;
 #ifdef SFB_QT_MAC
     if (const int links=apple_links(); links>=0) {
         map["openLinksOffered"]=true;
@@ -153,9 +159,16 @@ void Client::restoreLogin()
     if (mode!="login" || !s["auto"].toBool() || !s["remember"].toBool()) return;
     auto id=s["signin"].toString(), name=s["login"].toString(), host=s["host"].toString(), port=s["port"].toString();
     if (s["auth"].toInt()==SFB_AUTH_KERBEROS) { login(id,name,{},host,port); return; }
-    auto key=hashOf(id+"\n"+name+"\n"+host+"\n"+port);
+    const bool page=s["auth"].toInt()==SFB_AUTH_BROWSER;
+    auto key=slotFor(id,name,host,port,page);
     if (key!=s["slot"].toString()) return;
     auto pw=passwordFor(key);
+    if (page) {   // kept instead of a password; without it the page opens
+        pageSignIn.setRefreshToken(pw);
+        OPENSSL_cleanse(pw.data(),pw.size());
+        login(id,name,{},host,port);
+        return;
+    }
     if (!pw.isEmpty()) login(id,name,QString::fromUtf8(pw),host,port);
     OPENSSL_cleanse(pw.data(),pw.size());
 }
@@ -177,8 +190,9 @@ void Client::connected()
         prefs.setValue("port",servicePort);
         if (prefs.value("remember").toBool() && kerberos) prefs.setValue("auto",true);
         else if (prefs.value("remember").toBool()) {
-            auto slot=hashOf(profile+"\n"+loginName+"\n"+hostName+"\n"+servicePort);
-            passwordFor(slot,&credential);
+            auto slot=slotFor(profile,loginName,hostName,servicePort,browser);
+            const auto kept=browser?pageSignIn.refreshToken():credential;
+            passwordFor(slot,&kept);
             prefs.setValue("slot",slot);
             prefs.setValue("auto",true);
         }
@@ -188,6 +202,7 @@ void Client::connected()
     attempts=0;
     reconnect.stop();
     periodic.start();
+    if (browser) refreshCalendar();   // says why there is none
     recordLog(tr("Signed in · %1").arg(user));
     Q_EMIT settingsChanged();
     Q_EMIT peopleChanged();
@@ -197,11 +212,54 @@ void Client::connected()
 // user is told. The sign-in page goes on waiting.
 bool Client::signInAgain(const QString &reason)
 {
-    if (wasOnline || mode!="connecting" || attempts>=2 || (credential.isEmpty() && !kerberos)) return false;
+    if (wasOnline || mode!="connecting" || attempts>=2 || (credential.isEmpty() && !kerberos && !browser)) return false;
+    // Not at once: the addresses were tried for long enough.
+    if (deadline.isActive() && deadline.interval()-deadline.remainingTime()>20000) return false;
     disconnectCore();
     recordLog(nativeText(reason));
     reconnect.start(1000<<attempts++);
     return true;
+}
+
+// The server wants a token of the organization's sign-in page. Before the sign-in the connection
+// would not wait for the user, so it is made anew with the token; later the token is for the next request.
+void Client::signInNeeded(const QUrl &page,const QString &resource)
+{
+    if (!browser || pageSignIn.busy() || (mode=="online" && pageDeclined)) return;
+    if (pageSignIn.fresh(resource)) {
+        const auto reason=QStringLiteral("The server did not accept the browser sign-in");
+        if (mode!="online") lost(reason,false);
+        return;
+    }
+    if (mode!="online") disconnectCore();
+    pageSignIn.start(page,resource,profile,settings().value("application").toString());
+}
+
+void Client::signedInOnPage(const QString &resource)
+{
+    // the refresh token may be a new one
+    if (wasOnline && settings().value("remember").toBool()) {
+        const auto kept=pageSignIn.refreshToken();
+        passwordFor(slotFor(profile,loginName,hostName,servicePort,true),&kept);
+    }
+    if (client) {
+        const auto token=pageSignIn.tokens().value(resource);
+        if (!token.value.isEmpty())
+            sfb_client_set_token(client,resource.toUtf8().constData(),token.value.constData(),token.expires);
+    } else if (mode=="connecting" || mode=="retry") retry();
+}
+
+void Client::pageFailed(const QString &reason,bool cancelled,bool network)
+{
+    if (client) {   // online: only what needed the token does not work
+        pageDeclined=!network;
+        warn(reason);
+    } else if (network && wasOnline) lost(reason);
+    else if (mode=="connecting" || mode=="retry") {
+        recordLog(reason);
+        reset(true);
+        if (!cancelled) warn(reason);
+    }
 }
 
 void Client::lost(QString reason,bool retryForever)
@@ -230,7 +288,7 @@ void Client::lost(QString reason,bool retryForever)
 
 void Client::retry()
 {
-    if (asleep || client || (mode!="retry" && mode!="connecting")) return;
+    if (asleep || client || pageSignIn.busy() || (mode!="retry" && mode!="connecting")) return;
     reconnect.stop();
     // No network at all: wait for it to come back (watchNetwork) instead of failing again.
     if (auto net=QNetworkInformation::instance();
@@ -833,6 +891,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     case SFB_EV_CHAT_CLOSED: if (peers.contains(room)) { peers[room].chat=nullptr; peers[room].attendees.clear(); peers[room].presenters.clear(); peers[room].locked=false; } break;
     case SFB_EV_EWS: {
+        if (browser) { refreshCalendar(); break; }   // says why there is none
         QUrl url(a);
         QString domain=profile.section('@',-1);
         if (url.isValid() && url.userInfo().isEmpty() && url.scheme()=="https" && (url.host()==domain || url.host().endsWith("."+domain))) {
@@ -1057,6 +1116,56 @@ bool Client::repairCallNotice(QVariantMap &message)
     return true;
 }
 
+// Builds before 0.12.2 kept the duration of a call only in the notice of its chat.
+bool Client::recoverCallDurations()
+{
+    constexpr qint64 longestRinging=180;
+    struct Ended { qint64 answered, seconds; };
+    const auto endedIn=[](const Person &p) {
+        static const QRegularExpression length(QStringLiteral("^(\\d+):(\\d\\d)$"));
+        QList<Ended> list;
+        for (const auto &item:p.items) {
+            const auto message=item.toMap();
+            if (!message.value("notice").toBool()) continue;
+            const auto text=message.value("text").toString();
+            for (const auto &prefix:{QStringLiteral("Call ended, "),QString::fromUtf8(storedPrefixes[0].legacy)}) {
+                if (!text.startsWith(prefix)) continue;
+                const auto match=length.match(text.mid(prefix.size()));
+                if (!match.hasMatch()) continue;
+                const qint64 seconds=match.captured(1).toLongLong()*60+match.captured(2).toLongLong();
+                list.append({message.value("date").toLongLong()/1000-seconds,seconds});
+            }
+        }
+        return list;
+    };
+    QHash<QString,QList<Ended>> notices;   // by the person, and by the conference for group calls
+    for (auto it=peers.cbegin();it!=peers.cend();++it) {
+        const auto list=endedIn(*it);
+        if (list.isEmpty()) continue;
+        notices[it.key()]+=list;
+        if (!it->conferenceKey.isEmpty()) notices[it->conferenceKey]+=list;
+    }
+    bool found=false;
+    for (auto &entry:recentCalls) {
+        auto call=entry.toMap();
+        if (call.contains("duration")) continue;
+        const auto uri=call.value("uri").toString();
+        const auto start=call.value("start").toLongLong();
+        auto list=notices.value(uri);
+        const auto conference=Calendar::conferenceKey(uri);
+        if (!conference.isEmpty() && conference!=uri) list+=notices.value(conference);
+        // Only when a single notice fits: a wrong duration is worse than none.
+        QList<Ended> fitting;
+        for (const auto &one:std::as_const(list))
+            if (one.answered>=start-1 && one.answered<=start+longestRinging) fitting.append(one);
+        if (fitting.size()!=1) continue;
+        call["duration"]=fitting.first().seconds;
+        entry=call;
+        found=true;
+    }
+    return found;
+}
+
 void Client::loadHistory()
 {
     const QString dir=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/History";
@@ -1122,6 +1231,7 @@ void Client::loadHistory()
             }
         }
     }
+    if (recoverCallDurations()) repaired=true;
     if (repaired) saveSoon();
 }
 
@@ -1134,7 +1244,7 @@ QString Client::presenceImage(QString color, QString mark, bool dark) const
     static QMap<QString,QString> icons;
     const auto key=color+mark+(dark?"dark":"light");
     if (!icons.contains(key)) {
-        const QByteArray glyph=mark=="tick"?QByteArray("checkmark"):mark.toUtf8();
+        const QByteArray glyph=mark=="tick"?QByteArray("checkmark"):mark=="back"?QByteArray("arrow.left"):mark.toUtf8();
         auto png=apple_presence(QColor(color).rgba(),glyph.constData(),dark);
         icons.insert(key,QString::fromLatin1(png));
         free(png);

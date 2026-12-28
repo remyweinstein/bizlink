@@ -46,6 +46,7 @@ Item {
         send: "M2 11 L22 2 L14 22 L10 14 L19 5 L9 13 Z",
         close: "M6 6 L18 18 M6 18 L18 6",
         settings: "M3 6 H21 M3 12 H21 M3 18 H21 M8 4 V8 M16 10 V14 M10 16 V20",
+        back: "M19 12 H5 M11 6 L5 12 L11 18",
         arrow: "M5 12 H19 M13 6 L19 12 L13 18",
         smile: "M22 12 A10 10 0 1 1 2 12 A10 10 0 1 1 22 12 M8 10 V9 M16 10 V9 M8 15 Q12 19 16 15",
         important: "M12 3 V14 M12 20 V20.5",
@@ -65,7 +66,7 @@ Item {
     })
     readonly property var symbols:({
         hangup:"phone.down.fill",mic:"mic.fill",muted:"mic.slash.fill",cameraOff:"video.slash.fill",cameraOn:"video.fill",
-        record:"record.circle",trash:"trash",tick:"checkmark",play:"play.fill",pause:"pause.fill",folder:"folder",clock:"clock",minus:"minus",
+        record:"record.circle",trash:"trash",tick:"checkmark",play:"play.fill",pause:"pause.fill",folder:"folder",clock:"clock",minus:"minus",back:"arrow.left",
         moon:"moon",sun:"sun.max",settings:"slider.horizontal.3",logout:"rectangle.portrait.and.arrow.right",
         bubbles:"bubble.left.and.text.bubble.right.fill",calendar:"calendar",handset:"phone.fill",
         book:"person.crop.square.filled.and.at.rectangle",team:"person.3",group:"person.3.fill",add:"person.badge.plus",

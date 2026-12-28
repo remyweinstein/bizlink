@@ -4,6 +4,7 @@
 #include <gio/gio.h>
 #include <openssl/crypto.h>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QRegularExpression>
 #include <algorithm>
 #include <array>
@@ -16,6 +17,9 @@
 #elif defined(SFB_QT_MEDIA)
 #include "gstreamer/devices.h"
 #endif
+
+// As Skype for Business 2016 names itself.
+static constexpr auto officialAgent = "UCCAPI/16.0.13628.20000 OC/16.0.13628.20274 (Skype for Business)";
 
 static QString address(QString s)
 {
@@ -73,8 +77,11 @@ Client::Client()
     connect(&draftPause, &QTimer::timeout, this, &Client::peopleChanged);
     deadline.setSingleShot(true);
     connect(&deadline, &QTimer::timeout, this, [this] {
-        lost(tr("The server did not answer in 25 seconds."));
+        lost(tr("The server did not answer in %1 seconds.").arg(deadline.interval() / 1000));
     });
+    connect(&pageSignIn, &SignIn::done, this, &Client::signedInOnPage);
+    connect(&pageSignIn, &SignIn::failed, this, &Client::pageFailed);
+    connect(&pageSignIn, &SignIn::showPage, this, [](const QUrl &page) { QDesktopServices::openUrl(page); });
 }
 
 Client::~Client()
@@ -128,7 +135,8 @@ void Client::reset(bool keepLog)
     recorded.setFolder({});
     OPENSSL_cleanse(credential.data(), credential.size());
     credential.clear();
-    kerberos = false;
+    kerberos = browser = pageDeclined = false;
+    pageSignIn.clear();
     meetings.clear(); recentCalls.clear(); directory.clear();
     calendarTitles.clear(); conferenceTopics.clear();
     if (!keepLog) {
@@ -186,10 +194,10 @@ void Client::login(QString id, QString loginName, QString password, QString host
     host = host.trimmed();
     port = port.trimmed();
     const int auth = settings().value("auth", SFB_AUTH_NTLM).toInt();
-    const bool ticket = auth == SFB_AUTH_KERBEROS;
-    if (ticket) password.clear();
-    if (!id.contains(QRegularExpression("^[^@\\s]+@[^@\\s]+$")) || (password.isEmpty() && !ticket)) {
-        warn(ticket ? tr("Enter the SIP address.") : tr("Enter the SIP address and the password."));
+    const bool ticket = auth == SFB_AUTH_KERBEROS, page = auth == SFB_AUTH_BROWSER;
+    if (ticket || page) password.clear();
+    if (!id.contains(QRegularExpression("^[^@\\s]+@[^@\\s]+$")) || (password.isEmpty() && !ticket && !page)) {
+        warn(ticket || page ? tr("Enter the SIP address.") : tr("Enter the SIP address and the password."));
         return;
     }
     if ((!host.isEmpty() && !host.contains(QRegularExpression("^[a-zA-Z0-9.-]+$"))) || !port.toUShort()) {
@@ -210,10 +218,14 @@ void Client::login(QString id, QString loginName, QString password, QString host
     profile = id; this->loginName = loginName; hostName = host; servicePort = port;
     credential = password.toUtf8();
     kerberos = ticket;
+    browser = page;
+    pageDeclined = false;
     auto sip = id.toUtf8(), name = loginName.trimmed().toUtf8(), secret = password.toUtf8();
     auto server = host.toUtf8(), service = port.toUtf8();
+    // Some servers let in only the clients they know by name.
+    const char *agent = settings().value("clientName").toString() == "official" ? officialAgent : nullptr;
     sfb_config cfg{sip.constData(), name.constData(), secret.constData(), server.constData(),
-                   service.constData(), SFB_TRANSPORT_TLS, auth, nullptr, settings().value("protocolLog").toBool()};
+                   service.constData(), SFB_TRANSPORT_TLS, auth, agent, settings().value("protocolLog").toBool()};
     const char *reason = nullptr;
     client = sfb_client_new(&cfg, event, this, &reason);
     OPENSSL_cleanse(secret.data(), secret.size());
@@ -224,6 +236,11 @@ void Client::login(QString id, QString loginName, QString password, QString host
         if (mode == "connecting") reset(true);
         warn(reason ? QString::fromUtf8(reason) : tr("Could not create the client."));
         return;
+    }
+    if (page) {
+        const auto tokens = pageSignIn.tokens();
+        for (auto it = tokens.cbegin(); it != tokens.cend(); ++it)
+            sfb_client_set_token(client, it.key().toUtf8().constData(), it->value.constData(), it->expires);
     }
 #ifdef SFB_QT_MAC
     apple_session(client);
@@ -236,7 +253,8 @@ void Client::login(QString id, QString loginName, QString password, QString host
 #ifndef SFB_QT_MAC
     pump.start(16);
 #endif
-    deadline.start(25000);
+    // Without a server name several addresses are tried in turn.
+    deadline.start(host.isEmpty() ? 60000 : 25000);
     sfb_client_connect(client);
 }
 
@@ -930,6 +948,7 @@ void Client::handle(const sfb_event &e)
         if (!network || !signInAgain(text)) lost(text, network);
         break;
     }
+    case SFB_EV_SIGN_IN: signInNeeded(QUrl(QString::fromUtf8(e.a)), b); break;
     case SFB_EV_SELF_STATUS:
         ownNote = QString::fromUtf8(e.a); ownStatus = int(e.n1);
         if (resumeStatus) {

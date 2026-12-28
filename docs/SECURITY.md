@@ -14,7 +14,7 @@ Checked against the source code of version 0.10.4.
   can redirect the client to a connection without encryption (TCP), and BizLink follows.
 - The password is saved only if you ask for it, in the credential store of the system.
 - The message history on the computer is **not encrypted**.
-- No sign-in through a browser and no MFA.
+- Sign-in through a browser, with MFA, is new and has not been checked with a real server.
 - BizLink has not had an independent security audit. The [source](https://github.com/remyweinstein/bizlink)
   is open under GPLv2+.
 
@@ -25,7 +25,7 @@ Checked against the source code of version 0.10.4.
 | Skype for Business Server | SIP over TLS, port 5061 unless another is set | Sign-in, status, messages, call set-up |
 | Web services of Skype for Business and Exchange | HTTPS; HTTP is also tried while looking for them, without the password | Finding the server, address book, calendar |
 | The other person or your organization's Edge Server | UDP and TCP, ports chosen for each call | Calls, screen sharing, files |
-| `login.microsoftonline.com` and your ADFS | HTTPS, only if the web services ask for federated sign-in | Sign-in to those services, with the user name and password |
+| `login.microsoftonline.com` and your ADFS | HTTPS, only if the web services ask for federated sign-in, or with the "Browser" method | Sign-in: with the user name and password, or on their own page |
 | `api.github.com`, `github.com` | HTTPS | Checking for updates, and downloading one after you agree; the speech model for voice input, also after you agree |
 
 The update check can be turned off with "Check for updates automatically" in
@@ -38,12 +38,22 @@ Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
   the saved password. Without it the password stays in memory while the program runs.
 - NTLM (version 2), TLS-DSK and Kerberos are supported. Kerberos uses the ticket of the
   system and needs no password; it has been checked with a test server only.
+- The TLS-DSK handshake inside SIP uses TLS 1.2 (AES, SHA-256), or 1.1 and 1.0 with a server that has nothing newer.
+  A server that allows only ECDHE or only TLS 1.3 there is not supported.
 - The web services get the password, or an NTLM response made from it, over HTTPS only. An
   address from a meeting link, a contact's card or an answer that came over HTTP gets it only
   within the domain of your sign-in or mail address, or at the Exchange server already found.
   Versions up to 0.10.3 did not check this: **update them**.
-- ADFS sign-in through a browser, Entra ID and MFA are not supported. Do not weaken your
-  policy for BizLink: if it requires MFA, use the official client.
+- The "Browser" method (OAuth 2.0 with PKCE) opens the page of ADFS or Entra ID that your server names, over HTTPS
+  only. BizLink does not store what you type there. On macOS the page is in a window of BizLink, with its host in the title and no
+  cookies kept; with an application ID of your organization it is in your browser, and the answer comes to
+  `localhost:47815`. The access token goes only to the web services it is for. With "Sign in automatically" the refresh
+  token is kept where the password would be. Tokens are not written to the log.
+- Without an application ID of its own BizLink uses the one of Microsoft Office, so in the ADFS or Entra ID log it
+  looks like Office. An administrator who wants to tell them apart, or to allow BizLink alone, registers it separately.
+- "Introduce itself as: Official client" sends the User-Agent of Skype for Business 2016. It is off by default. It can get
+  past a client version policy, so ask the administrator first: better let `BizLink` in by that policy.
+- Do not weaken your policy for BizLink: if it does not let BizLink in, use the official client.
 
 ## Messages, calls and files
 

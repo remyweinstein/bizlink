@@ -10,10 +10,10 @@ import subprocess
 import sys
 
 client, scenario = sys.argv[1:]
-BOB = "sip:bob@example.org"
+BOB = "sip:bob@partner.example" if scenario == "partner" else "sip:bob@example.org"
 listener = socket.create_server(("127.0.0.1", 0))
 listener.settimeout(10)
-run = subprocess.Popen([client, "--watch", "3", "--obey", "bob@example.org", "test@example.org", "127.0.0.1",
+run = subprocess.Popen([client, "--watch", "3", "--obey", BOB[4:], "test@example.org", "127.0.0.1",
                         str(listener.getsockname()[1]), "tcp"], stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                        encoding="utf-8", env={**os.environ, "CHARSET": "UTF-8"})
 sent = []       # (method, text, Call-ID) of every message that reached the server
@@ -175,6 +175,13 @@ elif scenario == "refused":
     order("say two")
     answer(wait("INVITE"), "408 Request Timeout")
     expected = ["UNDELIVERED one", "UNCONFIRMED two"]
+elif scenario in ("forbidden", "partner"):
+    # The reason is told as it is, not as "offline".
+    codes = {"forbidden": ("403 Forbidden", "404 Not Found"), "partner": ("504 Server time-out", "403 Forbidden")}[scenario]
+    for text, code in zip(("one", "two"), codes):
+        order("say " + text)
+        answer(wait("INVITE"), code)
+    expected = ["UNDELIVERED one", "UNDELIVERED two"]
 else:
     invite = open_chat()
     wait_for = "say two"
@@ -242,6 +249,12 @@ if scenario == "late" and not line.startswith("UNCONFIRMED"):
     sys.exit(f"A message without an answer is called undelivered: {line}")
 if run.returncode or sorted(fates) != sorted(expected) or sorted(text for _, text, _ in sent) != sorted(once):
     sys.exit(f"Expected {expected} and {once} once each\nGot {fates} and {sent}\n({run.returncode}) {output}\n{errors[-4000:]}")
+reasons = {"forbidden": ["does not allow messages to this person", "does not know this person"],
+           "partner": ["has no connection with the person's organization", "does not allow messages to this person"]}
+if scenario in reasons:
+    got = [line for line in output.splitlines() if line.startswith("REASON")]
+    if len(got) != 2 or not all(line.endswith(reason) for line, reason in zip(got, reasons[scenario])):
+        sys.exit(f"Reasons: {got}\n{output}")
 if scenario == "important":
     got = [f"{line.split()[0]} {line.split()[-1]}" for line in output.splitlines()
            if line.split()[-1:] and line.split()[-1] in ("fire", "calm", "first", "second")]

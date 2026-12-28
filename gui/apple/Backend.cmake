@@ -30,9 +30,10 @@ add_custom_command(OUTPUT "${bridge}"
         -module-name AppleBridge -I "${CMAKE_CURRENT_BINARY_DIR}"
         "${kit}/Video.swift" "${kit}/Calendar.swift" "${kit}/Keychain.swift"
         "${CMAKE_CURRENT_SOURCE_DIR}/apple/Bridge.swift" "${CMAKE_CURRENT_SOURCE_DIR}/apple/ShareOverlay.swift"
-        "${CMAKE_CURRENT_SOURCE_DIR}/apple/ScreenInput.swift" "${CMAKE_CURRENT_SOURCE_DIR}/apple/LinkProgram.swift" -o "${bridge}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/ScreenInput.swift" "${CMAKE_CURRENT_SOURCE_DIR}/apple/LinkProgram.swift"
+        "${CMAKE_CURRENT_SOURCE_DIR}/apple/SignInWindow.swift" -o "${bridge}"
     DEPENDS "${kit}/Video.swift" "${kit}/Calendar.swift" "${kit}/Keychain.swift"
-        apple/Bridge.swift apple/ShareOverlay.swift apple/ScreenInput.swift apple/LinkProgram.swift ../Sources/CSipe/include/csipe.h VERBATIM)
+        apple/Bridge.swift apple/ShareOverlay.swift apple/ScreenInput.swift apple/LinkProgram.swift apple/SignInWindow.swift ../Sources/CSipe/include/csipe.h VERBATIM)
 target_sources(qt_sipe PRIVATE "${bridge}")
 target_link_directories(qt_sipe INTERFACE "${swiftbin}/../lib/swift/macosx" /usr/lib/swift)
 
@@ -52,6 +53,14 @@ if(BUILD_TESTING)
     target_include_directories(AddPersonTest PRIVATE ../Sources/CSipe/config ../Sources/CSipe/backend
         ../vendor/sipe/src/api ../vendor/sipe/src/core)
     target_link_libraries(AddPersonTest PRIVATE qt_sipe)
+    add_executable(RelayTest apple/RelayTest.c)
+    target_compile_definitions(RelayTest PRIVATE HAVE_CONFIG_H)
+    target_compile_options(RelayTest PRIVATE -fblocks -Wno-deprecated-declarations)
+    target_include_directories(RelayTest PRIVATE ../Sources/CSipe/config ../Sources/CSipe/backend
+        ../vendor/sipe/src/api ../vendor/sipe/src/core)
+    target_link_libraries(RelayTest PRIVATE qt_sipe)
+    add_test(NAME media-relays COMMAND RelayTest)
+    set_tests_properties(media-relays PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record microphone meet meet-silent meet-refused meet-failed meet-manage plan plan-refused plan-failed plan-lost plan-linkless)
         add_test(NAME add-person-${scenario} COMMAND ${Python3_EXECUTABLE}

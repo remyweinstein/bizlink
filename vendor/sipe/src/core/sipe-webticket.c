@@ -44,6 +44,11 @@
 #include "sipe-utils.h"
 #include "sipe-xml.h"
 
+/* SfbMac: implemented by the backend. Sign-in through a browser: the token for
+ * a resource, or NULL, and then the user is asked to sign in on the page. */
+gboolean sfb_backend_browser(struct sipe_core_public *sipe_public);
+const gchar *sfb_backend_token(struct sipe_core_public *sipe_public, const gchar *resource, const gchar *page);
+
 struct webticket_queued_data {
 	sipe_webticket_callback *callback;
 	gpointer callback_data;
@@ -57,6 +62,7 @@ struct webticket_callback_data {
 	gchar *webticket_negotiate_uri;
 	gchar *webticket_fedbearer_uri;
 
+	gboolean sfb_oauth;     /* SfbMac: the request carried a token */
 	gboolean tried_fedbearer;
 	gboolean requires_signing;
 	enum {
@@ -583,6 +589,12 @@ static void webticket_token(struct sipe_core_private *sipe_private,
 				g_strstrip(failure_msg);
 			}
 
+			/* SfbMac: not worth another try with the same token */
+			if (wcd->sfb_oauth && uri && !failure_msg) {
+				sipe_private->sfb_http_auth_failed = TRUE;
+				failure_msg = g_strdup("The server did not accept the browser sign-in");
+			}
+
 			callback_execute(sipe_private,
 					 wcd,
 					 uri,
@@ -752,6 +764,72 @@ static gchar *webticket_fix_authority(const gchar *fetched_uri, const gchar *aut
 	return result ? result : g_strdup(auth_uri);
 }
 
+/*
+ * SfbMac: [MS-OCAUTHWS] a server with modern authentication names the sign-in
+ * page (ADFS or Entra ID) in the policy of its port "OAuth":
+ *
+ *   <af:OAuth af:authorizationUri="https://sts.example.com/adfs/oauth2/authorize"/>
+ *
+ * The token goes in the Authorization header of the request for the web ticket.
+ * Its resource is the address of the web services, as it is registered there.
+ *
+ * Returns TRUE if the request is on its way
+ */
+static gboolean webticket_oauth(struct sipe_core_private *sipe_private,
+				struct webticket_callback_data *wcd,
+				const gchar *uri,
+				const sipe_xml *metadata)
+{
+	const sipe_xml *node;
+	const gchar *page = NULL;
+	gchar *oauth_uri = NULL;
+	gboolean success = FALSE;
+
+	for (node = sipe_xml_child(metadata, "Policy"); node; node = sipe_xml_twin(node))
+		if (sipe_strcase_equal(sipe_xml_attribute(node, "Id"), "OAuth_policy"))
+			page = sipe_xml_attribute(sipe_xml_child(node, "ExactlyOne/All/OAuth"),
+						  "authorizationUri");
+	for (node = sipe_xml_child(metadata, "service/port"); node && !oauth_uri; node = sipe_xml_twin(node))
+		if (sipe_strcase_equal(sipe_xml_attribute(node, "name"), "OAuth"))
+			oauth_uri = webticket_fix_authority(uri,
+							    sipe_xml_attribute(sipe_xml_child(node, "address"),
+									       "location"));
+
+	if (page && g_str_has_prefix(page, "https://") &&
+	    oauth_uri && g_str_has_prefix(oauth_uri, "https://")) {
+		const gchar *host = oauth_uri + strlen("https://");
+		gchar *resource = g_strdup_printf("https://%.*s/", (int) strcspn(host, ":/"), host);
+		const gchar *token = sfb_backend_token(SIPE_CORE_PUBLIC, resource, page);
+
+		SIPE_DEBUG_INFO("webticket_oauth: sign-in page %s, resource %s, %s",
+				page, resource, token ? "there is a token" : "no token yet");
+		if (token) {
+			if (!wcd->entropy.buffer)
+				sipe_tls_fill_random(&wcd->entropy, 256);
+			sfb_svc_session_bearer(wcd->session, token);
+			wcd->sfb_oauth   = TRUE;
+			wcd->token_state = TOKEN_STATE_SERVICE;
+			success = sipe_svc_webticket(sipe_private,
+						     wcd->session,
+						     oauth_uri,
+						     NULL,
+						     wcd->service_auth_uri,
+						     &wcd->entropy,
+						     webticket_token,
+						     wcd);
+		}
+		g_free(resource);
+	} else {
+		SIPE_LOG_WARNING_NOFORMAT("webticket_oauth: the server names no sign-in page");
+		sipe_backend_connection_error(SIPE_CORE_PUBLIC,
+					      SIPE_CONNECTION_ERROR_AUTHENTICATION_IMPOSSIBLE,
+					      "The server does not offer sign-in through a browser");
+	}
+
+	g_free(oauth_uri);
+	return(success);
+}
+
 static void webticket_metadata(struct sipe_core_private *sipe_private,
 			       const gchar *uri,
 			       SIPE_UNUSED_PARAMETER const gchar *raw,
@@ -766,8 +844,16 @@ static void webticket_metadata(struct sipe_core_private *sipe_private,
 		SIPE_DEBUG_INFO("webticket_metadata: metadata for service %s retrieved successfully",
 				uri);
 
+		/* SfbMac: with a browser there is neither a password nor a ticket to try */
+		if (sfb_backend_browser(SIPE_CORE_PUBLIC)) {
+			if (webticket_oauth(sipe_private, wcd, uri, metadata))
+				/* callback data passed down the line */
+				return;
+			metadata = NULL;
+		}
+
 		/* Authentication ports accepted by WebTicket Service */
-		for (node = sipe_xml_child(metadata, "service/port");
+		for (node = metadata ? sipe_xml_child(metadata, "service/port") : NULL;
 		     node;
 		     node = sipe_xml_twin(node)) {
 			const gchar *auth_uri = sipe_xml_attribute(sipe_xml_child(node,

@@ -16,7 +16,7 @@ QList<QByteArray> parseAttachments(const QByteArray &body);
 QVariantList parse(const QByteArray &body,QString &error);
 QString conferenceKey(QString link);
 QString conferenceTitle(QString title);
-// A new meeting ("title", "start", "end", "location", "text", "people": addresses), with a Skype conference
+// A new meeting ("title", "start", "end", "location", "text", "people": addresses; "wanted": whether they are asked for a reply), with a Skype conference
 // if it has "link", the web address, and "conference", the uri. Exchange sends the invitations.
 QByteArray createRequest(const QVariantMap &meeting);
 // My answer to an invitation, "accept", "tentative" or "decline", with a comment for the organizer.

@@ -93,7 +93,10 @@ static void event(void *ctx, const sfb_event *ev)
 		if (s->obey) fate(s, "UNCONFIRMED", ev);
 		break;
 	case SFB_EV_MESSAGE_ERROR:
-		if (s->obey) fate(s, "UNDELIVERED", ev);
+		if (s->obey) {
+			display("REASON", ev->a, ev->b);
+			fate(s, "UNDELIVERED", ev);
+		}
 		break;
 	case SFB_EV_CLIENT:
 		if (!s->summary) display("CLIENT", ev->a, ev->n1 == 1 ? "BizLink" : ev->n1 == 2 ? "SkyWork" : ev->n1 == 3 ? "Skype" : "other");

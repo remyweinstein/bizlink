@@ -24,7 +24,8 @@ typedef struct sfb_client sfb_client;
 /* Transport: matches SIPE_TRANSPORT_* */
 enum { SFB_TRANSPORT_AUTO = 0, SFB_TRANSPORT_TLS = 1, SFB_TRANSPORT_TCP = 2 };
 /* Authentication: matches SIPE_AUTHENTICATION_TYPE_* */
-enum { SFB_AUTH_NTLM = 2, SFB_AUTH_KERBEROS = 3, SFB_AUTH_TLS_DSK = 5, SFB_AUTH_AUTOMATIC = 6 };
+enum { SFB_AUTH_NTLM = 2, SFB_AUTH_KERBEROS = 3, SFB_AUTH_TLS_DSK = 5, SFB_AUTH_AUTOMATIC = 6,
+       SFB_AUTH_BROWSER = 7 /* ours: OAuth, see SFB_EV_SIGN_IN; then a certificate (TLS-DSK) */ };
 
 /* What the system has to be told to put a problem right (SFB_EV_NOTIFY_ERROR). */
 typedef enum { SFB_HELP_NONE = 0, SFB_HELP_MICROPHONE = 1 } sfb_help;
@@ -96,6 +97,9 @@ typedef enum {
 	SFB_EV_CHAT_LOCKED,      /* ptr = chat of a meeting, n1 = 1 nobody else can join / 0 open */
 	SFB_EV_CONF_PLANNED,     /* the answer to sfb_conf_plan: n1 = its token, a = uri of the meeting, b = its web address
 	                          * (NULL if the server has none); or c = why it could not be made */
+	SFB_EV_SIGN_IN,          /* with SFB_AUTH_BROWSER: a = address of the sign-in page (OAuth authorize), b = resource
+	                          * a token is needed for. What needed it has failed: before the sign-in connect anew
+	                          * with sfb_client_set_token(), later the token is for the next request */
 #endif
 } sfb_event_kind;
 
@@ -163,7 +167,8 @@ typedef struct {
 	const char *server;     /* optional: host; NULL = DNS autodiscovery */
 	const char *port;       /* optional */
 	int transport;          /* SFB_TRANSPORT_* */
-	int auth;               /* SFB_AUTH_*; KERBEROS takes the ticket of the system: no login, no password */
+	int auth;               /* SFB_AUTH_*; KERBEROS takes the ticket of the system: no login, no password;
+	                         * BROWSER takes tokens: no login, no password either */
 	const char *user_agent; /* optional */
 	bool debug;             /* emit SFB_EV_LOG for core debug output */
 } sfb_config;
@@ -226,6 +231,9 @@ void sfb_log(const char *text);
 const char *sfb_log_dir(void);
 /* Why the log could not be opened the last time (errno), 0 if it was. */
 int sfb_log_error(void);
+/* The OAuth access token for a resource of SFB_EV_SIGN_IN, good until `expires` (Unix time). */
+void sfb_client_set_token(sfb_client *c, const char *resource, const char *token, int64_t expires);
+
 /* The protocol log (sipe.log and the lines in SFB_EV_LOG) on or off, also while signed in
  * (sfb_config.debug sets the initial state). */
 void sfb_set_debug(int on);

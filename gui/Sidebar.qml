@@ -376,10 +376,16 @@ Item {
                                 Glyph { name:kind[1]; tint:kindMark.tint; width:14; anchors.verticalCenter:parent.verticalCenter }
                                 Caption { text:kindMark.label; color:kindMark.tint; font.pixelSize:12; anchors.verticalCenter:parent.verticalCenter }
                             }
-                            Caption {
-                                visible:page.tab!==1 && (page.tab!==3 || !!p.fields?.note)
-                                Layout.fillWidth:true; font.pixelSize:12; color:chosen?"#cfffffff":win.callKindId(p.kind)==="missed"?"#ec4646":win.sub
-                                text:page.tab===2?win.callKind(p.kind)+" · "+page.when(p.start):page.tab===3?(p.fields?.note||"").replace(/\n/g," "):p.typing?qsTr("Typing…"):(p.preview||"").replace(/\n/g," ")
+                            RowLayout {
+                                visible:page.tab!==1 && (page.tab!==3 || !!p.fields?.note); Layout.fillWidth:true; spacing:6
+                                Rectangle {
+                                    objectName:"outDot"+index; visible:page.tab===3 && !!p.fields?.note_oof
+                                    Layout.preferredWidth:6; Layout.preferredHeight:6; radius:3; color:chosen?"white":win.outTone
+                                }
+                                Caption {
+                                    Layout.fillWidth:true; font.pixelSize:12; color:chosen?"#cfffffff":win.callKindId(p.kind)==="missed"?"#ec4646":win.sub
+                                    text:page.tab===2?win.callLine(p,page.when(p.start)):page.tab===3?(p.fields?.note||"").replace(/\n/g," "):p.typing?qsTr("Typing…"):(p.preview||"").replace(/\n/g," ")
+                                }
                             }
                         }
                         Column {

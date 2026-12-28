@@ -69,6 +69,8 @@ struct tls_internal_state {
 	GString *debug;
 	gpointer md5_context;
 	gpointer sha1_context;
+	gpointer sha256_context;
+	guint version; /* chosen by the server, 0 before its hello */
 	gpointer server_certificate;
 	struct sipe_tls_random client_random;
 	struct sipe_tls_random server_random;
@@ -108,11 +110,20 @@ struct tls_internal_state {
 #define TLS_PROTOCOL_VERSION_1_2 0x0303
 
 /* CipherSuites */
-#define TLS_RSA_EXPORT_WITH_RC4_40_MD5 0x0003
 #define TLS_RSA_WITH_RC4_128_MD5       0x0004
 #define TLS_RSA_WITH_RC4_128_SHA       0x0005
 #define TLS_RSA_WITH_AES_128_CBC_SHA   0x002F
 #define TLS_RSA_WITH_AES_256_CBC_SHA   0x0035
+#define TLS_RSA_WITH_AES_128_CBC_SHA256 0x003C /* SfbMac: TLS 1.2 */
+#define TLS_RSA_WITH_AES_256_CBC_SHA256 0x003D
+/* RFC5746: servers in strict mode refuse a client without it */
+#define TLS_EMPTY_RENEGOTIATION_INFO_SCSV 0x00FF
+
+/* SignatureAndHashAlgorithm - RFC5246, Section 7.4.1.4.1 */
+#define TLS_SIGNATURE_RSA_SHA1   0x0201
+#define TLS_SIGNATURE_RSA_SHA256 0x0401
+#define TLS_SIGNATURE_RSA_SHA384 0x0501
+#define TLS_SIGNATURE_RSA_SHA512 0x0601
 
 #define TLS_AES_CBC_BLOCK_LENGTH 16 /* bytes */
 
@@ -213,7 +224,12 @@ struct tls_compile_sessionid {
 
 struct tls_compile_cipher {
 	gsize elements; /* VECTOR */
-	guint suites[5];
+	guint suites[7];
+};
+
+struct tls_compile_signature_algorithms {
+	gsize elements; /* VECTOR */
+	guint algorithms[4];
 };
 
 struct tls_compile_compression {
@@ -234,16 +250,16 @@ void sipe_tls_fill_random(struct sipe_tls_random *random,
 			  guint bits)
 {
 	guint bytes = ((bits + 15) / 16) * 2;
-	guint16 *p  = g_malloc(bytes);
+	guint8 *p   = g_malloc(bytes);
 
 	SIPE_DEBUG_INFO("sipe_tls_fill_random: %d bits -> %d bytes",
 			bits, bytes);
 
-	random->buffer = (guint8*) p;
+	random->buffer = p;
 	random->length = bytes;
 
-	for (bytes /= 2; bytes; bytes--)
-		*p++ = rand() & 0xFFFF;
+	/* SfbMac: not rand(), which is seeded with the time of the start */
+	sipe_crypt_random(p, bytes);
 }
 
 void sipe_tls_free_random(struct sipe_tls_random *random)
@@ -289,11 +305,17 @@ static void debug_hex(struct tls_internal_state *state,
 /* Analyzer only needs the debugging functions */
 #ifndef _SIPE_COMPILING_ANALYZER
 
+/* SfbMac: only for a build that asks for it, secrets do not belong in the log */
 static void debug_secrets(struct tls_internal_state *state,
 			  const gchar *label,
 			  const guchar *secret,
 			  gsize secret_length)
 {
+#ifndef __SIPE_TLS_CRYPTO_DEBUG
+	(void) label;
+	(void) secret_length;
+	secret = NULL;
+#endif
 	if (state->debug && secret) {
 		g_string_append_printf(state->debug, "%s (%3" G_GSIZE_FORMAT ") = ",
 				       label, secret_length);
@@ -415,7 +437,43 @@ guchar *sipe_tls_p_sha1(const guchar *secret,
 	return(output);
 }
 
-static guchar *sipe_tls_prf(SIPE_UNUSED_PARAMETER struct tls_internal_state *state,
+/* TLS 1.2 P_SHA256 - RFC5246, Section 5 */
+static guchar *sipe_tls_p_sha256(const guchar *secret,
+				 gsize secret_length,
+				 const guchar *seed,
+				 gsize seed_length,
+				 gsize output_length)
+{
+	const gsize digest_length = SIPE_DIGEST_HMAC_SHA256_LENGTH;
+	guchar *output = g_malloc(output_length);
+	guchar *concat = g_malloc(digest_length + seed_length);
+	guchar A[SIPE_DIGEST_HMAC_SHA256_LENGTH];
+	guchar P[SIPE_DIGEST_HMAC_SHA256_LENGTH];
+	gsize done = 0;
+
+	/* A(1) = HMAC(secret, seed) */
+	sipe_digest_hmac_sha256(secret, secret_length, seed, seed_length, A);
+	while (done < output_length) {
+		gsize count = MIN(digest_length, output_length - done);
+
+		/* HMAC(secret, A(i) + seed) */
+		memcpy(concat, A, digest_length);
+		memcpy(concat + digest_length, seed, seed_length);
+		sipe_digest_hmac_sha256(secret, secret_length,
+					concat, digest_length + seed_length, P);
+		memcpy(output + done, P, count);
+		done += count;
+
+		/* A(i+1) = HMAC(secret, A(i)) */
+		sipe_digest_hmac_sha256(secret, secret_length, A, digest_length, P);
+		memcpy(A, P, digest_length);
+	}
+	g_free(concat);
+
+	return(output);
+}
+
+static guchar *sipe_tls_prf(struct tls_internal_state *state,
 			    const guchar *secret,
 			    gsize secret_length,
 			    const guchar *label,
@@ -440,13 +498,22 @@ static guchar *sipe_tls_prf(SIPE_UNUSED_PARAMETER struct tls_internal_state *sta
 		return(NULL);
 	}
 
+	memcpy(newseed, label, label_length);
+	memcpy(newseed + label_length, seed, seed_length);
+
+	/* TLS 1.2: PRF(secret, label, seed) = P_SHA256(secret, label + seed) */
+	if (state->version >= TLS_PROTOCOL_VERSION_1_2) {
+		dest = sipe_tls_p_sha256(secret, secret_length,
+					 newseed, newseed_length, output_length);
+		g_free(newseed);
+		g_free(secret2);
+		return(dest);
+	}
+
 	/*
 	 * PRF(secret, label, seed) = P_MD5(S1, label + seed) XOR
 	 *                            P_SHA-1(S2, label + seed);
 	 */
-	memcpy(newseed, label, label_length);
-	memcpy(newseed + label_length, seed, seed_length);
-#undef __SIPE_TLS_CRYPTO_DEBUG
 #ifdef __SIPE_TLS_CRYPTO_DEBUG
 	debug_secrets(state, "sipe_tls_prf: secret                    ",
 		      secret,  secret_length);
@@ -585,6 +652,9 @@ static gboolean parse_vector(struct tls_internal_state *state,
 				 desc->label, length, desc->min);
 		return(FALSE);
 	}
+	/* SfbMac: a length of the server is not trusted */
+	if (!msg_remainder_check(state, desc->label, length))
+		return(FALSE);
 	debug_printf(state, "%s/VECTOR<%d>\n", desc->label, length);
 #ifdef _SIPE_COMPILING_ANALYZER
 	if (length)
@@ -605,8 +675,30 @@ static gboolean parse_vector(struct tls_internal_state *state,
 /*
  * Specific data type parser routines
  */
+static gboolean parse_server_version(struct tls_internal_state *state,
+				     const struct layout_descriptor *desc)
+{
+	if (!msg_remainder_check(state, desc->label, desc->max))
+		return(FALSE);
+	state->version = lowlevel_integer_to_host(state->msg_current, desc->max);
+	return(parse_integer(state, desc));
+}
 
-/* TBD... */
+/* CertificateRequest has them in TLS 1.2 only */
+static gboolean parse_signature_algorithms(struct tls_internal_state *state,
+					   const struct layout_descriptor *desc)
+{
+	return((state->version < TLS_PROTOCOL_VERSION_1_2) ||
+	       parse_vector(state, desc));
+}
+
+/* so has CertificateVerify */
+static gboolean parse_signature_algorithm(struct tls_internal_state *state,
+					  const struct layout_descriptor *desc)
+{
+	return((state->version < TLS_PROTOCOL_VERSION_1_2) ||
+	       parse_integer(state, desc));
+}
 
 /*
  * TLS data compilers
@@ -685,7 +777,28 @@ static void compile_vector_int2(struct tls_internal_state *state,
  * Specific data type compiler routines
  */
 
-/* TBD... */
+static void compile_signature_algorithm(struct tls_internal_state *state,
+					const struct layout_descriptor *desc,
+					const struct tls_compile_integer *data)
+{
+	if (state->version >= TLS_PROTOCOL_VERSION_1_2)
+		compile_integer(state, desc, data);
+}
+
+/* the only extension of the Client Hello - RFC5246, Section 7.4.1.4.1 */
+static void compile_signature_algorithms(struct tls_internal_state *state,
+					 const struct layout_descriptor *desc,
+					 const struct tls_compile_integer *data)
+{
+	const struct tls_compile_vector *vector = (struct tls_compile_vector *) data;
+	gsize length = vector->elements * sizeof(guint16);
+
+	lowlevel_integer_to_tls(state->msg_current,     2, 4 + 2 + length); /* extensions */
+	lowlevel_integer_to_tls(state->msg_current + 2, 2, 13); /* signature_algorithms */
+	lowlevel_integer_to_tls(state->msg_current + 4, 2, 2 + length);
+	state->msg_current += 6;
+	compile_vector_int2(state, desc, data);
+}
 
 /*
  * TLS handshake message layout descriptors
@@ -696,6 +809,7 @@ struct ClientHello_host {
 	struct tls_compile_sessionid sessionid;
 	struct tls_compile_cipher cipher;
 	struct tls_compile_compression compression;
+	struct tls_compile_signature_algorithms signature;
 };
 #define CLIENTHELLO_OFFSET(a) offsetof(struct ClientHello_host, a)
 
@@ -705,6 +819,7 @@ static const struct layout_descriptor ClientHello_l[] = {
 	{ "SessionID",               parse_vector,  compile_vector,      0, 32,                      CLIENTHELLO_OFFSET(sessionid) },
 	{ "CipherSuite",             parse_vector,  compile_vector_int2, 2, TLS_VECTOR_MAX16,        CLIENTHELLO_OFFSET(cipher)},
 	{ "CompressionMethod",       parse_vector,  compile_vector,      1, TLS_VECTOR_MAX8,         CLIENTHELLO_OFFSET(compression) },
+	{ "Extensions",              parse_vector,  compile_signature_algorithms, 0, TLS_VECTOR_MAX16, CLIENTHELLO_OFFSET(signature) },
 	TLS_LAYOUT_DESCRIPTOR_END
 };
 static const struct msg_descriptor ClientHello_m = {
@@ -712,7 +827,7 @@ static const struct msg_descriptor ClientHello_m = {
 };
 
 static const struct layout_descriptor ServerHello_l[] = {
-	{ "Server Protocol Version", parse_integer, NULL, 0,  2,                      0 },
+	{ "Server Protocol Version", parse_server_version, NULL, 0,  2,                      0 },
 	{ "Random",                  parse_array,   NULL, 0, TLS_ARRAY_RANDOM_LENGTH, 0 },
 	{ "SessionID",               parse_vector,  NULL, 0, 32,                      0 },
 	{ "CipherSuite",             parse_integer, NULL, 0,  2,                      0 },
@@ -738,6 +853,7 @@ static const struct msg_descriptor Certificate_m = {
 
 static const struct layout_descriptor CertificateRequest_l[] = {
 	{ "CertificateType",         parse_vector, NULL, 1, TLS_VECTOR_MAX8,  0 },
+	{ "SignatureAlgorithms",     parse_signature_algorithms, NULL, 2, TLS_VECTOR_MAX16, 0 },
 	{ "DistinguishedName",       parse_vector, NULL, 0, TLS_VECTOR_MAX16, 0 },
 	TLS_LAYOUT_DESCRIPTOR_END
 };
@@ -766,11 +882,13 @@ static const struct msg_descriptor ClientKeyExchange_m = {
 };
 
 struct CertificateVerify_host {
+	struct tls_compile_integer algorithm; /* TLS 1.2 only */
 	struct tls_compile_vector signature;
 };
 #define CERTIFICATEVERIFY_OFFSET(a) offsetof(struct CertificateVerify_host, a)
 
 static const struct layout_descriptor CertificateVerify_l[] = {
+	{ "SignatureAlgorithm",      parse_signature_algorithm, compile_signature_algorithm, 0, 2, CERTIFICATEVERIFY_OFFSET(algorithm) },
 	{ "Signature",               parse_vector, compile_vector, 0, TLS_VECTOR_MAX16, CERTIFICATEVERIFY_OFFSET(signature) },
 	TLS_LAYOUT_DESCRIPTOR_END
 };
@@ -817,7 +935,7 @@ static gboolean handshake_parse(struct tls_internal_state *state,
  		/* msg length check */
 		msg_length = lowlevel_integer_to_host(bytes + TLS_HANDSHAKE_OFFSET_LENGTH,
 						      3);
-		if (msg_length > length) {
+		if (msg_length > length - TLS_HANDSHAKE_HEADER_LENGTH) {
 			debug_print(state, "HANDSHAKE MESSAGE TOO LONG");
 			break;
 		}
@@ -844,6 +962,8 @@ static gboolean handshake_parse(struct tls_internal_state *state,
 
 			debug_printf(state, "%s\n", desc->description);
 
+			/* a message without fields, e.g. Server Hello Done */
+			success = TRUE;
 			while (TLS_LAYOUT_IS_VALID(ldesc)) {
 				success = ldesc->parser(state, ldesc);
 				if (!success)
@@ -962,6 +1082,9 @@ static gboolean tls_record_parse(struct tls_internal_state *state,
 			sipe_digest_sha1_update(state->sha1_context,
 						state->msg_current,
 						state->msg_remainder);
+			sipe_digest_sha256_update(state->sha256_context,
+						  state->msg_current,
+						  state->msg_remainder);
 		}
 #endif /* !_SIPE_COMPILING_ANALYZER */
 
@@ -1016,6 +1139,12 @@ static gboolean tls_record_parse(struct tls_internal_state *state,
 /* Analyzer only needs the debugging functions */
 #ifndef _SIPE_COMPILING_ANALYZER
 
+/* the version of our records: the hello goes out before the server has chosen */
+static guint record_version(const struct tls_internal_state *state)
+{
+	return(state->version ? state->version : TLS_PROTOCOL_VERSION_1_0);
+}
+
 /*
  * TLS message compiler
  */
@@ -1044,7 +1173,7 @@ static void compile_tls_record(struct tls_internal_state *state,
 	/* add TLS record header */
 	current[TLS_RECORD_OFFSET_TYPE] = TLS_RECORD_TYPE_HANDSHAKE;
 	lowlevel_integer_to_tls(current + TLS_RECORD_OFFSET_VERSION, 2,
-				TLS_PROTOCOL_VERSION_1_0);
+				record_version(state));
 	lowlevel_integer_to_tls(current + TLS_RECORD_OFFSET_LENGTH, 2,
 				total_size);
 	current += TLS_RECORD_HEADER_LENGTH;
@@ -1072,6 +1201,7 @@ static void compile_encrypted_tls_record(struct tls_internal_state *state,
 	guchar *encrypted;
 	gsize message_length;   /* header + content + MAC  */
 	gsize padding_length;   /* for block cipher        */
+	gsize iv_length = 0;    /* TLS 1.1 and newer: sent before the data */
 	gsize encrypted_length; /* header + encrypted data */
 
 	/* Create plaintext TLS record */
@@ -1090,7 +1220,9 @@ static void compile_encrypted_tls_record(struct tls_internal_state *state,
 		if (message_length < TLS_RECORD_HEADER_LENGTH) /* make Coverity happy */
 			return;
 		padding_length   = TLS_AES_CBC_BLOCK_LENGTH - (message_length - TLS_RECORD_HEADER_LENGTH + 1) % TLS_AES_CBC_BLOCK_LENGTH;
-		encrypted_length = message_length + padding_length + 1;
+		if (state->version >= TLS_PROTOCOL_VERSION_1_1)
+			iv_length = TLS_AES_CBC_BLOCK_LENGTH;
+		encrypted_length = message_length + iv_length + padding_length + 1;
 	}
 	SIPE_DEBUG_INFO("compile_encrypted_tls_record: total size %" G_GSIZE_FORMAT,
 			encrypted_length - TLS_RECORD_HEADER_LENGTH);
@@ -1130,25 +1262,31 @@ static void compile_encrypted_tls_record(struct tls_internal_state *state,
 				      encrypted_length - TLS_RECORD_HEADER_LENGTH,
 				      encrypted + TLS_RECORD_HEADER_LENGTH);
 	} else {
-		/* TLS 1.0 GenericBlockCipher */
+		/* GenericBlockCipher */
+		guchar *data = encrypted + TLS_RECORD_HEADER_LENGTH + iv_length;
+
+		if (iv_length)
+			sipe_crypt_random(encrypted + TLS_RECORD_HEADER_LENGTH,
+					  iv_length);
+
 		/* content + MAC */
-		memcpy(encrypted + TLS_RECORD_HEADER_LENGTH,
+		memcpy(data,
 		       message + TLS_RECORD_HEADER_LENGTH,
 		       message_length - TLS_RECORD_HEADER_LENGTH);
 
 		/* padding + padding_length */
-		memset(encrypted + message_length,
+		memset(encrypted + iv_length + message_length,
 		       padding_length,
 		       padding_length + 1);
 
 		/* ENCRYPT(content + MAC + padding + padding_length) */
 		sipe_crypt_tls_block(state->client_write_secret,
 				     state->key_length,
-				     state->client_write_iv,
+				     iv_length ? encrypted + TLS_RECORD_HEADER_LENGTH : state->client_write_iv,
 				     TLS_AES_CBC_BLOCK_LENGTH,
-				     encrypted + TLS_RECORD_HEADER_LENGTH,
-				     encrypted_length - TLS_RECORD_HEADER_LENGTH,
-				     encrypted + TLS_RECORD_HEADER_LENGTH);
+				     data,
+				     encrypted_length - TLS_RECORD_HEADER_LENGTH - iv_length,
+				     data);
 	}
 	g_free(message);
 
@@ -1211,6 +1349,7 @@ static struct tls_compiled_message *compile_handshake_msg(struct tls_internal_st
 	/* update digest contexts */
 	sipe_digest_md5_update(state->md5_context, handshake, msg->size);
 	sipe_digest_sha1_update(state->sha1_context, handshake, msg->size);
+	sipe_digest_sha256_update(state->sha256_context, handshake, msg->size);
 
 	return(msg);
 }
@@ -1254,17 +1393,14 @@ static gboolean check_cipher_suite(struct tls_internal_state *state)
 		return(FALSE);
 	}
 
-	switch (cipher_suite->value) {
-	case TLS_RSA_EXPORT_WITH_RC4_40_MD5:
-		state->mac_length       = SIPE_DIGEST_HMAC_MD5_LENGTH;
-		state->key_length       = 40 / 8;
-		state->mac_func         = sipe_digest_hmac_md5;
-		state->stream_cipher    = TRUE;
-		label_mac               = "MD5";
-		label_cipher            = "RC4 stream";
-		state->common.algorithm = SIPE_TLS_DIGEST_ALGORITHM_MD5;
-		break;
+	if ((state->version < TLS_PROTOCOL_VERSION_1_0) ||
+	    (state->version > TLS_PROTOCOL_VERSION_1_2)) {
+		SIPE_DEBUG_ERROR("check_cipher_suite: unsupported TLS version 0x%04x",
+				 state->version);
+		return(FALSE);
+	}
 
+	switch (cipher_suite->value) {
 	case TLS_RSA_WITH_RC4_128_MD5:
 		state->mac_length       = SIPE_DIGEST_HMAC_MD5_LENGTH;
 		state->key_length       = 128 / 8;
@@ -1305,6 +1441,21 @@ static gboolean check_cipher_suite(struct tls_internal_state *state)
 		state->common.algorithm = SIPE_TLS_DIGEST_ALGORITHM_SHA1;
 		break;
 
+	case TLS_RSA_WITH_AES_128_CBC_SHA256:
+	case TLS_RSA_WITH_AES_256_CBC_SHA256:
+		if (state->version < TLS_PROTOCOL_VERSION_1_2) {
+			SIPE_DEBUG_ERROR_NOFORMAT("check_cipher_suite: SHA-256 cipher suite without TLS 1.2");
+			break;
+		}
+		state->mac_length       = SIPE_DIGEST_HMAC_SHA256_LENGTH;
+		state->key_length       = ((cipher_suite->value == TLS_RSA_WITH_AES_256_CBC_SHA256) ? 256 : 128) / 8;
+		state->mac_func         = sipe_digest_hmac_sha256;
+		state->stream_cipher    = FALSE;
+		label_mac               = "SHA-256";
+		label_cipher            = "AES-CBC block";
+		state->common.algorithm = SIPE_TLS_DIGEST_ALGORITHM_SHA256;
+		break;
+
 	default:
 		SIPE_DEBUG_ERROR("check_cipher_suite: unsupported cipher suite %d",
 				 cipher_suite->value);
@@ -1328,8 +1479,9 @@ static void tls_calculate_secrets(struct tls_internal_state *state)
 	/* Generate pre-master secret */
 	sipe_tls_fill_random(&state->pre_master_secret,
 			     TLS_ARRAY_MASTER_SECRET_LENGTH * 8); /* bits */
+	/* the version offered in the Client Hello, not the chosen one */
 	lowlevel_integer_to_tls(state->pre_master_secret.buffer, 2,
-				TLS_PROTOCOL_VERSION_1_0);
+				TLS_PROTOCOL_VERSION_1_2);
 	debug_secrets(state, "tls_calculate_secrets: pre-master secret",
 		      state->pre_master_secret.buffer,
 		      state->pre_master_secret.length);
@@ -1460,7 +1612,9 @@ static guchar *tls_pkcs1_public_padding(SIPE_UNUSED_PARAMETER struct tls_interna
 	     random_count--) {
 		guchar byte;
 		/* non-zero random byte */
-		while ((byte = rand() & 0xFF) == 0);
+		do {
+			sipe_crypt_random(&byte, 1);
+		} while (byte == 0);
 		*random++ = byte;
 	}
 	pad_buffer[2 + pad_length]          = 0; /* +3 */
@@ -1506,6 +1660,7 @@ static struct tls_compiled_message *tls_client_key_exchange(struct tls_internal_
 			server_certificate_length);
 	if ((server_certificate_length + 3) > server_certificate->length) {
 		SIPE_DEBUG_ERROR_NOFORMAT("tls_client_key_exchange: truncated server certificate");
+		return(NULL);
 	}
 	state->server_certificate = sipe_cert_crypto_import(server_certificate->data + 3,
 							    server_certificate_length);
@@ -1565,6 +1720,58 @@ static struct tls_compiled_message *tls_client_key_exchange(struct tls_internal_
 	return(msg);
 }
 
+/* TLS 1.2: one digest, of an algorithm that the server accepts */
+static struct tls_compiled_message *tls_certificate_verify12(struct tls_internal_state *state)
+{
+	const struct tls_parsed_array *accepted = g_hash_table_lookup(state->data,
+								      "SignatureAlgorithms");
+	struct CertificateVerify_host *verify;
+	struct tls_compiled_message *msg;
+	guchar digest[SIPE_DIGEST_SHA256_LENGTH];
+	guchar *signature;
+	gsize i, length;
+	guint algorithm = 0;
+
+	for (i = 0; accepted && (i + 1 < accepted->length); i += 2) {
+		guint value = lowlevel_integer_to_host(accepted->data + i, 2);
+		if (value == TLS_SIGNATURE_RSA_SHA256) {
+			algorithm = value;
+			break;
+		}
+		if (value == TLS_SIGNATURE_RSA_SHA1)
+			algorithm = value;
+	}
+	if (!algorithm) {
+		SIPE_DEBUG_ERROR_NOFORMAT("tls_certificate_verify: server accepts neither RSA/SHA-256 nor RSA/SHA-1 signatures");
+		return(NULL);
+	}
+
+	if (algorithm == TLS_SIGNATURE_RSA_SHA256)
+		sipe_digest_sha256_end(state->sha256_context, digest);
+	else
+		sipe_digest_sha1_end(state->sha1_context, digest);
+	signature = sipe_crypt_rsa_sign_sha(sipe_cert_crypto_private_key(state->certificate),
+					    digest,
+					    (algorithm == TLS_SIGNATURE_RSA_SHA256) ? SIPE_DIGEST_SHA256_LENGTH : SIPE_DIGEST_SHA1_LENGTH,
+					    &length);
+	if (!signature) {
+		SIPE_DEBUG_ERROR_NOFORMAT("tls_certificate_verify: signing of handshake digest failed");
+		return(NULL);
+	}
+
+	verify = g_malloc0(sizeof(struct CertificateVerify_host) + length);
+	verify->algorithm.value    = algorithm;
+	verify->signature.elements = length;
+	memcpy(verify->signature.placeholder, signature, length);
+	g_free(signature);
+
+	msg = compile_handshake_msg(state, &CertificateVerify_m, verify,
+				    sizeof(struct CertificateVerify_host) + length);
+	g_free(verify);
+
+	return(msg);
+}
+
 static struct tls_compiled_message *tls_certificate_verify(struct tls_internal_state *state)
 {
 	struct CertificateVerify_host *verify;
@@ -1572,6 +1779,11 @@ static struct tls_compiled_message *tls_certificate_verify(struct tls_internal_s
 	guchar *digests = g_malloc(SIPE_DIGEST_MD5_LENGTH + SIPE_DIGEST_SHA1_LENGTH);
 	guchar *signature;
 	gsize length;
+
+	if (state->version >= TLS_PROTOCOL_VERSION_1_2) {
+		g_free(digests);
+		return(tls_certificate_verify12(state));
+	}
 
 	/* calculate digests */
 	sipe_digest_md5_end(state->md5_context, digests);
@@ -1608,15 +1820,23 @@ static struct tls_compiled_message *tls_client_finished(struct tls_internal_stat
 	guchar *verify;
 	struct tls_compiled_message *cmsg;
 	struct Finished_host msg;
+	gsize digests_length = SIPE_DIGEST_MD5_LENGTH + SIPE_DIGEST_SHA1_LENGTH;
 
 	/* calculate digests */
-	sipe_digest_md5_end(state->md5_context, digests);
-	sipe_digest_sha1_end(state->sha1_context, digests + SIPE_DIGEST_MD5_LENGTH);
+	if (state->version >= TLS_PROTOCOL_VERSION_1_2) {
+		/* 32 bytes, fits in the 36 for MD5 and SHA-1 */
+		sipe_digest_sha256_end(state->sha256_context, digests);
+		digests_length = SIPE_DIGEST_SHA256_LENGTH;
+	} else {
+		sipe_digest_md5_end(state->md5_context, digests);
+		sipe_digest_sha1_end(state->sha1_context, digests + SIPE_DIGEST_MD5_LENGTH);
+	}
 
 	/*
 	 * verify_data = PRF(master_secret, "client finished",
 	 *                   MD5(handshake_messages) +
 	 *                   SHA-1(handshake_messages)) [0..11];
+	 * TLS 1.2: SHA-256(handshake_messages) instead of both
 	 */
 	verify = sipe_tls_prf(state,
 			      state->master_secret,
@@ -1624,7 +1844,7 @@ static struct tls_compiled_message *tls_client_finished(struct tls_internal_stat
 			      (guchar *) "client finished",
 			      15,
 			      digests,
-			      SIPE_DIGEST_MD5_LENGTH + SIPE_DIGEST_SHA1_LENGTH,
+			      digests_length,
 			      TLS_ARRAY_VERIFY_LENGTH);
 	g_free(digests);
 	memcpy(msg.verify.verify, verify, TLS_ARRAY_VERIFY_LENGTH);
@@ -1644,21 +1864,33 @@ static gboolean tls_client_hello(struct tls_internal_state *state)
 	guint32 now   = time(NULL);
 	guint32 now_N = GUINT32_TO_BE(now);
 	struct ClientHello_host msg = {
-		{ TLS_PROTOCOL_VERSION_1_0 },
+		/* SfbMac: the newest version we can, the server takes it or an older one */
+		{ TLS_PROTOCOL_VERSION_1_2 },
 		{ 0, { 0 } },
 		{ 0 /* empty SessionID */ },
-		{ 5,
+		{ 7,
 		  {
-			  TLS_RSA_WITH_RC4_128_MD5,
-			  TLS_RSA_WITH_RC4_128_SHA,
-			  TLS_RSA_WITH_AES_128_CBC_SHA,
+			  TLS_RSA_WITH_AES_256_CBC_SHA256,
+			  TLS_RSA_WITH_AES_128_CBC_SHA256,
 			  TLS_RSA_WITH_AES_256_CBC_SHA,
-			  TLS_RSA_EXPORT_WITH_RC4_40_MD5
+			  TLS_RSA_WITH_AES_128_CBC_SHA,
+			  /* for old servers only */
+			  TLS_RSA_WITH_RC4_128_SHA,
+			  TLS_RSA_WITH_RC4_128_MD5,
+			  TLS_EMPTY_RENEGOTIATION_INFO_SCSV
 		  }
 		},
 		{ 1,
 		  {
 			  TLS_COMP_METHOD_NULL
+		  }
+		},
+		{ 4,
+		  {
+			  TLS_SIGNATURE_RSA_SHA256,
+			  TLS_SIGNATURE_RSA_SHA384,
+			  TLS_SIGNATURE_RSA_SHA512,
+			  TLS_SIGNATURE_RSA_SHA1
 		  }
 		}
 	};
@@ -1709,11 +1941,11 @@ static gboolean tls_server_hello(struct tls_internal_state *state)
 			gsize part3_length;
 			guchar *merged;
 			gsize length;
-			/* ChangeCipherSpec is always the same */
-			static const guchar part2[] = {
+			/* ChangeCipherSpec */
+			const guchar part2[] = {
 				TLS_RECORD_TYPE_CHANGE_CIPHER_SPEC,
-				(TLS_PROTOCOL_VERSION_1_0 >> 8) & 0xFF,
-				TLS_PROTOCOL_VERSION_1_0 & 0xFF,
+				(state->version >> 8) & 0xFF,
+				state->version & 0xFF,
 				0x00, 0x01, /* length: 1 byte        */
 				0x01        /* change_cipher_spec(1) */
 			};
@@ -1829,6 +2061,7 @@ struct sipe_tls_state *sipe_tls_start(gpointer certificate)
 	state->state        = TLS_HANDSHAKE_STATE_START;
 	state->md5_context  = sipe_digest_md5_start();
 	state->sha1_context = sipe_digest_sha1_start();
+	state->sha256_context = sipe_digest_sha256_start();
 	state->common.algorithm = SIPE_TLS_DIGEST_ALGORITHM_NONE;
 
 	return((struct sipe_tls_state *) state);
@@ -1904,6 +2137,8 @@ void sipe_tls_free(struct sipe_tls_state *state)
 			sipe_digest_md5_destroy(internal->md5_context);
 		if (internal->sha1_context)
 			sipe_digest_sha1_destroy(internal->sha1_context);
+		if (internal->sha256_context)
+			sipe_digest_sha256_destroy(internal->sha256_context);
 		sipe_cert_crypto_destroy(internal->server_certificate);
 		g_free(state->out_buffer);
 		g_free(state);

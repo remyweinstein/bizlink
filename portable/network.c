@@ -13,6 +13,7 @@ typedef struct {
 	GQueue messages;
 	gchar *ip;
 	guint refs;
+	guint timeout;         /* until connected */
 	gboolean failed;
 } Transport;
 
@@ -40,8 +41,15 @@ static gboolean active(Transport *t)
 	return t->client && t->client->valid && !t->failed;
 }
 
+static void stop_waiting(Transport *t)
+{
+	if (t->timeout) g_source_remove(t->timeout);
+	t->timeout = 0;
+}
+
 static void fail(Transport *t, GError *error)
 {
+	stop_waiting(t);
 	if (active(t)) {
 		t->failed = TRUE;
 		t->setup.error(&t->conn, error ? error->message : "Server disconnected");
@@ -122,6 +130,18 @@ static void write_next(Transport *t)
 		msg, strlen(msg), G_PRIORITY_DEFAULT, t->cancel, written, retain(t));
 }
 
+/* Without it a silent address holds the sign-in for minutes. */
+static gboolean too_long(gpointer data)
+{
+	Transport *t = data;
+	t->timeout = 0;
+	retain(t);
+	g_cancellable_cancel(t->cancel);
+	fail(t, g_error_new_literal(G_IO_ERROR, G_IO_ERROR_TIMED_OUT, "The server does not answer"));
+	release(t);
+	return G_SOURCE_REMOVE;
+}
+
 static void connected(GObject *source, GAsyncResult *result, gpointer data)
 {
 	Transport *t = data;
@@ -130,6 +150,7 @@ static void connected(GObject *source, GAsyncResult *result, gpointer data)
 	if (!t->socket) {
 		fail(t, error);
 	} else if (active(t)) {
+		stop_waiting(t);
 		keep_alive(t->socket);
 		GSocketAddress *addr = g_socket_connection_get_local_address(t->socket, NULL);
 		if (G_IS_INET_SOCKET_ADDRESS(addr)) {
@@ -163,6 +184,7 @@ struct sipe_transport_connection *sipe_backend_transport_connect(
 	g_socket_client_connect_to_host_async(client, setup->server_name, setup->server_port,
 		t->cancel, connected, retain(t));
 	g_object_unref(client);
+	t->timeout = g_timeout_add_seconds(sfb_connect_timeout(t->client), too_long, t);
 	return &t->conn;
 }
 
@@ -189,6 +211,7 @@ void sipe_backend_transport_disconnect(struct sipe_transport_connection *conn)
 {
 	Transport *t = (Transport *)conn;
 	if (!t || !t->client) return;
+	stop_waiting(t);
 	t->client->transports = g_list_remove(t->client->transports, t);
 	t->client = NULL;
 	g_cancellable_cancel(t->cancel);

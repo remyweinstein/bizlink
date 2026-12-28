@@ -373,6 +373,23 @@ Popup {
                     text:qsTr("The conf: links of Skype for Business in the browser and mail. BizLink asks before it joins.")
                 }
             }
+            Heading { text:qsTr("Introduce itself to the server as") }
+            Section {
+                Repeater {
+                    model:[{id:"bizlink",title:"BizLink"},{id:"official",title:qsTr("Official client")}]
+                    Option {
+                        required property var modelData
+                        objectName:"clientName_"+modelData.id
+                        text:modelData.title
+                        checked:(biz.settings.clientName||"bizlink")===modelData.id
+                        onClicked:biz.setting("clientName",modelData.id)
+                    }
+                }
+                Caption {
+                    Layout.fillWidth:true; wrapMode:Text.Wrap; font.pixelSize:11; color:win.sub
+                    text:qsTr("For servers that let in only the clients they know. Works from the next sign-in. Other BizLink users then take you for a Skype user: you get no read receipts from them, and their reactions come as text.")
+                }
+            }
             Heading { text:qsTr("Close button") }
             Section {
                 Repeater {

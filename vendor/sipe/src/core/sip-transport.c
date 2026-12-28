@@ -225,6 +225,9 @@ static gboolean auth_can_retry(struct sip_transport *transport,
 	return(retry);
 }
 
+/* SfbMac: see sipe-webticket.c */
+gboolean sfb_backend_browser(struct sipe_core_public *sipe_public);
+
 static void initialize_auth_retry(struct sipe_core_private *sipe_private,
 				  struct sip_auth *auth)
 {
@@ -1331,7 +1334,9 @@ static gboolean process_register_response(struct sipe_core_private *sipe_private
 				if (!auth_hdr) {
 					sipe_backend_connection_error(SIPE_CORE_PUBLIC,
 								      SIPE_CONNECTION_ERROR_AUTHENTICATION_IMPOSSIBLE,
-								      SIPE_CORE_PRIVATE_FLAG_IS(SSO) ? /* SfbMac */
+								      sfb_backend_browser(SIPE_CORE_PUBLIC) ? /* SfbMac */
+								      "The server did not accept the browser sign-in" :
+								      SIPE_CORE_PRIVATE_FLAG_IS(SSO) ?
 								      "The server did not accept the Kerberos sign-in" :
 								      _("Incompatible authentication scheme chosen"));
 					return TRUE;

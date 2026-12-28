@@ -62,6 +62,8 @@ struct sfb_client {
 	gchar *server;
 	gchar *port;
 	gchar *user_agent;
+	gboolean browser;        /* SFB_AUTH_BROWSER */
+	GHashTable *tokens;      /* resource -> struct sfb_token */
 
 	gboolean valid;          /* FALSE once disconnecting */
 	gboolean connected;
@@ -86,6 +88,16 @@ struct sfb_client {
 #endif
 	int64_t next_search_token;
 };
+
+/* How long a connection may take to open, TLS included. While the client looks for
+ * the server itself, an address that keeps silent must leave time for the next ones
+ * (the GUI waits for a minute then). */
+#define SFB_CONNECT_TIMEOUT_SEC 20
+#define SFB_SEARCH_TIMEOUT_SEC 7
+static inline guint sfb_connect_timeout(const sfb_client *c)
+{
+	return c && !c->server && !c->connected ? SFB_SEARCH_TIMEOUT_SEC : SFB_CONNECT_TIMEOUT_SEC;
+}
 
 /* serial queue that runs the SIPE core and all backend callbacks */
 #ifndef SFB_PORTABLE

@@ -37,4 +37,8 @@ void apple_ews(int, const char *);
 void apple_calendar(const char *, const char *, const char *);
 char *apple_events();
 char *apple_password(const char *, const char *);
+// The sign-in page in a window until it goes to the address given second. The answer, on the main
+// thread: the number, that address in full or why the page did not open; neither if the user closed it.
+void apple_sign_in(const char *, const char *, int, void (*)(int, const char *, const char *));
+void apple_sign_in_close();
 }

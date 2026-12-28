@@ -67,6 +67,7 @@ struct sipe_svc {
 
 struct sipe_svc_session {
 	struct sipe_http_session *session;
+	gchar *sfb_bearer; /* SfbMac */
 };
 
 static void sipe_svc_request_free(struct sipe_core_private *sipe_private,
@@ -122,8 +123,16 @@ void sipe_svc_session_close(struct sipe_svc_session *session)
 {
 	if (session) {
 		sipe_http_session_close(session->session);
+		g_free(session->sfb_bearer);
 		g_free(session);
 	}
+}
+
+/* SfbMac */
+void sfb_svc_session_bearer(struct sipe_svc_session *session, const gchar *token)
+{
+	g_free(session->sfb_bearer);
+	session->sfb_bearer = g_strdup(token);
 }
 
 static void sipe_svc_https_response(struct sipe_core_private *sipe_private,
@@ -198,8 +207,12 @@ static gboolean sipe_svc_https_request(struct sipe_core_private *sipe_private,
 				 body ? body : "<EMPTY>");
 	} else {
 		if (body) {
-			gchar *headers = g_strdup_printf("SOAPAction: \"%s\"\r\n",
-							 soap_action);
+			gchar *headers = g_strdup_printf("SOAPAction: \"%s\"\r\n%s%s%s",
+							 soap_action,
+							 session->sfb_bearer ? "Authorization: Bearer " : "",
+							 session->sfb_bearer ? session->sfb_bearer : "",
+							 session->sfb_bearer ? "\r\n" : "");
+			sfb_svc_session_bearer(session, NULL);
 
 			request = sipe_http_request_post(sipe_private,
 							 uri,

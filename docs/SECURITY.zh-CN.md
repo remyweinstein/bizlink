@@ -12,7 +12,7 @@
   通过 TLS 连接后，您的服务器可以将客户端重定向到未加密的连接（TCP），BizLink 会照做。
 - 只有在您要求时才保存密码，并保存在系统的凭据存储中。
 - 电脑上的消息记录**未加密**。
-- 不支持通过浏览器登录，也不支持 MFA。
+- 通过浏览器登录（包括 MFA）是新功能，尚未在真实服务器上验证。
 - BizLink 未经过独立的安全审计。[源代码](https://github.com/remyweinstein/bizlink)以 GPLv2+ 许可开放。
 
 ## 连接到哪里
@@ -22,7 +22,7 @@
 | Skype for Business Server | 基于 TLS 的 SIP，默认端口 5061 | 登录、状态、消息、建立通话 |
 | Skype for Business 和 Exchange 的 Web 服务 | HTTPS；查找服务时也会尝试 HTTP，但不发送密码 | 查找服务器、通讯录、日历 |
 | 对方或贵组织的 Edge Server | UDP 和 TCP，每次通话选择端口 | 通话、屏幕共享、文件 |
-| `login.microsoftonline.com` 和贵组织的 ADFS | HTTPS，仅当 Web 服务要求联合登录时 | 使用用户名和密码登录这些服务 |
+| `login.microsoftonline.com` 和贵组织的 ADFS | HTTPS，仅当 Web 服务要求联合登录或选择“浏览器”方式时 | 登录：使用用户名和密码，或在其自己的页面上 |
 | `api.github.com`、`github.com` | HTTPS | 检查更新，并在您同意后下载；语音输入所需的语音模型，同样在您同意后下载 |
 
 可在设置中关闭“自动检查更新”，或设置环境变量 `BIZLINK_NO_UPDATE_CHECK` 来停用更新检查。
@@ -32,10 +32,19 @@
 - “记住密码并自动登录”将密码保存在钥匙串（macOS）、凭据管理器（Windows）或 Secret Service（Linux）中。
   关闭该选项会删除已保存的密码。不启用时，密码仅在程序运行期间保留在内存中。
 - 支持 NTLM（第 2 版）、TLS-DSK 和 Kerberos。Kerberos 使用系统票据，无需密码；目前仅在测试服务器上验证过。
+- SIP 内的 TLS-DSK 握手使用 TLS 1.2（AES、SHA-256）；如果服务器不支持更新的版本，则使用 1.1 或 1.0。
+  不支持在此处仅允许 ECDHE 或仅允许 TLS 1.3 的服务器。
 - Web 服务只能通过 HTTPS 获得密码或由其生成的 NTLM 响应。对于来自会议链接、联系人名片或 HTTP 响应的地址，
   只有当它位于您的登录地址或邮件地址的域内，或者是已找到的 Exchange 服务器时，才会发送。
   0.10.3 及更早版本没有此项检查：**请更新**。
-- 不支持通过浏览器登录（ADFS）、Entra ID 和 MFA。请不要为 BizLink 放宽安全策略：如果策略要求 MFA，请使用官方客户端。
+- “浏览器”方式（带 PKCE 的 OAuth 2.0）仅通过 HTTPS 打开服务器指定的 ADFS 或 Entra ID 页面。BizLink 不保存您在页面上输入的内容。
+  在 macOS 上，页面显示在 BizLink 的窗口中，标题显示其主机名，不保留 cookie；填写组织的应用程序 ID 后，页面在您的浏览器中打开，
+  响应发送到 `localhost:47815`。访问令牌只发送给它所对应的 Web 服务。启用“自动登录”时，刷新令牌保存在原本存放密码的位置。令牌不写入日志。
+- 没有自己的应用程序 ID 时，BizLink 使用 Microsoft Office 的 ID，因此在 ADFS 或 Entra ID 日志中显示为 Office。
+  管理员如需区分或仅允许 BizLink，可单独注册。
+- “客户端标识：官方客户端”会发送 Skype for Business 2016 的 User-Agent，默认关闭。它可能绕过客户端版本策略，
+  请先询问管理员：最好在策略中允许 `BizLink`。
+- 请不要为 BizLink 放宽安全策略：如果策略不允许 BizLink，请使用官方客户端。
 
 ## 消息、通话和文件
 

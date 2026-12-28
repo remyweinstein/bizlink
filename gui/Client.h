@@ -3,6 +3,7 @@
 #include "csipe.h"
 #include "Recordings.h"
 #include "Organization.h"
+#include "SignIn.h"
 #include <QObject>
 #include <QMap>
 #include <QSet>
@@ -101,7 +102,7 @@ public:
     Q_INVOKABLE void meeting(QString link, bool audio);
     Q_INVOKABLE void startMeeting(bool audio);   // a new one, with nobody invited yet
     // A meeting for later in the calendar, with a link to a new Skype meeting if "skype": "title", "start", "end" (Unix time),
-    // "location", "text", "people" (addresses). How it goes is in data.plan: "state" (busy, done, failed),
+    // "location", "text", "people" (addresses), "wanted" (whether they are asked for a reply). How it goes is in data.plan: "state" (busy, done, failed),
     // "error", "link".
     Q_INVOKABLE void planMeeting(QVariantMap meeting);
     Q_INVOKABLE void forgetPlan();
@@ -284,6 +285,13 @@ private:
     QString ownNote, ownName, profile, loginName, hostName, servicePort, historyFile;
     QByteArray credential;
     bool kerberos = false;   // signed in with the ticket of the system: no login, no password
+    bool browser = false;    // signed in on a page of the organization: no login, no password either
+    SignIn pageSignIn;
+    bool pageDeclined = false;   // the user closed the page while online: not shown again until the next connection
+    void signInNeeded(const QUrl &page, const QString &resource);
+    void signedInOnPage(const QString &resource);
+    void pageFailed(const QString &reason, bool cancelled, bool network);
+    static QString slotFor(const QString &id, const QString &name, const QString &host, const QString &port, bool browser);
     QVariantList meetings, recentCalls, directory;
     QVariantList screens;
     QString screensState, screensError;
@@ -362,6 +370,7 @@ private:
     void loadHistory();
     static QString finishedCallNotice(qint64 seconds);
     static bool repairCallNotice(QVariantMap &message);
+    bool recoverCallDurations();
     void saveHistory();
     // Group conversations are keyed by their live session: a finished one gets
     // a key of its own, so that a new session never lands in it.

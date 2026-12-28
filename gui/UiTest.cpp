@@ -243,6 +243,10 @@ private Q_SLOTS:
             QCOMPARE(Client::storedText("Пропущенный звонок"),QString("Пропущенный звонок"));
             QCOMPARE(Client::nativeText("The message for bob@example.org was not delivered: the person is offline"),
                      QString("Сообщение для bob@example.org не доставлено: собеседник не в сети"));
+            QCOMPARE(Client::nativeText("The message for Bob was not delivered: the server has no connection with the person's organization"),
+                     QString("Сообщение для Bob не доставлено: у сервера нет связи с организацией собеседника"));
+            QCOMPARE(Client::nativeText("The message for Bob was not delivered: the server does not allow messages to this person"),
+                     QString("Сообщение для Bob не доставлено: сервер не разрешает писать этому человеку"));
             QCOMPARE(Client::nativeText("Screen sharing · Could not prepare the media streams"),
                      QString("Презентация · Не удалось подготовить медиапотоки"));
             QCOMPARE(Client::nativeText("Meeting audio is unavailable · text\n(error 3110)"),
@@ -1029,6 +1033,8 @@ private Q_SLOTS:
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ACTIVE,0,call});
         client.handleMedia({SFB_EV_CALL,peer,nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,call});
         QVERIFY(client.messagesFor(id).last().toMap()["text"].toString().startsWith("Call ended, 0:"));
+        QVERIFY(client.recentCalls.at(0).toMap().contains("duration"));
+        QVERIFY(!client.recentCalls.at(1).toMap().contains("duration"));   // the missed one
 #endif
         constexpr qint64 ended=29958050LL*60+40;
         QVariantMap old={{"notice",true},{"date",ended*1000},{"text","Звонок завершён, 29958050:40"}};
@@ -1038,6 +1044,29 @@ private Q_SLOTS:
         QCOMPARE(old["text"].toString(),QString("Call ended"));
         QVERIFY(!Client::repairCallNotice(old));
         QVERIFY(!Client::repairCallNotice(valid));
+    }
+
+    // Older logs have no durations: they are taken from the notices in the chats.
+    void durationsOfOlderCalls()
+    {
+        Client client;
+        const auto notice=[](qint64 at,const char *text){ return QVariantMap{{"notice",true},{"date",at*1000},{"text",text}}; };
+        client.peers["anna@example.org"].items={notice(100210,"Call ended, 3:20"),notice(200075,"Звонок завершён, 1:05"),
+                                              notice(300020,"Call ended, 0:10"),notice(300050,"Call ended, 0:10")};
+        const QString conference="owner@example.org;gruu;opaque=app:conf:audio-video:id:abc";
+        client.peers["past:1"].conferenceKey=Calendar::conferenceKey(conference);
+        client.peers["past:1"].items={notice(504000,"Call ended, 66:40")};
+        const auto call=[](const QString &uri,qint64 start){ return QVariantMap{{"uri",uri},{"start",start},{"kind","outgoing"}}; };
+        client.recentCalls={call(conference,499998),call("anna@example.org",400000),call("anna@example.org",300000),
+                            call("anna@example.org",200000),call("anna@example.org",100000)};
+        QVERIFY(client.recoverCallDurations());
+        const auto length=[&](int i){ return client.recentCalls.at(i).toMap().value("duration"); };
+        QCOMPARE(length(0).toInt(),4000);
+        QVERIFY(!length(1).isValid());   // no notice
+        QVERIFY(!length(2).isValid());   // two notices fit
+        QCOMPARE(length(3).toInt(),65);
+        QCOMPARE(length(4).toInt(),200);
+        QVERIFY(!client.recoverCallDurations());
     }
 
     void undeliveredToOfflinePerson()
@@ -1272,6 +1301,162 @@ private Q_SLOTS:
         client.reconnect.stop();
         client.reset();
         QVERIFY(!client.kerberos);
+    }
+
+    void browserSignIn()
+    {
+        // The page of the organization and its answer.
+        SignIn signIn;
+        QUrl page("https://sts.example.org/adfs/oauth2/authorize?wa=1");
+        QUrl shown;
+        QStringList done, failures;
+        connect(&signIn,&SignIn::showPage,this,[&](const QUrl &address){ shown=address; });
+        connect(&signIn,&SignIn::done,this,[&](const QString &resource){ done<<resource; });
+        connect(&signIn,&SignIn::failed,this,[&](const QString &reason,bool,bool){ failures<<reason; });
+        signIn.start(page,"https://web.example.org/","anna+1@example.org","own-application");
+        QVERIFY(signIn.busy() && shown.isValid());
+        const QUrlQuery asked(shown);
+        QCOMPARE(shown.host(),QString("sts.example.org"));
+        QCOMPARE(asked.queryItemValue("wa"),QString("1"));
+        QCOMPARE(asked.queryItemValue("client_id"),QString("own-application"));
+        QCOMPARE(asked.queryItemValue("resource",QUrl::FullyDecoded),QString("https://web.example.org/"));
+        QVERIFY(shown.query(QUrl::FullyEncoded).contains("anna%2B1"));
+        QCOMPARE(asked.queryItemValue("code_challenge").toLatin1(),
+            QCryptographicHash::hash(signIn.verifier,QCryptographicHash::Sha256).toBase64(QByteArray::Base64UrlEncoding|QByteArray::OmitTrailingEquals));
+        QTcpSocket stranger;
+        stranger.connectToHost(QHostAddress::LocalHost,SignIn::answerPort);
+        stranger.write("GET /?code=stolen&state=wrong HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        QTRY_COMPARE(stranger.state(),QAbstractSocket::UnconnectedState);
+        QVERIFY(stranger.readAll().startsWith("HTTP/1.1 404"));
+        QVERIFY(signIn.busy() && failures.isEmpty());
+        // The page says no, in words of its own.
+        QTcpSocket refusal;
+        refusal.connectToHost(QHostAddress::LocalHost,SignIn::answerPort);
+        refusal.write("GET /?error=server_error&error_description=No+<b>second</b>+factor&state="+signIn.state+" HTTP/1.1\r\nHost: localhost\r\n\r\n");
+        QTRY_COMPARE(failures.size(),1);
+        QCOMPARE(failures.first(),QString("No &lt;b&gt;second&lt;/b&gt; factor"));
+        QVERIFY(!signIn.busy() && !signIn.server);
+        failures.clear();
+        // Only an encrypted page is opened.
+        shown.clear();
+        signIn.start(QUrl("http://sts.example.org/adfs/oauth2/authorize"),"https://web.example.org/","a@example.org","own");
+        QVERIFY(shown.isEmpty() && failures.size()==1);
+        // Without an application ID a window of ours is needed.
+        failures.clear();
+        signIn.ownPage=false;
+        signIn.start(page,"https://web.example.org/","a@example.org",{});
+        QVERIFY(shown.isEmpty() && failures.size()==1);
+        QVERIFY(done.isEmpty() && signIn.tokens().isEmpty());
+        signIn.given["https://web.example.org/"]={{"secret",QDateTime::currentSecsSinceEpoch()+60},QDateTime::currentSecsSinceEpoch()};
+        signIn.given["https://old.example.org/"]={{"secret",QDateTime::currentSecsSinceEpoch()-1},0};
+        QCOMPARE(signIn.tokens().keys(),QStringList{"https://web.example.org/"});
+        QVERIFY(signIn.fresh("https://web.example.org/") && !signIn.fresh("https://old.example.org/"));
+        signIn.clear();
+        QVERIFY(signIn.tokens().isEmpty());
+    }
+
+    void browserTokens()
+    {
+        // The code becomes a token, and then the refresh token does: ADFS is a server here.
+        QTcpServer sts;
+        QVERIFY(sts.listen(QHostAddress::LocalHost));
+        QList<QByteArray> asked;
+        QByteArray reply;
+        int status=200;
+        connect(&sts,&QTcpServer::newConnection,this,[&]{
+            auto socket=sts.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,this,[&,socket]{
+                const auto text=socket->property("text").toByteArray()+socket->readAll();
+                socket->setProperty("text",text);
+                const auto end=text.indexOf("\r\n\r\n");
+                static const QRegularExpression length("content-length: (\\d+)",QRegularExpression::CaseInsensitiveOption);
+                if (end<0 || text.size()<end+4+length.match(text).captured(1).toInt()) return;
+                asked<<text.left(text.indexOf(' ',5))+"?"+text.mid(end+4);
+                socket->write("HTTP/1.1 "+QByteArray::number(status)+" X\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: "
+                    +QByteArray::number(reply.size())+"\r\n\r\n"+reply);
+                socket->disconnectFromHost();
+            });
+        });
+        struct Here : QNetworkAccessManager {
+            quint16 port;
+            QNetworkReply *createRequest(Operation op,const QNetworkRequest &request,QIODevice *data) override {
+                auto here=request;
+                auto url=request.url();
+                if (url.scheme()!="https" || url.host()!="sts.example.org") qFatal("a token asked for elsewhere");
+                url.setScheme("http"); url.setHost("127.0.0.1"); url.setPort(port);
+                here.setUrl(url);
+                return QNetworkAccessManager::createRequest(op,here,data);
+            }
+        } here;
+        here.port=sts.serverPort();
+        SignIn signIn;
+        signIn.net=&here;
+        const QUrl page("https://sts.example.org/adfs/oauth2/authorize");
+        const QString web("https://web.example.org/");
+        int pages=0;
+        QStringList done, failures;
+        connect(&signIn,&SignIn::showPage,this,[&]{ ++pages; });
+        connect(&signIn,&SignIn::done,this,[&](const QString &resource){ done<<resource; });
+        connect(&signIn,&SignIn::failed,this,[&](const QString &reason,bool,bool){ failures<<reason; });
+        signIn.start(page,web,"a@example.org","own");
+        QCOMPARE(pages,1);
+        const auto verifier=signIn.verifier;
+        reply=R"({"access_token":"first","refresh_token":"later","expires_in":"3600"})";
+        signIn.answered(QUrl("http://localhost:47815/?code=a%2Bb&state="+QString(signIn.state)));
+        QTRY_COMPARE(done,QStringList{web});
+        QCOMPARE(signIn.tokens().value(web).value,QByteArray("first"));
+        QVERIFY(!signIn.busy());
+        QVERIFY(asked[0].startsWith("POST /adfs/oauth2/token?"));
+        for (const QByteArray &part:{QByteArray("grant_type=authorization_code"),QByteArray("code=a%2Bb"),"code_verifier="+verifier,
+                                     QByteArray("client_id=own"),QByteArray("resource=https%3A%2F%2Fweb.example.org%2F")})
+            QVERIFY2(asked[0].contains(part),part);
+        // The next one needs nobody.
+        reply=R"({"access_token":"second","expires_in":60})";
+        signIn.start(page,"https://pool.example.org/","a@example.org","own");
+        QTRY_COMPARE(done.size(),2);
+        QCOMPARE(pages,1);
+        QVERIFY(asked[1].contains("grant_type=refresh_token") && asked[1].contains("refresh_token=later"));
+        QCOMPARE(signIn.refreshToken(),QByteArray("later"));
+        // Too old: the page again. A server that is out of order: the token stays.
+        status=503; reply.clear();
+        signIn.start(page,web,"a@example.org","own");
+        QTRY_COMPARE(failures.size(),1);
+        QCOMPARE(signIn.refreshToken(),QByteArray("later"));
+        status=400; reply=R"({"error":"invalid_grant","error_description":"expired"})";
+        signIn.start(page,web,"a@example.org","own");
+        QTRY_COMPARE(pages,2);
+        QVERIFY(signIn.busy() && signIn.refreshToken().isEmpty());
+    }
+
+    void browserSignInOfClient()
+    {
+        Client client;
+        const auto needed=[&] {
+            sfb_event e{};
+            e.kind=SFB_EV_SIGN_IN; e.a="https://sts.example.org/adfs/oauth2/authorize"; e.b="https://web.example.org/";
+            client.handle(e);
+        };
+        client.mode="connecting"; client.profile="me@example.org";
+        needed();
+        QVERIFY(!client.pageSignIn.busy());   // not asked for: nothing opens by itself
+        client.browser=true;
+        // The server does not like the token it was given: no endless circle.
+        client.pageSignIn.given["https://web.example.org/"]={{"secret",QDateTime::currentSecsSinceEpoch()+60},QDateTime::currentSecsSinceEpoch()};
+        needed();
+        QCOMPARE(client.state(),QString("login"));
+        QCOMPARE(client.error(),QString("Сервер не принял вход через браузер"));
+        QVERIFY(!client.browser && client.pageSignIn.tokens().isEmpty());
+        // The user closed the page: back to the sign-in page without a complaint.
+        client.dismiss();
+        client.mode="connecting"; client.browser=true;
+        client.pageFailed("cancelled",true,false);
+        QCOMPARE(client.state(),QString("login"));
+        QVERIFY(client.error().isEmpty());
+        // A lost network after a good sign-in is waited out.
+        client.mode="retry"; client.browser=client.wasOnline=true;
+        client.pageFailed("network",false,true);
+        QCOMPARE(client.state(),QString("retry"));
+        QVERIFY(client.reconnect.isActive());
     }
 
 #ifdef SFB_QT_MAC
@@ -1950,8 +2135,9 @@ private Q_SLOTS:
         QDesktopServices::unsetUrlHandler("file");
         QCOMPARE(file.toLocalFile(),path);
         QCOMPARE(receiver.last.toLocalFile(),dir.path());
-        client.meetings={QVariantMap{{"id","1"},{"start",1300},{"title","План"}},
-                         QVariantMap{{"id","2"},{"start",1200},{"cancelled",true}}};
+        QSettings().remove("reminded");   // left by a run that failed half way
+        client.meetings={QVariantMap{{"id","1"},{"start",1300},{"title","План"},{"reminder",5}},
+                         QVariantMap{{"id","2"},{"start",1200},{"reminder",5},{"cancelled",true}}};
         client.checkReminders(999);
         QCOMPARE(alerts.size(),3);
         client.checkReminders(1000);
@@ -1959,6 +2145,25 @@ private Q_SLOTS:
         QCOMPARE(alerts.size(),4);
         client.activateNotification(alerts.last().last().toString());
         QCOMPARE(opened.first().first().toString(),QString("1"));
+        // Only as set in Exchange: once, at its time, and not at all without a reminder.
+        client.meetings={QVariantMap{{"id","3"},{"start",10000},{"title","План"},{"reminder",15}},
+                         QVariantMap{{"id","4"},{"start",10000}},
+                         QVariantMap{{"id","5"},{"start",20000},{"reminder",0}}};
+        client.checkReminders(9099);
+        QCOMPARE(alerts.size(),4);
+        client.checkReminders(9100);
+        client.checkReminders(9700);
+        client.checkReminders(9999);
+        QCOMPARE(alerts.size(),5);
+        QCOMPARE(alerts.last().last().toString(),QString("meeting:3"));
+        client.reminded.clear();   // as after a restart
+        client.checkReminders(9200);
+        client.checkReminders(19999);
+        QCOMPARE(alerts.size(),5);
+        client.checkReminders(20000);
+        client.checkReminders(20001);
+        QCOMPARE(alerts.size(),6);
+        QSettings().remove("reminded");
     }
 
     void rejectPlaintext()
@@ -2030,6 +2235,7 @@ private Q_SLOTS:
             <t:ItemId Id="example"/><t:Subject>План &amp; бюджет</t:Subject><t:IsMeeting>true</t:IsMeeting>
             <t:MyResponseType>NoResponseReceived</t:MyResponseType><t:CalendarItemType>Occurrence</t:CalendarItemType>
             <t:IsResponseRequested>false</t:IsResponseRequested>
+            <t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>
             <t:Start>2026-01-08T10:00:00Z</t:Start><t:End>2026-01-08T11:00:00Z</t:End>
             <t:Organizer><t:Mailbox><t:Name>Анна</t:Name></t:Mailbox></t:Organizer>
             <t:ExtendedProperty><t:Value>https://meet.example.org/test</t:Value></t:ExtendedProperty>
@@ -2043,6 +2249,12 @@ private Q_SLOTS:
         QCOMPARE(m["response"].toString(),QString("noResponseReceived"));
         QVERIFY(m["recurring"].toBool());
         QVERIFY(!m["wanted"].toBool());
+        QCOMPARE(m["reminder"].toInt(),15);
+        QVERIFY(xml.contains("item:ReminderMinutesBeforeStart"));
+        auto silent=Calendar::parse("<R><ResponseCode>NoError</ResponseCode><CalendarItem><ItemId Id=\"1\"/><ReminderIsSet>false</ReminderIsSet>"
+            "<ReminderMinutesBeforeStart>15</ReminderMinutesBeforeStart><Start>2026-01-08T10:00:00Z</Start><End>2026-01-08T11:00:00Z</End></CalendarItem></R>",error);
+        QCOMPARE(silent.size(),1);
+        QVERIFY(!silent.first().toMap().contains("reminder"));
         QCOMPARE(m["link"].toString(),QString("https://meet.example.org/test"));
         QCOMPARE(m["end"].toLongLong()-m["start"].toLongLong(),3600);
         QVERIFY(Calendar::parse("<ResponseCode>ErrorAccessDenied</ResponseCode>",error).isEmpty());
@@ -2087,7 +2299,7 @@ private Q_SLOTS:
         QMap<QString,QStringList> texts;
         QVERIFY(read(Calendar::createRequest(meeting),order,texts));
         QCOMPARE(order,(QStringList{"Subject","Body","ReminderIsSet","ReminderMinutesBeforeStart","ExtendedProperty","ExtendedFieldURI","Value","Start","End",
-            "LegacyFreeBusyStatus","Location","RequiredAttendees","Attendee","Mailbox","EmailAddress"}));
+            "LegacyFreeBusyStatus","Location","IsResponseRequested","RequiredAttendees","Attendee","Mailbox","EmailAddress"}));
         QCOMPARE(texts["Subject"],QStringList{"План %1 & <бюджет>"});
         QCOMPARE(texts["Start"],QStringList{"2026-01-01T10:00:00Z"});
         QCOMPARE(texts["End"],QStringList{"2026-01-01T10:30:00Z"});
@@ -2099,11 +2311,16 @@ private Q_SLOTS:
         const auto html=texts["Body"].first();
         QVERIFY(html.contains("Раз<br>&lt;b&gt;два&lt;/b&gt; %2"));
         QVERIFY(html.contains("href=\"https://meet.example.org/test/AB?x=1&amp;y=2\""));
+        QCOMPARE(texts["IsResponseRequested"],QStringList{"true"});
+        meeting["wanted"]=false;
+        order.clear(); texts.clear();
+        QVERIFY(read(Calendar::createRequest(meeting),order,texts));
+        QCOMPARE(texts["IsResponseRequested"],QStringList{"false"});
         // Nobody to invite: only the calendar.
         meeting.remove("people"); meeting["location"]="Переговорная";
         order.clear(); texts.clear();
         QVERIFY(read(Calendar::createRequest(meeting),order,texts));
-        QVERIFY(!order.contains("RequiredAttendees"));
+        QVERIFY(!order.contains("RequiredAttendees") && !order.contains("IsResponseRequested"));
         QCOMPARE(texts["@SendMeetingInvitations"],QStringList{"SendToNone"});
         QCOMPARE(texts["Location"],QStringList{"Переговорная"});
         {
@@ -2984,6 +3201,18 @@ private Q_SLOTS:
             client.setting("auth",SFB_AUTH_NTLM);
             QTRY_VERIFY(item("password")->isVisible());
         }
+        // The page of the organization: no password here either, and whose application it is.
+        QVERIFY(!item("application")->isVisible());
+        client.setting("auth",SFB_AUTH_BROWSER);
+        QTRY_VERIFY(!item("password")->isVisible() && !item("loginName")->isVisible() && item("application")->isVisible());
+        QCOMPARE(item("authentication")->property("displayText").toString(),QString("Браузер"));
+        QCOMPARE(item("clientName")->property("displayText").toString(),QString("BizLink"));
+        client.setting("clientName","official");
+        QTRY_COMPARE(item("clientName")->property("displayText").toString(),QString("Официальный клиент"));
+        capture("login-browser");
+        client.setting("clientName","bizlink");
+        client.setting("auth",SFB_AUTH_NTLM);
+        QTRY_VERIFY(item("password")->isVisible());
         window->resize(760,560);
         click(item("advanced"));
         QVERIFY(!item("advanced")->property("checked").toBool());
@@ -3348,6 +3577,7 @@ private Q_SLOTS:
             QVERIFY(item("planNote")->isVisible());
             item("planEnd")->setProperty("text","11:15");
             QTRY_VERIFY(item("planSend")->isEnabled());
+            QVERIFY(!item("planWanted")->isVisible());   // nobody to ask yet
             click(item("planAdd"));
             QTRY_VERIFY(item("personQuery") && item("personQuery")->isVisible());
             QTest::qWait(150);
@@ -3358,6 +3588,9 @@ private Q_SLOTS:
             QTRY_VERIFY(item("planPerson0"));
             QTest::qWait(200);
             capture("plan-meeting");
+            QVERIFY(item("planWanted")->isVisible() && item("planWanted")->property("checked").toBool());
+            click(item("planWanted"));
+            QVERIFY(!item("planWanted")->property("checked").toBool());
             // A place means an ordinary meeting, until the user says otherwise.
             const auto skype=[&]{ return item("planSkype")->property("checked").toBool(); };
             QVERIFY(skype());
@@ -3575,6 +3808,34 @@ private Q_SLOTS:
                 QTRY_COMPARE(header->height(),whole);
                 QVERIFY(!line->isVisible());
                 window->resize(opened);
+            }
+            {
+                // Out of office: an arrow on the status of who is away, a dot at the note.
+                auto &peer=client.peers[id];
+                const auto status=peer.status;
+                const auto badge=[&]{ return item("contactPresence"); };
+                QVERIFY(!item("contactOutDot")->isVisible());
+                QVERIFY(!badge()->property("ring").toBool());
+                peer.fields["note"]=lines.first();
+                peer.fields["note_oof"]="1";
+                peer.status=10;
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(badge()->property("ring").toBool());
+                QCOMPARE(badge()->property("mark").toString(),QString("back"));
+                QVERIFY(item("contactOutDot")->isVisible());
+                int dots=0;
+                for (int row=0;row<item("people")->property("count").toInt();++row)
+                    if (auto dot=item("outDot"+QString::number(row)); dot && dot->isVisible()) ++dots;
+                QVERIFY(dots>0);
+                QTest::qWait(150);
+                capture("contact-out-of-office");
+                // Who is here is still shown so.
+                peer.status=1;
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(badge()->property("mark").toString(),QString("tick"));
+                QVERIFY(badge()->property("out").toBool());
+                peer.status=status;
+                peer.fields.remove("note_oof");
             }
             client.peers[id].fields["note"]=was;
             Q_EMIT client.peopleChanged();
@@ -3832,7 +4093,7 @@ private Q_SLOTS:
                 QTRY_COMPARE(model(rowOf(anna),"category").startsWith(":status"),false);
             }
             // The call log: one entry, then every call with the person.
-            client.recentCalls={QVariantMap{{"uri","anna@example.org"},{"start",300},{"kind","Исходящий"}},
+            client.recentCalls={QVariantMap{{"uri","anna@example.org"},{"start",300},{"kind","Исходящий"},{"duration",205}},
                                 QVariantMap{{"uri","anna@example.org"},{"start",200},{"kind","Входящий"}},
                                 QVariantMap{{"uri","anna@example.org"},{"start",100},{"kind","Пропущенный"}},
                                 QVariantMap{{"uri","ira@example.org"},{"start",50},{"kind","Исходящий"}}};
@@ -3888,13 +4149,19 @@ private Q_SLOTS:
                 auto *page=item("cardActions");
                 while (page && !page->property("recent").isValid()) page=page->parentItem();
                 QVERIFY(page);
-                page->setProperty("recent",QVariantMap{{"uri","anna@example.org"},{"title","Анна"},{"start",300},{"kind","Исходящий"}});
+                page->setProperty("recent",QVariantMap{{"uri","anna@example.org"},{"title","Анна"},{"start",300},{"kind","Исходящий"},{"duration",205}});
                 auto *actions=item("cardActions");
                 QTRY_VERIFY(actions->isVisible() && actions->width()>0);
                 capture("call-card");
+                if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
+                    client.setting("look","dark");
+                    QTest::qWait(200);
+                    capture("call-card-dark");
+                    client.setting("look","light");
+                }
                 QVERIFY(qAbs(actions->x()+actions->width()/2-actions->parentItem()->width()/2)<=1);
                 // One row: the width was enough for every button.
-                QCOMPARE(actions->height(),29.);
+                QCOMPARE(actions->height(),46.);
                 page->setProperty("recent",QVariantMap{});
             }
             menuAction("anna@example.org","deleteCall");
@@ -4769,7 +5036,7 @@ private Q_SLOTS:
             Q_EMIT client.peopleChanged();
             const QString expected=(status==1 || status==2)?"tick":
                 (status==3 || status==7 || status==8 || status==9)?"clock":
-                (status==6 || status==16 || status==17)?"minus":"";
+                (status==6 || status==16 || status==17)?"minus":status==15?"back":"";
             QCOMPARE(badge->property("mark").toString(),expected);
 #ifdef SFB_QT_MAC
             QTRY_VERIFY_WITH_TIMEOUT(badge->property("nativeReady").toBool(),1000);
@@ -4934,6 +5201,22 @@ private Q_SLOTS:
             QTRY_VERIFY(item("closeAction_quit")->property("checked").toBool());
             client.setting("closeAction","");
             QTRY_VERIFY(item("closeAction_minimize")->property("checked").toBool());
+            // Which client the server sees.
+            QVERIFY(item("clientName_bizlink")->property("checked").toBool());
+            auto official=item("clientName_official");
+            for (auto p=official->parentItem();p;p=p->parentItem())
+                if (p->inherits("QQuickFlickable")) {
+                    const auto y=official->mapToItem(p->property("contentItem").value<QQuickItem*>(),QPointF()).y();
+                    p->setProperty("contentY",y-p->height()/2);
+                    break;
+                }
+            QTest::qWait(50);
+            click(official);
+            QTRY_COMPARE(client.settings().value("clientName").toString(),QString("official"));
+            QVERIFY(official->property("checked").toBool() && !item("clientName_bizlink")->property("checked").toBool());
+            capture("settings-client");
+            client.setting("clientName","bizlink");
+            QTRY_VERIFY(item("clientName_bizlink")->property("checked").toBool());
             // The protocol log is switched here, not on the sign-in screen.
             auto protocolLog=item("protocolLog");
             QVERIFY(protocolLog);

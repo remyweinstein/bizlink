@@ -52,12 +52,16 @@ Flickable {
             Caption { visible:!!text; width:parent.width; color:"white"; font.pixelSize:14; font.weight:Font.Medium; text:profile.f.job_title||profile.staff.person?.job||"" }
             Row {
                 spacing:8
-                Presence { status:profile.p.status||0 }
+                Presence { objectName:"contactPresence"; status:profile.p.status||0; out:win.outOfOffice(profile.p) }
                 Caption { text:win.statusText(profile.p); color:"white"; font.weight:Font.Medium }
             }
         }
+        Rectangle {
+            objectName:"contactOutDot"; visible:!!profile.f.note_oof && !!note.text
+            x:identity.x; y:note.y+(note.lineHeight-height)/2; width:7; height:7; radius:3.5; color:win.outTone; border.width:1; border.color:"white"
+        }
         FoldingText {
-            id:note; name:"contactNote"; x:identity.x; y:identity.y+identity.height+6; width:identity.width
+            id:note; name:"contactNote"; x:identity.x+(profile.f.note_oof?13:0); y:identity.y+identity.height+6; width:identity.width-(x-identity.x)
             text:(profile.f.note||"").trim(); color:"#bfffffff"; pixelSize:12; scrolled:profile.contentY
         }
         Row {

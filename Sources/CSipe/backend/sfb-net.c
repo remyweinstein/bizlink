@@ -33,10 +33,6 @@ struct sfb_transport {
 	gchar *local_ip;
 };
 
-/* TCP connect plus TLS handshake; a host that accepts TCP but never answers TLS
- * would otherwise keep sign-in hanging indefinitely. */
-#define SFB_CONNECT_TIMEOUT_SEC 20
-
 /* A dead connection must be noticed within about a minute: the server already
  * shows the user offline, while the client would wait for the SIP keepalive
  * (minutes) and then for TCP to give up (more minutes). */
@@ -251,7 +247,9 @@ struct sipe_transport_connection *sipe_backend_transport_connect(struct sipe_cor
 				transport_fail(t, "No network connection");
 		});
 	});
-	transport_after(t, SFB_CONNECT_TIMEOUT_SEC, ^{
+	/* a host that accepts TCP but never answers TLS would otherwise keep
+	 * sign-in hanging indefinitely */
+	transport_after(t, sfb_connect_timeout(t->client), ^{
 		if (t->is_valid && !t->ready)
 			transport_fail(t, "The server does not answer");
 	});

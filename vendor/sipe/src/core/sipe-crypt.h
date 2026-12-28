@@ -29,6 +29,9 @@
 void sipe_crypto_init(gboolean production_mode);
 void sipe_crypto_shutdown(void);
 
+/* SfbMac: bytes for keys, from the generator of OpenSSL */
+void sipe_crypt_random(guchar *buffer, gsize length);
+
 void sipe_crypt_des(const guchar *key,
 		    const guchar *plaintext, gsize plaintext_length,
 		    guchar *encrypted_text);
@@ -48,6 +51,10 @@ gboolean sipe_crypt_rsa_decrypt(gpointer private, gsize modulus_length,
 guchar *sipe_crypt_rsa_sign(gpointer private,
 			    const guchar *digest, gsize digest_length,
 			    gsize *signature_length);
+/* SfbMac: for TLS 1.2, the digest is SHA-1 or SHA-256 by its length */
+guchar *sipe_crypt_rsa_sign_sha(gpointer private,
+				const guchar *digest, gsize digest_length,
+				gsize *signature_length);
 gboolean sipe_crypt_verify_rsa(gpointer public,
 			       const guchar *digest, gsize digest_length,
 			       const guchar *signature, gsize signature_length);

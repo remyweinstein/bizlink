@@ -42,6 +42,13 @@ void sipe_digest_hmac_sha1(const guchar *key, gsize key_length,
 			  const guchar *data, gsize data_length,
 			  guchar *digest);
 
+/* SfbMac: for TLS 1.2 in TLS-DSK */
+#define SIPE_DIGEST_SHA256_LENGTH 32
+#define SIPE_DIGEST_HMAC_SHA256_LENGTH SIPE_DIGEST_SHA256_LENGTH
+void sipe_digest_hmac_sha256(const guchar *key, gsize key_length,
+			     const guchar *data, gsize data_length,
+			     guchar *digest);
+
 /* Stream HMAC(SHA1) digest for file transfer */
 #define SIPE_DIGEST_FILETRANSFER_LENGTH SIPE_DIGEST_SHA1_LENGTH
 gpointer sipe_digest_ft_start(const guchar *sha1_digest);
@@ -58,3 +65,7 @@ gpointer sipe_digest_sha1_start(void);
 void sipe_digest_sha1_update(gpointer context, const guchar *data, gsize length);
 void sipe_digest_sha1_end(gpointer context, guchar *digest);
 void sipe_digest_sha1_destroy(gpointer context);
+gpointer sipe_digest_sha256_start(void);
+void sipe_digest_sha256_update(gpointer context, const guchar *data, gsize length);
+void sipe_digest_sha256_end(gpointer context, guchar *digest);
+void sipe_digest_sha256_destroy(gpointer context);

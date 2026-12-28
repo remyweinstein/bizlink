@@ -60,7 +60,8 @@ void sipe_tls_free_random(struct sipe_tls_random *random);
 enum sipe_tls_digest_algorithm {
   SIPE_TLS_DIGEST_ALGORITHM_NONE,
   SIPE_TLS_DIGEST_ALGORITHM_MD5,
-  SIPE_TLS_DIGEST_ALGORITHM_SHA1
+  SIPE_TLS_DIGEST_ALGORITHM_SHA1,
+  SIPE_TLS_DIGEST_ALGORITHM_SHA256 /* SfbMac: TLS 1.2 */
 };
 struct sipe_tls_state {
   const guchar *in_buffer;

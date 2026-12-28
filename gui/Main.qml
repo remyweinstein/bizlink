@@ -26,6 +26,16 @@ ApplicationWindow {
         const id=callKindId(kind)
         return id==="outgoing"?qsTr("Outgoing"):id==="incoming"?qsTr("Incoming"):id==="missed"?qsTr("Missed"):kind
     }
+    // The line of a call in the log; how long it lasted is known only for an answered one.
+    function callLine(call,when) {
+        const s=call.duration, two=n=>String(n).padStart(2,"0")
+        const length=s===undefined?"":s>=3600?qsTr("%1 h %2 min").arg(Math.floor(s/3600)).arg(two(Math.floor(s%3600/60)))
+            :s>=60?qsTr("%1 min %2 s").arg(Math.floor(s/60)).arg(two(s%60)):qsTr("%1 s").arg(s)
+        return [callKind(call.kind),when,length].filter(part=>!!part).join(" · ")
+    }
+    // An automatic reply is on in Outlook, or the calendar says so: the arrow on the status and the dot at the note.
+    readonly property color outTone:dark?"#e05cc8":"#b4009e"
+    function outOfOffice(p) { return !!p && (p.status===15 || !!p.fields?.note_oof) }
     // Contact list sections: the built-in ones have ids, the rest are group names.
     // Privacy levels of Skype for Business, by the number of their container on the server.
     readonly property var privacyLevels:[400,300,200,100,32000]

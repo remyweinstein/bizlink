@@ -24,6 +24,7 @@
  * Cipher routines implementation based on OpenSSL.
  */
 #include <openssl/evp.h>
+#include <openssl/rand.h>
 #include <openssl/rsa.h>
 
 #include "glib.h"
@@ -31,6 +32,7 @@
 #include "sipe-common.h"
 #include "sipe-backend.h"
 #include "sipe-crypt.h"
+#include "sipe-digest.h"
 
 /* OpenSSL specific initialization/shutdown */
 void sipe_crypto_init(SIPE_UNUSED_PARAMETER gboolean production_mode)
@@ -68,6 +70,13 @@ static void openssl_oneshot_crypt(const EVP_CIPHER *type,
 
 	/* cleanup */
 	EVP_CIPHER_CTX_free(ctx);
+}
+
+void sipe_crypt_random(guchar *buffer, gsize length)
+{
+	/* never go on with a key that can be guessed */
+	if (RAND_bytes(buffer, length) != 1)
+		g_error("No secure random source");
 }
 
 /* DES CBC with 56-bit key */
@@ -118,14 +127,15 @@ gboolean sipe_crypt_rsa_decrypt(gpointer private,
 	       != -1);
 }
 
-guchar *sipe_crypt_rsa_sign(gpointer private,
-			    const guchar *digest, gsize digest_length,
-			    gsize *signature_length)
+static guchar *openssl_rsa_sign(int type,
+				gpointer private,
+				const guchar *digest, gsize digest_length,
+				gsize *signature_length)
 {
 	guchar *signature = g_malloc(RSA_size(private));
 	unsigned int length;
 
-	if (!RSA_sign(NID_md5_sha1,
+	if (!RSA_sign(type,
 		      digest, digest_length,
 		      signature, &length,
 		      private)) {
@@ -135,6 +145,25 @@ guchar *sipe_crypt_rsa_sign(gpointer private,
 
 	*signature_length = length;
 	return(signature);
+}
+
+guchar *sipe_crypt_rsa_sign(gpointer private,
+			    const guchar *digest, gsize digest_length,
+			    gsize *signature_length)
+{
+	return(openssl_rsa_sign(NID_md5_sha1, private,
+				digest, digest_length,
+				signature_length));
+}
+
+guchar *sipe_crypt_rsa_sign_sha(gpointer private,
+				const guchar *digest, gsize digest_length,
+				gsize *signature_length)
+{
+	return(openssl_rsa_sign((digest_length == SIPE_DIGEST_SHA256_LENGTH) ? NID_sha256 : NID_sha1,
+				private,
+				digest, digest_length,
+				signature_length));
 }
 
 gboolean sipe_crypt_verify_rsa(gpointer public,

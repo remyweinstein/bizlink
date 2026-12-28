@@ -41,15 +41,27 @@ Popup {
         day=next; length=30; people=[]
         const start=next.getHours()*60+next.getMinutes()
         startTime.text=clock(start); endTime.text=clock(start+length)
-        subject.text=""; place.text=""; words.text=""; skype.checked=true; skype.decided=false
+        subject.text=""; place.text=""; words.text=""; skype.checked=true; skype.decided=false; wanted.checked=true
         open(); subject.forceActiveFocus()
     }
     function send() {
         if (!sendButton.enabled) return
         biz.planMeeting({title:subject.text,start:Math.round(at(from)/1000),end:Math.round(at(to)/1000),
-                         location:place.text,skype:skype.checked,text:words.text,people:people})
+                         location:place.text,skype:skype.checked,text:words.text,people:people,wanted:wanted.checked})
     }
     component Label:Caption { color:win.sub; font.pixelSize:11; Layout.topMargin:2 }
+    component Tick:CheckBox {
+        id:tick
+        padding:2; spacing:10; checked:true
+        indicator:Rectangle {
+            x:tick.leftPadding; y:tick.topPadding+(tick.availableHeight-height)/2
+            width:18; height:18; radius:5
+            color:tick.checked?win.blue:"transparent"
+            border.width:2; border.color:tick.checked || tick.visualFocus?win.blue:win.line
+            Glyph { anchors.centerIn:parent; width:12; height:12; name:"tick"; tint:"white"; visible:tick.checked }
+        }
+        contentItem:Caption { leftPadding:tick.indicator.width+tick.spacing; text:tick.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter }
+    }
     background:Rectangle { radius:12; color:win.paper; border.color:win.line }
     Popup {
         id:calendar
@@ -146,19 +158,10 @@ Popup {
                 // With a place people come there, unless the user says that there is Skype too.
                 onTextChanged:if (!skype.decided) skype.checked=!text.trim()
             }
-            CheckBox {
-                id:skype; objectName:"planSkype"; padding:2; spacing:10; checked:true
+            Tick {
+                id:skype; objectName:"planSkype"; text:qsTr("Skype meeting")
                 property bool decided:false
-                text:qsTr("Skype meeting")
                 onToggled:decided=true
-                indicator:Rectangle {
-                    x:skype.leftPadding; y:skype.topPadding+(skype.availableHeight-height)/2
-                    width:18; height:18; radius:5
-                    color:skype.checked?win.blue:"transparent"
-                    border.width:2; border.color:skype.checked || skype.visualFocus?win.blue:win.line
-                    Glyph { anchors.centerIn:parent; width:12; height:12; name:"tick"; tint:"white"; visible:skype.checked }
-                }
-                contentItem:Caption { leftPadding:skype.indicator.width+skype.spacing; text:skype.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter }
             }
             Label { text:qsTr("Participants") }
             ScrollView {
@@ -184,6 +187,7 @@ Popup {
                     ActionButton { objectName:"planAdd"; text:"+ "+qsTr("Add"); onClicked:page.choosePerson(form.people,uri=>form.people=form.people.concat([uri])) }
                 }
             }
+            Tick { id:wanted; objectName:"planWanted"; visible:form.people.length>0; text:qsTr("Ask for a reply to the invitation") }
             ScrollView {
                 Layout.fillWidth:true; Layout.fillHeight:true; Layout.topMargin:4; Layout.preferredHeight:90; Layout.minimumHeight:50
                 background:Rectangle { radius:6; color:win.paper; border.color:words.activeFocus?win.blue:win.line }

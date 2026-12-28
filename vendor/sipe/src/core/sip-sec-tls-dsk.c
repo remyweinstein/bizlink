@@ -143,6 +143,15 @@ sip_sec_make_signature__tls_dsk(SipSecContext context,
 		result = TRUE;
 		break;
 
+	case SIPE_TLS_DIGEST_ALGORITHM_SHA256:
+		signature->length = SIPE_DIGEST_HMAC_SHA256_LENGTH;
+		signature->value  = g_malloc0(signature->length);
+		sipe_digest_hmac_sha256(ctx->client_key, ctx->key_length,
+					(guchar *) message, strlen(message),
+					signature->value);
+		result = TRUE;
+		break;
+
 	default:
 		/* this should not happen */
 		break;
@@ -177,13 +186,22 @@ sip_sec_verify_signature__tls_dsk(SipSecContext context,
 				      mac.value);
 		break;
 
+	case SIPE_TLS_DIGEST_ALGORITHM_SHA256:
+		mac.length = SIPE_DIGEST_HMAC_SHA256_LENGTH;
+		mac.value  = g_malloc0(mac.length);
+		sipe_digest_hmac_sha256(ctx->server_key, ctx->key_length,
+					(guchar *) message, strlen(message),
+					mac.value);
+		break;
+
 	default:
 		/* this should not happen */
 		break;
 	}
 
 	if (mac.value) {
-		result = memcmp(signature.value, mac.value, mac.length) == 0;
+		result = (signature.length == mac.length) &&
+			memcmp(signature.value, mac.value, mac.length) == 0;
 		g_free(mac.value);
 	}
 

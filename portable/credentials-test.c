@@ -3,6 +3,7 @@
  * Everybody here asks for a password (HTTP 401, Basic). It may be given only to
  * servers of the user's own domain, and only over TLS. */
 #include <string.h>
+#include <time.h>
 #include <glib.h>
 #include "sfb-private.h"
 #include "sipe-core-private.h"
@@ -174,6 +175,54 @@ static const gchar *discovers(const Wire *w, const gchar *request)
 				      "Content-Length: 0\r\n\r\n", w->host);
 }
 
+/* A server with the sign-in through a browser: `page` is what it names, `token` what it takes. */
+static const gchar *page = NULL, *token = "good-token";
+static guint refused;
+
+static const gchar *signs_in(const Wire *w, const gchar *request)
+{
+	static gchar *text;
+	const gchar *type = "text/xml", *status = "200 OK", *more = "";
+	gchar *body = NULL, *bearer = g_strdup_printf("\r\nAuthorization: Bearer %s\r\n", token);
+	if (!secure(w)) text = NULL;
+	else if (strstr(request, " /WebTicket/Service.svc/mex ")) {
+		gchar *named = page ? g_strdup_printf(" af:authorizationUri=\"%s\"", page) : g_strdup("");
+		body = g_strdup_printf("<wsdl:definitions xmlns:wsdl=\"w\" xmlns:wsp=\"p\" xmlns:wsu=\"u\" xmlns:soap=\"s\" xmlns:af=\"a\">"
+			"<wsp:Policy wsu:Id=\"OAuth_policy\"><wsp:ExactlyOne><wsp:All><af:OAuth%s/></wsp:All></wsp:ExactlyOne></wsp:Policy>"
+			"<wsdl:service><wsdl:port name=\"WebTicketServiceWinNegotiate\"><soap:address location=\"https://%s:4443/WebTicket/Service.svc\"/></wsdl:port>"
+			"<wsdl:port name=\"OAuth\"><soap:address location=\"https://%s:4443/WebTicket/Service.svc/OAuth\"/></wsdl:port></wsdl:service>"
+			"</wsdl:definitions>", named, w->host, w->host);
+		g_free(named);
+	} else if (g_str_has_prefix(request, "POST /WebTicket/Service.svc/OAuth ")) {
+		if (strstr(request, bearer))
+			body = g_strdup("<Envelope><Body><Lifetime><Created>2026-01-01T00:00:00Z</Created><Expires>2099-01-01T00:00:00Z</Expires></Lifetime>"
+				"<Assertion AssertionID=\"1\">the-ticket</Assertion></Body></Envelope>");
+		else {
+			refused++;
+			status = "401 Unauthorized";
+			more = "WWW-Authenticate: Bearer realm=\"x\"\r\nWWW-Authenticate: NTLM\r\n";
+		}
+	} else if (strstr(request, "X-MS-WebTicket: opaque=")) {
+		type = "application/vnd.microsoft.rtc.autodiscover+xml; v=1";
+		body = g_strdup("<AutodiscoverResponse AccessLocation=\"External\"><User>"
+				"<SipClientExternalAccess fqdn=\"sip.example.org\" port=\"443\"/></User></AutodiscoverResponse>");
+	} else if (g_str_has_prefix(w->host, "lyncdiscover")) {
+		type = "application/vnd.microsoft.rtc.autodiscover+xml; v=1";
+		body = g_strdup("<AutodiscoverResponse AccessLocation=\"External\"><Root>"
+				"<Link token=\"User\" href=\"https://web.example.org/user\"/></Root></AutodiscoverResponse>");
+	} else {
+		status = "401 Unauthorized";
+		more = "X-MS-WebTicketURL: https://web.example.org/WebTicket/Service.svc\r\n";
+	}
+	g_free(bearer);
+	if (!secure(w)) return NULL;
+	g_free(text);
+	text = g_strdup_printf("HTTP/1.1 %s\r\n%sContent-Type: %s\r\nContent-Length: %u\r\n\r\n%s", status, more, type,
+			       (guint) (body ? strlen(body) : 0), body ? body : "");
+	g_free(body);
+	return text;
+}
+
 /* ---- what came of it ------------------------------------------------ */
 
 static int failures;
@@ -210,16 +259,28 @@ static gboolean reached(const gchar *host)
 
 static sfb_client *client;
 
+static int auth = SFB_AUTH_NTLM;
+static gchar *asked, *told;
+
+static void event(void *ctx, const sfb_event *e)
+{
+	(void) ctx;
+	if (e->kind == SFB_EV_LOG && g_getenv("DEBUG")) g_print("%s\n", e->a);
+	if (e->kind == SFB_EV_SIGN_IN && !asked) asked = g_strdup_printf("%s %s", e->a, e->b);
+	if (e->kind == SFB_EV_CONNECTION_ERROR && !told) told = g_strdup(e->a);
+}
+
 static struct sipe_core_private *start(const gchar *(*with)(const Wire *, const gchar *))
 {
 	const sfb_config config = {
-		.signin = "test@example.org", .login = "EXAMPLE\\test", .password = "local-test",
-		.transport = SFB_TRANSPORT_TLS, .auth = SFB_AUTH_NTLM
+		.signin = "test@example.org", .login = "EXAMPLE\\test",
+		.password = auth == SFB_AUTH_BROWSER ? NULL : "local-test",
+		.transport = SFB_TRANSPORT_TLS, .auth = auth, .debug = g_getenv("DEBUG") != NULL
 	};
 	if (client) sfb_client_free(client);
 	wires = NULL; /* the old ones are left to the end of the process */
 	answer = with;
-	client = sfb_client_new(&config, NULL, NULL, NULL);
+	client = sfb_client_new(&config, event, NULL, NULL);
 	g_assert_nonnull(client);
 	return (struct sipe_core_private *) client->public;
 }
@@ -242,6 +303,26 @@ static void lync_done(struct sipe_core_private *c, GSList *servers, gpointer p)
 static void photo(const gchar *(*with)(const Wire *, const gchar *), const gchar *url)
 {
 	sipe_buddy_update_photo(start(with), "sip:anna@example.org", "hash", url, NULL);
+}
+
+/* Server discovery with a token, or without one. */
+static void browser(const gchar *with)
+{
+	g_clear_pointer(&asked, g_free);
+	g_clear_pointer(&told, g_free);
+	found = NULL;
+	refused = 0;
+	struct sipe_core_private *core = start(signs_in);
+	if (with) sfb_client_set_token(client, "https://web.example.org/", with, time(NULL) + 3600);
+	sipe_lync_autodiscover_start(core, lync_done, NULL);
+	run();
+}
+
+static gboolean sent(const gchar *what)
+{
+	for (GList *l = wires; l; l = l->next)
+		if (strstr(((Wire *) l->data)->sent->str, what)) return TRUE;
+	return FALSE;
 }
 
 int main(void)
@@ -300,6 +381,25 @@ int main(void)
 	sipe_lync_autodiscover_start(start(discovers), lync_done, NULL);
 	run();
 	check("a SIP server named without encryption is not taken", !found);
+
+	auth = SFB_AUTH_BROWSER;
+	page = "https://sts.example.org/adfs/oauth2/authorize";
+	browser(NULL);
+	check("sign-in through a browser: the page is asked for",
+	      !g_strcmp0(asked, "https://sts.example.org/adfs/oauth2/authorize https://web.example.org/") && !sent("Authorization: "));
+	browser("good-token");
+	check("  a token becomes a web ticket", !asked && !told && !g_strcmp0(found, "sip.example.org"));
+	browser("bad-token");
+	check("  a refused token is not sent again, and it is told",
+	      refused == 1 && !found && !g_strcmp0(told, "The server did not accept the browser sign-in"));
+	check("  and nothing else is tried", !sent("Authorization: NTLM") && !sent("Authorization: Negotiate"));
+	page = "http://sts.example.org/adfs/oauth2/authorize";
+	browser("good-token");
+	check("  a page without encryption is not opened", !asked && !sent("Bearer"));
+	page = NULL;
+	browser("good-token");
+	check("  a server without it is told", !sent("Bearer") &&
+	      !g_strcmp0(told, "The server does not offer sign-in through a browser"));
 
 	sfb_client_free(client);
 	return failures ? 1 : 0;

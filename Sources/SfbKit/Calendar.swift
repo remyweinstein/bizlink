@@ -18,6 +18,8 @@ public struct Meeting: Identifiable, Hashable, Sendable {
     public let recurring: Bool
     /// The organizer asks for an answer to the invitation.
     public let wanted: Bool
+    /// Minutes before the start at which the calendar reminds; nil if it does not.
+    public let reminder: Int?
     /// Skype meeting: join URL (https://meet.…) or focus URI (conf:sip:…), if any.
     public var joinLink: String?
     public let conferenceLink: String?
@@ -88,6 +90,8 @@ final class EWSCalendar: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
                   <t:FieldURI FieldURI="calendar:MyResponseType"/>
                   <t:FieldURI FieldURI="calendar:CalendarItemType"/>
                   <t:FieldURI FieldURI="calendar:IsResponseRequested"/>
+                  <t:FieldURI FieldURI="item:ReminderIsSet"/>
+                  <t:FieldURI FieldURI="item:ReminderMinutesBeforeStart"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingExternalLink" PropertyType="String"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingConfLink" PropertyType="String"/>
                 </t:AdditionalProperties>
@@ -306,7 +310,8 @@ private final class FindItemParser: NSObject, XMLParserDelegate {
             extendedName = nil
         case "Name" where inOrganizer: item?["organizer"] = value
         case "EmailAddress" where inOrganizer: item?["organizerEmail"] = value
-        case "Subject", "Start", "End", "Location", "IsAllDayEvent", "IsCancelled", "IsMeeting", "MyResponseType", "CalendarItemType", "IsResponseRequested":
+        case "Subject", "Start", "End", "Location", "IsAllDayEvent", "IsCancelled", "IsMeeting", "MyResponseType", "CalendarItemType", "IsResponseRequested",
+             "ReminderIsSet", "ReminderMinutesBeforeStart":
             item?[name] = value
         case "MessageText", "faultstring":
             if responseClass == "Error" || name == "faultstring" { error = value }
@@ -321,6 +326,7 @@ private final class FindItemParser: NSObject, XMLParserDelegate {
                                      isMeeting: i["IsMeeting"] == "true",
                                      recurring: (i["CalendarItemType"] ?? "Single") != "Single",
                                      wanted: i["IsResponseRequested"] != "false",
+                                     reminder: i["ReminderIsSet"] == "true" ? i["ReminderMinutesBeforeStart"].flatMap { Int($0) } : nil,
                                      joinLink: [i["OnlineMeetingExternalLink"], i["OnlineMeetingConfLink"]]
                                         .compactMap { $0 }.first { !$0.isEmpty },
                                      conferenceLink: i["OnlineMeetingConfLink"]))

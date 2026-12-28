@@ -284,7 +284,7 @@ static void sipe_lync_autodiscover_webticket(struct sipe_core_private *sipe_priv
 					     SIPE_UNUSED_PARAMETER const gchar *base_uri,
 					     const gchar *auth_uri,
 					     const gchar *wsse_security,
-					     SIPE_UNUSED_PARAMETER const gchar *failure_msg,
+					     const gchar *failure_msg,
 					     gpointer callback_data)
 {
 	struct lync_autodiscover_request *request = callback_data;
@@ -317,6 +317,7 @@ static void sipe_lync_autodiscover_webticket(struct sipe_core_private *sipe_priv
 		SIPE_DEBUG_INFO_NOFORMAT("sipe_lync_autodiscover_webticket: credentials refused");
 		sipe_backend_connection_error(SIPE_CORE_PUBLIC,
 					      SIPE_CONNECTION_ERROR_AUTHENTICATION_FAILED,
+					      failure_msg ? failure_msg :
 					      SIPE_CORE_PRIVATE_FLAG_IS(SSO) ?
 					      "The server did not accept the Kerberos sign-in" :
 					      "Wrong login or password");

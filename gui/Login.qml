@@ -8,6 +8,9 @@ Rectangle {
     readonly property bool busy:biz.state==="connecting"
     // the ticket of the system: no user name, no password
     readonly property bool kerberos:!!biz.settings.kerberos && Number(biz.settings.auth)===3
+    // the page of the organization, with whatever it asks for: OAuth
+    readonly property bool browser:Number(biz.settings.auth)===7
+    readonly property bool passwordless:kerberos || browser
     readonly property color line:win.dark?"#444446":"#e2e1e1"
     IconButton {
         z:1
@@ -104,7 +107,7 @@ Rectangle {
         anchors.fill:parent
         contentWidth:availableWidth
         readonly property int logoOffset:Math.max(24,Math.min(54,view.height-685))
-        contentHeight:Math.max(view.height,logoOffset+156+37*((more.checked?9:4)-(view.kerberos?(more.checked?2:1):0))+104)
+        contentHeight:Math.max(view.height,logoOffset+156+37*((more.checked?10:4)-(view.passwordless?(more.checked?2:1):0)+(view.browser && more.checked?1:0))+104)
         clip:true
         Item {
             width:scroll.availableWidth; height:scroll.contentHeight
@@ -130,10 +133,10 @@ Rectangle {
                 color:win.dark?win.panel:"#edebeb"; border.color:view.line; border.width:1; radius:6
                 Column {
                     id:fields; width:parent.width-20; x:10; enabled:!view.busy
-                    Entry { id:address; label:qsTr("Sign-in address"); placeholderText:"user@company.ru"; onAccepted:if (view.kerberos) view.submit(); else password.forceActiveFocus() }
-                    Entry { id:password; objectName:"password"; visible:!view.kerberos; label:qsTr("Password"); echoMode:TextInput.Password; onAccepted:view.submit() }
+                    Entry { id:address; label:qsTr("Sign-in address"); placeholderText:"user@company.ru"; onAccepted:if (view.passwordless) view.submit(); else password.forceActiveFocus() }
+                    Entry { id:password; objectName:"password"; visible:!view.passwordless; label:qsTr("Password"); echoMode:TextInput.Password; onAccepted:view.submit() }
                     Toggle {
-                        text:view.kerberos?qsTr("Sign in automatically"):qsTr("Remember the password and sign in automatically")
+                        text:view.passwordless?qsTr("Sign in automatically"):qsTr("Remember the password and sign in automatically")
                         enabled:view.kerberos || !!biz.settings.keychain; checked:!!biz.settings.remember
                         onToggled:biz.setting("remember",checked)
                     }
@@ -154,7 +157,7 @@ Rectangle {
                     }
                     Column {
                         visible:more.checked; width:parent.width
-                        Entry { id:loginName; objectName:"loginName"; visible:!view.kerberos; label:qsTr("User name"); placeholderText:"DOMAIN\\user"; onAccepted:view.submit() }
+                        Entry { id:loginName; objectName:"loginName"; visible:!view.passwordless; label:qsTr("User name"); placeholderText:"DOMAIN\\user"; onAccepted:view.submit() }
                         Entry { id:host; label:qsTr("Server"); placeholderText:qsTr("auto-discovery"); onTextEdited:transport.currentIndex=text.trim()?1:0; onAccepted:view.submit() }
                         Entry { id:port; label:qsTr("Port"); placeholderText:"5061"; validator:IntValidator {bottom:1; top:65535} onAccepted:view.submit() }
                         Choice {
@@ -168,13 +171,29 @@ Rectangle {
                         Choice {
                             id:method; objectName:"authentication"
                             // SFB_AUTH_* of csipe.h
-                            readonly property var kinds:biz.settings.kerberos?[2,5,6,3]:[2,5,6]
+                            readonly property var kinds:biz.settings.kerberos?[2,5,6,3,7]:[2,5,6,7]
                             label:qsTr("Authentication")
-                            model:["NTLM","TLS-DSK",qsTr("Auto"),"Kerberos"].slice(0,kinds.length)
+                            model:kinds.map(kind=>({2:"NTLM",5:"TLS-DSK",6:qsTr("Auto"),3:"Kerberos",7:qsTr("Browser")})[kind])
                             currentIndex:kinds.indexOf(Number(biz.settings.auth||2))
                             onActivated:biz.setting("auth",kinds[currentIndex])
-                            ToolTip.visible:hovered && !!biz.settings.kerberos
-                            ToolTip.text:qsTr("Kerberos signs in with the domain account of this computer, without a password.")
+                            ToolTip.visible:hovered
+                            ToolTip.text:(biz.settings.kerberos?qsTr("Kerberos signs in with the domain account of this computer, without a password.")+"\n":"")
+                                +qsTr("Browser opens the sign-in page of the organization (ADFS or Entra ID), with a second factor if it asks for one.")
+                        }
+                        Entry {
+                            objectName:"application"; visible:view.browser
+                            label:qsTr("Application ID"); placeholderText:biz.settings.signInWindow?"Microsoft Office":qsTr("from the administrator")
+                            Component.onCompleted:text=biz.settings.application || ""
+                            onTextEdited:biz.setting("application",text.trim()); onAccepted:view.submit()
+                        }
+                        Choice {
+                            objectName:"clientName"
+                            readonly property var names:["bizlink","official"]
+                            label:qsTr("Introduce itself as")
+                            model:["BizLink",qsTr("Official client")]
+                            currentIndex:Math.max(0,names.indexOf(biz.settings.clientName))
+                            onActivated:biz.setting("clientName",names[currentIndex])
+                            ToolTip.visible:hovered; ToolTip.text:qsTr("For servers that let in only the clients they know.")
                         }
                     }
                 }

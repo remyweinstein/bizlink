@@ -1823,7 +1823,7 @@ sipe_media_stream_add(struct sipe_media_call *call, const gchar *id,
 			break;
 		case SIPE_MEDIA_VIDEO:
 			min_port = sipe_private->min_video_port;
-			max_port = sipe_private->max_audio_port;
+			max_port = sipe_private->max_video_port;
 			break;
 		case SIPE_MEDIA_APPLICATION:
 			if (sipe_strequal(id, "data")) {
@@ -2781,6 +2781,8 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 		if (append_responsestr) {
 			gchar *reason = sipmsg_get_ms_diagnostics_reason(msg);
 
+			if (!reason) /* SfbMac: this one comes through an Edge */
+				reason = sipmsg_get_ms_diagnostics_public_reason(msg);
 			g_string_append_printf(desc, "\n%d %s",
 					       msg->response, msg->responsestr);
 			if (reason) {
@@ -2944,21 +2946,36 @@ relay_ip_resolved_cb(struct sipe_media_relay* relay,
 	g_free(hostname);
 }
 
+/* SfbMac: the credentials are given for some time only, a client that stays online
+ * longer would lose the relays. Asked anew under the same name, so once at a time. */
+#define SFB_RELAYS_ACTION   "<+media-relays>"
+#define SFB_RELAYS_MINUTES  480
+#define SFB_RELAYS_RETRY    600 /* seconds */
+
+static void
+sfb_relays_renew(struct sipe_core_private *sipe_private,
+		 SIPE_UNUSED_PARAMETER gpointer data)
+{
+	sipe_media_get_av_edge_credentials(sipe_private);
+}
+
+static void
+sfb_relays_schedule(struct sipe_core_private *sipe_private, guint seconds)
+{
+	sipe_schedule_seconds(sipe_private, SFB_RELAYS_ACTION, NULL, seconds,
+			      sfb_relays_renew, NULL);
+}
+
 static gboolean
 process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 					 struct sipmsg *msg,
 					 SIPE_UNUSED_PARAMETER struct transaction *trans)
 {
-	g_free(sipe_private->media_relay_username);
-	g_free(sipe_private->media_relay_password);
-	sipe_media_relay_list_free(sipe_private->media_relays);
-	sipe_private->media_relay_username = NULL;
-	sipe_private->media_relay_password = NULL;
-	sipe_private->media_relays = NULL;
-
 	if (msg->response >= 400) {
 		SIPE_DEBUG_INFO_NOFORMAT("process_get_av_edge_credentials_response: SERVICE response is not 200. "
 					 "Failed to obtain A/V Edge credentials.");
+		/* SfbMac: those we have may still be good */
+		sfb_relays_schedule(sipe_private, SFB_RELAYS_RETRY);
 		return FALSE;
 	}
 
@@ -2970,6 +2987,18 @@ process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 			const sipe_xml *xn_relays = sipe_xml_child(xn_response, "credentialsResponse/mediaRelayList");
 			const sipe_xml *item;
 			GSList *relays = NULL;
+			gchar *duration = sipe_xml_data(sipe_xml_child(xn_credentials, "duration"));
+			guint64 minutes = duration ? g_ascii_strtoull(duration, NULL, 10) : 0;
+
+			g_free(duration);
+			if (minutes == 0 || minutes > SFB_RELAYS_MINUTES)
+				minutes = SFB_RELAYS_MINUTES;
+			/* well before the end: a call may begin at any moment */
+			sfb_relays_schedule(sipe_private, MAX(minutes * 45, 60));
+
+			g_free(sipe_private->media_relay_username);
+			g_free(sipe_private->media_relay_password);
+			sipe_media_relay_list_free(sipe_private->media_relays);
 
 			item = sipe_xml_child(xn_credentials, "username");
 			sipe_private->media_relay_username = sipe_xml_data(item);
@@ -3007,7 +3036,8 @@ process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 				relay->dns_query = sipe_backend_dns_query_a(
 							SIPE_CORE_PUBLIC,
 							relay->hostname,
-							relay->udp_port,
+							/* SfbMac: a port of 0 comes back as "not found" */
+							relay->udp_port ? relay->udp_port : relay->tcp_port,
 							(sipe_dns_resolved_cb) relay_ip_resolved_cb,
 							relay);
 
@@ -3017,6 +3047,8 @@ process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 			}
 
 			sipe_private->media_relays = relays;
+		} else {
+			sfb_relays_schedule(sipe_private, SFB_RELAYS_RETRY);
 		}
 
 		sipe_xml_free(xn_response);
@@ -3028,7 +3060,6 @@ process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 void
 sipe_media_get_av_edge_credentials(struct sipe_core_private *sipe_private)
 {
-	// TODO: re-request credentials after duration expires?
 	static const char CRED_REQUEST_XML[] =
 		"<request requestID=\"%d\" "
 		         "from=\"%s\" "

@@ -324,11 +324,13 @@ public func loadCalendar(_ raw: UnsafePointer<CChar>, _ login: UnsafePointer<CCh
                 to:Calendar.current.date(byAdding:.day, value:30, to:now)!)
             guard service === calendar else { return }
             let rows: [[String:Any]] = events.map {
-                ["id":$0.id, "title":$0.subject, "location":$0.location, "organizer":$0.organizer,
+                var row: [String:Any] = ["id":$0.id, "title":$0.subject, "location":$0.location, "organizer":$0.organizer,
                  "start":Int($0.start.timeIntervalSince1970), "end":Int($0.end.timeIntervalSince1970),
                  "link":$0.joinLink ?? "", "conferenceLink":$0.conferenceLink ?? "",
                  "cancelled":$0.cancelled, "allDay":$0.allDay, "isMeeting":$0.isMeeting,
                  "response":$0.response.rawValue, "recurring":$0.recurring, "wanted":$0.wanted]
+                if let minutes = $0.reminder { row["reminder"] = minutes }
+                return row
             }
             changes.append(["meetings":rows])
         } catch { if service === calendar { changes.append(["calendarError":error.localizedDescription]) } }
@@ -502,13 +504,22 @@ public func presenceImage(_ rgb: UInt32, _ mark: UnsafePointer<CChar>, _ dark: B
                         green: CGFloat((rgb >> 8) & 255) / 255,
                         blue: CGFloat(rgb & 255) / 255,
                         alpha: rgb & 0x00ffffff == 0x808080 ? 0.6 : 1)
+    // Out of office is an outline with an arrow, the statuses are filled.
+    let ring = name == "arrow.left"
     let top = color.blended(withFraction: 0.2, of: NSColor.white.withAlphaComponent(color.alphaComponent)) ?? color
     let bottom = color.blended(withFraction: 0.025, of: NSColor.black.withAlphaComponent(color.alphaComponent)) ?? color
-    NSGradient(starting: top, ending: bottom)?
-        .draw(in: NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5)), angle: -90)
+    if ring {
+        let outline = NSBezierPath(ovalIn: bounds.insetBy(dx: 1.75, dy: 1.75))
+        outline.lineWidth = 1.5
+        color.setStroke()
+        outline.stroke()
+    } else {
+        NSGradient(starting: top, ending: bottom)?
+            .draw(in: NSBezierPath(ovalIn: bounds.insetBy(dx: 1.5, dy: 1.5)), angle: -90)
+    }
 
     let style = NSImage.SymbolConfiguration(pointSize: 7.5, weight: .black)
-        .applying(.init(paletteColors: [.white]))
+        .applying(.init(paletteColors: [ring ? color : .white]))
     if !name.isEmpty, let mark = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
         .withSymbolConfiguration(style) {
         mark.draw(in: NSRect(x: bounds.midX - mark.size.width / 2,

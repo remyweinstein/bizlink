@@ -9,11 +9,22 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   Ctrl+D (⌘D on a Mac). To connect, start the client without `--demo` and
   enter your SIP address and password. Under "Advanced" you can set the domain
   login, the server, the TLS port and the authentication method. An empty
-  server field turns on auto-discovery.
+  server field turns on auto-discovery: BizLink tries several addresses of the
+  domain in turn, which can take up to a minute. If the network blocks them, enter
+  the server and the port by hand.
 - "Kerberos" as the authentication method signs in with the domain account of the
   computer: no user name or password is asked for, and the Exchange calendar uses
   the same ticket. On macOS and Linux check the ticket with `klist` and get one
   with `kinit user@DOMAIN`. "Sign in automatically" then keeps no password.
+- "Browser" as the authentication method opens the sign-in page of the organization (ADFS or Entra ID), with a second
+  factor if it asks for one. The server must have modern authentication (OAuth) on; if not, BizLink says so. On macOS nothing
+  else is needed. On Windows and Linux, and wherever Microsoft Office is not allowed as an application, the administrator
+  registers BizLink as a public (native) client with the redirect address `http://localhost:47815` and access to the web
+  services of Skype for Business (`https://<web services host>/`), and gives you its ID for the "Application ID" field.
+  There is no Exchange calendar with this method yet. It has not been checked with a real Skype for Business Server.
+- "Introduce itself as" (also in Settings) is for servers that let in only the clients they know: "Official client" sends
+  the name and version of Skype for Business 2016. It works from the next sign-in. Other BizLink users then take you for a
+  Skype user: you get no read receipts from them, and their reactions come as text. Ask the administrator first.
 - When "remember password" is on, Qt keeps its own entry in Keychain,
   Windows Credential Manager or Secret Service. Signing out explicitly turns
   off automatic sign-in.
@@ -38,6 +49,9 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   without it the card has no such section.
 - The contacts have three views: Groups, Status (the available first, then busy, do
   not disturb, away and offline; everyone once) and Relationships, by privacy level.
+- An arrow in a purple circle on the photo means the person is out of office: an automatic
+  reply is on in Outlook, or the calendar says so. A dot of the same colour stands before the text
+  of the reply. Someone who is available or busy keeps the usual status, "Out of office" is in its tooltip.
 - A contact's privacy level (what they see of you) is in their right-click menu:
   friends and family, workgroup, colleagues, external contacts, blocked, or
   automatic. The server keeps the levels, Skype for Business shares them. The
@@ -68,7 +82,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   not see the frame and the panel; on Ubuntu they do, as the system captures
   the whole screen.
 - While connected, the client notifies you about messages outside the visible
-  active chat, received files, and meetings five minutes before they start.
+  active chat, received files, and meetings: once, at the reminder
+  time set in Exchange. A meeting without a reminder there gets no notification.
   Clicking a notification opens the chat or meeting. On macOS, allow BizLink
   notifications at the first sign-in. On Windows, the tray icon leads to the
   last notification.
@@ -107,6 +122,7 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - "Schedule" in the Meetings tab makes a meeting for later: the subject, the day and time, the place, the people
   and a description. With "Skype meeting" on, BizLink creates one on the server and puts its link in your Exchange
   calendar; without it the meeting is an ordinary one. Naming a place turns it off, and you can turn it on again.
+  "Ask for a reply to the invitation" tells the people that an answer is expected; Exchange cannot make them answer.
   Exchange sends the invitations, the calendar reminds 15 minutes before. The link lets in people with an account
   in your or a partner organization, not guests without one. To move or cancel the meeting use Outlook or the web mail. When BizLink says that Exchange
   did not confirm the meeting, look in the calendar first: a second try could invite everybody twice.

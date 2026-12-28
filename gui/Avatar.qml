@@ -45,6 +45,6 @@ Item {
         visible:a.presence && !a.group
         anchors.right:parent.right; anchors.bottom:parent.bottom
         anchors.rightMargin:-3; anchors.bottomMargin:-3
-        width:15; height:15; scale:a.width/36; status:a.n
+        width:15; height:15; scale:a.width/36; status:a.n; out:win.outOfOffice(a.person)
     }
 }

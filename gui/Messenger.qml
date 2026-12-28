@@ -148,10 +148,10 @@ Item {
                             }
                             Caption {
                                 width:parent.width; horizontalAlignment:Text.AlignHCenter; color:win.sub; wrapMode:Text.Wrap
-                                text:!card.has?qsTr("Double-click a contact to start a conversation"):page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?qsTr("The meeting is cancelled"):""].join("\n"):page.tab===2?win.callKind(card.p.kind)+" · "+page.when(card.p.start):card.p.multi?(card.p.memberTitles||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
+                                text:!card.has?qsTr("Double-click a contact to start a conversation"):page.tab===1?[page.when(card.p.start)+" — "+page.when(card.p.end),card.p.organizer,card.p.location,card.p.cancelled?qsTr("The meeting is cancelled"):""].join("\n"):page.tab===2?win.callLine(card.p,page.when(card.p.start)):card.p.multi?(card.p.memberTitles||[]).join("\n"):[card.p.uri,win.activity(card.p.status),...Object.values(card.p.fields||{})].join("\n")
                             }
                             Flow {
-                                objectName:"cardActions"; visible:card.has; spacing:6; anchors.horizontalCenter:parent.horizontalCenter
+                                objectName:"cardActions"; visible:card.has; spacing:10; topPadding:10; anchors.horizontalCenter:parent.horizontalCenter
                                 // A Flow packs to the left: it is only as wide as its longest row, so that it can be centred.
                                 width:{
                                     let row=0, widest=0
@@ -165,13 +165,13 @@ Item {
                                     }
                                     return Math.min(card.width,Math.ceil(widest))
                                 }
-                                ActionButton { visible:page.tab!==1 && !card.p.audioConference; text:qsTr("Open the chat"); primary:true; onClicked:{ if(card.p.multi){ page.details=false; page.tab=0 } else biz.contact("open",card.p.uri,"") } }
-                                ActionButton { visible:page.tab!==1 && !card.p.multi && !card.p.audioConference && !!biz.data.media; text:qsTr("Call"); onClicked:biz.media("audio",card.p.uri) }
-                                ActionButton { visible:page.tab===2; text:qsTr("Delete the history"); onClicked:{ biz.clearCalls(card.p.uri); page.recent={} } }
-                                ActionButton { visible:page.tab!==1 && page.tab!==2 && !card.p.multi; text:qsTr("Add to a group"); onClicked:page.prompt("add",qsTr("Add to a group"),card.p.uri) }
-                                ActionButton { visible:page.tab!==1 && page.tab!==2 && !!card.p.contact; text:qsTr("Remove the contact"); onClicked:page.prompt("remove",qsTr("Remove from all groups?"),"") }
-                                ActionButton { visible:page.details && !card.p.multi; text:qsTr("Delete the conversation"); onClicked:page.prompt("delete",qsTr("Delete the conversation?"),"") }
-                                ActionButton { visible:!!card.p.multi; text:qsTr("Leave the chat"); onClicked:page.prompt("leave",qsTr("Leave the chat?"),"") }
+                                CardButton { visible:page.tab!==1 && !card.p.audioConference; glyph:"chat"; text:qsTr("Open the chat"); primary:true; onClicked:{ if(card.p.multi){ page.details=false; page.tab=0 } else biz.contact("open",card.p.uri,"") } }
+                                CardButton { visible:page.tab!==1 && !card.p.multi && !card.p.audioConference && !!biz.data.media; glyph:"call"; text:qsTr("Call"); onClicked:biz.media("audio",card.p.uri) }
+                                CardButton { visible:page.tab===2; danger:true; glyph:"trash"; text:qsTr("Delete the history"); onClicked:{ biz.clearCalls(card.p.uri); page.recent={} } }
+                                CardButton { visible:page.tab!==1 && page.tab!==2 && !card.p.multi; glyph:"add"; text:qsTr("Add to a group"); onClicked:page.prompt("add",qsTr("Add to a group"),card.p.uri) }
+                                CardButton { visible:page.tab!==1 && page.tab!==2 && !!card.p.contact; danger:true; glyph:"trash"; text:qsTr("Remove the contact"); onClicked:page.prompt("remove",qsTr("Remove from all groups?"),"") }
+                                CardButton { visible:page.details && !card.p.multi; danger:true; glyph:"trash"; text:qsTr("Delete the conversation"); onClicked:page.prompt("delete",qsTr("Delete the conversation?"),"") }
+                                CardButton { visible:!!card.p.multi; danger:true; glyph:"logout"; text:qsTr("Leave the chat"); onClicked:page.prompt("leave",qsTr("Leave the chat?"),"") }
                             }
                         }
                     }

@@ -60,6 +60,8 @@ QByteArray Calendar::request(QDate from)
                   <t:FieldURI FieldURI="calendar:MyResponseType"/>
                   <t:FieldURI FieldURI="calendar:CalendarItemType"/>
                   <t:FieldURI FieldURI="calendar:IsResponseRequested"/>
+                  <t:FieldURI FieldURI="item:ReminderIsSet"/>
+                  <t:FieldURI FieldURI="item:ReminderMinutesBeforeStart"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingExternalLink" PropertyType="String"/>
                   <t:ExtendedFieldURI DistinguishedPropertySetId="PublicStrings" PropertyName="OnlineMeetingConfLink" PropertyType="String"/>
                 </t:AdditionalProperties>
@@ -83,6 +85,7 @@ QVariantList Calendar::parse(const QByteArray &body,QString &error)
         xml.readNext();
         auto tag=xml.name().toString();
         if (xml.isEndElement() && tag=="CalendarItem") {
+            if (!item.take("reminds").toBool()) item.remove("reminder");
             if (item.contains("id") && item.contains("start") && item.contains("end")) list.append(item);
             inside=false;
         }
@@ -106,6 +109,8 @@ QVariantList Calendar::parse(const QByteArray &body,QString &error)
                 item["response"]=answer.left(1).toLower()+answer.mid(1);   // as the Swift module names them
             }
             if (tag=="IsResponseRequested") item["wanted"]=xml.readElementText()!="false";
+            if (tag=="ReminderIsSet") item["reminds"]=xml.readElementText()=="true";
+            if (tag=="ReminderMinutesBeforeStart") item["reminder"]=xml.readElementText().toInt();
             if (tag=="CalendarItemType") item["recurring"]=xml.readElementText()!="Single";
             if (tag=="IsAllDayEvent") item["allDay"]=xml.readElementText()=="true";
             if (tag=="Start" || tag=="End") {
@@ -304,10 +309,11 @@ QByteArray Calendar::createRequest(const QVariantMap &meeting)
     const auto item=QStringLiteral("<t:CalendarItem><t:Subject>%1</t:Subject><t:Body BodyType=\"HTML\">%2</t:Body>"
         "<t:ReminderIsSet>true</t:ReminderIsSet><t:ReminderMinutesBeforeStart>15</t:ReminderMinutesBeforeStart>%3"
         "<t:Start>%4</t:Start><t:End>%5</t:End><t:LegacyFreeBusyStatus>Busy</t:LegacyFreeBusyStatus>"
-        "<t:Location>%6</t:Location>%7</t:CalendarItem>")
+        "<t:Location>%6</t:Location>%7%8</t:CalendarItem>")
         .arg(text("title").toHtmlEscaped(),html.toHtmlEscaped(),
              link.isEmpty()?QString():property("OnlineMeetingExternalLink",link)+property("OnlineMeetingConfLink","conf:"+text("conference")),
-             time("start"),time("end"),(place.isEmpty() && !link.isEmpty()?title:place).toHtmlEscaped(),people);
+             time("start"),time("end"),(place.isEmpty() && !link.isEmpty()?title:place).toHtmlEscaped(),
+             !invite?QString():QStringLiteral("<t:IsResponseRequested>%1</t:IsResponseRequested>").arg(meeting.value("wanted",true).toBool()?"true":"false"),people);
     return QStringLiteral(R"xml(<?xml version="1.0" encoding="utf-8"?>
       <s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"
           xmlns:t="http://schemas.microsoft.com/exchange/services/2006/types"

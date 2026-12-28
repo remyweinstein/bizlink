@@ -63,6 +63,11 @@ struct sipe_svc_session *sipe_svc_session_start(void);
 void sipe_svc_session_close(struct sipe_svc_session *session);
 
 /**
+ * SfbMac: the next request of the session, and only it, carries an OAuth token
+ */
+void sfb_svc_session_bearer(struct sipe_svc_session *session, const gchar *token);
+
+/**
  * Trigger fetch of Get & Publish certificate
  *
  * @param sipe_private  SIPE core private data
