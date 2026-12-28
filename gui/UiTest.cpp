@@ -3379,6 +3379,23 @@ private Q_SLOTS:
             client.select("anna@example.org");
         }
         capture("contacts");
+        {
+            // Since when, for everyone who is not at the computer.
+            const auto status=[window](int status,qint64 ago) {
+                QVariant text;
+                QMetaObject::invokeMethod(window,"statusText",Q_RETURN_ARG(QVariant,text),
+                    Q_ARG(QVariant,(QVariantMap{{"status",status},{"lastActive",ago?QDateTime::currentSecsSinceEpoch()-ago:0}})));
+                return text.toString();
+            };
+            QCOMPARE(status(11,2*86400+60),QString("Не в сети 2 дня"));
+            QCOMPARE(status(10,86400+60),QString("Не в сети 1 день"));
+            QCOMPARE(status(3,2*3600+60),QString("Нет на месте 2 часа"));
+            QCOMPARE(status(8,5*60+5),QString("Нет на месте 5 минут"));
+            QCOMPARE(status(5,5*60+5),QString("Занят, неактивен 5 минут"));
+            QCOMPARE(status(5,0),QString("Занят"));
+            QCOMPARE(status(11,0),QString("Не в сети"));
+            QCOMPARE(status(1,3600),QString("В сети"));
+        }
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
             const auto frame=window->grabWindow();
             const auto scale=qreal(frame.width())/window->width();

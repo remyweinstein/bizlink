@@ -87,6 +87,14 @@ if(BUILD_TESTING)
     add_test(NAME contact-name COMMAND ContactNameTest)
     set_tests_properties(contact-name PROPERTIES TIMEOUT 10 ENVIRONMENT "G_DEBUG=fatal-criticals")
 
+    # Includes sipe-notify.c, which is then not taken from the library.
+    add_executable(PresenceTimeTest portable/presence-time-test.c portable/presence-time-answer.c)
+    target_include_directories(PresenceTimeTest PRIVATE Sources/CSipe/config Sources/CSipe/backend
+        vendor/sipe/src/api vendor/sipe/src/core)
+    target_link_libraries(PresenceTimeTest PRIVATE bizlink_core)
+    add_test(NAME presence-time COMMAND PresenceTimeTest)
+    set_tests_properties(presence-time PROPERTIES TIMEOUT 10 ENVIRONMENT "G_DEBUG=fatal-criticals")
+
     # The recording of calls belongs to the media backends, which the core has none of.
     add_executable(RecordTest portable/record-test.c Sources/CSipe/backend/sfb-record.c)
     target_include_directories(RecordTest PRIVATE Sources/CSipe/backend)

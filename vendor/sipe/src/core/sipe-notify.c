@@ -1061,9 +1061,11 @@ static void process_incoming_notify_rlmi(struct sipe_core_private *sipe_private,
 		if (status) {
 			SIPE_DEBUG_INFO("process_incoming_notify_rlmi: %s", status);
 			activity = sipe_status_token_to_activity(status);
+			sbuddy->last_active = last_active;
 		} else {
 			/* no status category in this update,
 			   using contact's current status */
+			last_active = sbuddy->last_active;
 			activity = sipe_backend_buddy_get_status(SIPE_CORE_PUBLIC,
 								 uri);
 		}

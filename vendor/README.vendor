@@ -213,3 +213,5 @@ Qt desktop:
   expiry time ([MS-CONFPRO] 4.2), then we enter it unseen by the user for its web address and leave. Skype for Business
   2015 does not give the join-url of [MS-CONFPRO] 2.2.1.2 in getConference, only the focus does.
   Checked by scripts/test_add_person.py (plan, plan-refused, plan-failed, plan-lost, plan-linkless).
+- sipe-notify.c, sipe-buddy.h (SfbMac): an update of a contact without a state (a note alone) keeps the time of the last
+  one. Checked by portable/presence-time-test.c.

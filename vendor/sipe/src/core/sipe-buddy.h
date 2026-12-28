@@ -41,6 +41,7 @@ struct sipe_buddy {
 	gboolean is_oof_note;
 	gboolean is_mobile;
 	time_t note_since;
+	time_t last_active; /* SfbMac: of the last state, for updates without one */
 
 	/* Calendar related fields */
 	gchar *cal_start_time;

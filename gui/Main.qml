@@ -256,10 +256,14 @@ ApplicationWindow {
         save("windowMaximized", maximized)
         if (!maximized) { save("windowWidth", width); save("windowHeight", height) }
     }
+    property int minutes:0
+    Timer { interval:60000; repeat:true; running:true; onTriggered:++win.minutes }
     function statusText(p) {
         if (p.fields?.disabled) return qsTr("Account disabled")
-        let title=activity(p.status)
-        if (!p.lastActive || ![3,8].includes(p.status)) return title
+        minutes   // read, so the time shown goes on by itself
+        // The server tells since when for those who are not at the computer: inactive, away or offline.
+        if (!p.lastActive || ![3,5,7,8,9,10,11].includes(p.status)) return activity(p.status)
+        const title=p.status===5?qsTr("Busy, inactive"):activity(p.status)
         let min=Math.floor((Date.now()/1000-p.lastActive)/60)
         if(min<1) return title
         let n=min<60?min:Math.floor(min/(min<1440?60:1440))
