@@ -70,6 +70,8 @@ sipe_backend_ft_deallocate() so the backend never keeps a freed transfer.
 - sipe-media.c / sipe-ft-lync.c: outgoing file-transfer offer says TCP/RTP/SAVP under RequireEncryption and carries a=connection:new (UCWA-based clients answered 488 to AVP+crypto).
 - sfb-media.c: sfb_call_add_video — camera on in an audio call adds m=video by re-INVITE (we become the offerer).
 - sipe-ft-lync.c: sender reports done only when the receiver's fileTransferProgress confirms every byte (sipe_backend_ft_set_completed).
+- sipe-media.c / sipe-ft-lync.c: sfb_ft_lync_set_error — a file nobody accepted in time (408, or our own
+  60 s are over) ends with that reason in its row, without "Unable to establish a call".
 
 Portable CLI:
 - src/core/sipe-core.c: user_state_publications is allocated lazily. Skip

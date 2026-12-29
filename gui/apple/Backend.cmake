@@ -62,7 +62,7 @@ if(BUILD_TESTING)
     add_test(NAME media-relays COMMAND RelayTest)
     set_tests_properties(media-relays PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
-    foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record microphone meet meet-silent meet-refused meet-failed meet-manage plan plan-refused plan-failed plan-lost plan-linkless)
+    foreach(scenario IN ITEMS accept refuse leave follow follow-late camera camera-off camera-refused cross cross-hold theirs record microphone meet meet-silent meet-refused meet-failed meet-manage plan plan-refused plan-failed plan-lost plan-linkless file-declined file-silent file-late)
         add_test(NAME add-person-${scenario} COMMAND ${Python3_EXECUTABLE}
             "${PROJECT_SOURCE_DIR}/scripts/test_add_person.py" $<TARGET_FILE:AddPersonTest> ${scenario})
         set_tests_properties(add-person-${scenario} PROPERTIES TIMEOUT 30 ENVIRONMENT "G_DEBUG=fatal-criticals")

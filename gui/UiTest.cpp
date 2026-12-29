@@ -76,9 +76,18 @@ private Q_SLOTS:
                 QVERIFY(at(marked,size,.72,.72)!=QColor("#0000ff"));
             }
             QCOMPARE(at(PresenceMark::over(icon,0),size,.72,.72),QColor("#0000ff"));
+            // Unread messages take the place of the status, known or not.
+            for (int status:{0,1}) for (int count:{1,9,10}) {
+                const auto marked=PresenceMark::over(icon,status,count);
+                QCOMPARE(at(marked,size,.2,.2),QColor("#0000ff"));
+                if (size==64) QCOMPARE(at(marked,size,.65,.36).name(),QString("#ff3b30"));
+            }
         }
+        QVERIFY(PresenceMark::unread(0,16).isNull());
+        QVERIFY(PresenceMark::unread(1,16)!=PresenceMark::unread(2,16));
+        QCOMPARE(PresenceMark::unread(10,16),PresenceMark::unread(250,16));
         if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) {
-            QImage sheet(6*140,140,QImage::Format_ARGB32); sheet.fill(QColor("#1f3350"));
+            QImage sheet(8*140,140,QImage::Format_ARGB32); sheet.fill(QColor("#1f3350"));
             QPainter p(&sheet);
             const QIcon app(":/icon_128x128.png");
             int x=0;
@@ -86,6 +95,14 @@ private Q_SLOTS:
                 PresenceMark::over(app,status).paint(&p,x+4,8,64,64);
                 PresenceMark::over(app,status).paint(&p,x+80,20,32,32);
                 PresenceMark::over(app,status).paint(&p,x+80,70,16,16);
+                x+=140;
+            }
+            for (int count:{1,8,12}) {
+                const auto marked=PresenceMark::over(app,1,count);
+                marked.paint(&p,x+4,8,64,64);
+                marked.paint(&p,x+80,20,32,32);
+                marked.paint(&p,x+80,70,16,16);
+                p.drawImage(x+104,70,PresenceMark::unread(count,16));
                 x+=140;
             }
             p.end();
@@ -2908,6 +2925,13 @@ private Q_SLOTS:
         QCOMPARE(row()["done"].toLongLong(),5LL);
         client.file("dismiss",row()["key"].toString(),{});
         QVERIFY(rows().isEmpty());
+        // Nobody took the file: the row says so, and the notice too while another chat is open.
+        client.handleMedia({SFB_EV_FT,peer,"third.png",nullptr,nullptr,SFB_FT_SENDING,10,xfer});
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,"The other person did not accept the file. Try sending it again",SFB_FT_FAILED,0,xfer});
+        client.handleMedia({SFB_EV_FT,peer,nullptr,nullptr,nullptr,SFB_FT_GONE,0,xfer});
+        QCOMPARE(row()["error"].toString(),QString("Собеседник не принял файл. Попробуйте отправить ещё раз"));
+        QCOMPARE(client.error(),QString("third.png: Собеседник не принял файл. Попробуйте отправить ещё раз"));
+        client.file("dismiss",row()["key"].toString(),{});
 #endif
         QCOMPARE(client.dataSize(512),QString::fromUtf8("512\u00a0Б"));
         QCOMPARE(client.dataSize(1536).section(QChar(0x00a0),1),QString("КБ"));

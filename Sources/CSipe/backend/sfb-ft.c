@@ -334,7 +334,8 @@ void sipe_backend_ft_cancel_local(struct sipe_file_transfer *ft)
 void sipe_backend_ft_cancel_remote(struct sipe_file_transfer *ft)
 {
 	struct sipe_backend_file_transfer *x = ft->backend_private;
-	if (x) ft_stop(x, SFB_FT_CANCELLED, "The other person cancelled the transfer");
+	if (x) ft_stop(x, SFB_FT_CANCELLED, !x->incoming && !x->started ? "The other person declined the file"
+							     : "The other person cancelled the transfer");
 }
 
 void sipe_backend_ft_set_completed(struct sipe_file_transfer *ft)
@@ -362,9 +363,12 @@ void sipe_backend_ft_deallocate(struct sipe_file_transfer *ft)
 		SIPE_DEBUG_INFO("ft: '%s' ended unconfirmed after %.1f s (%zu of %zu bytes into the connection%s)",
 				x->name, (g_get_monotonic_time() - x->t_start) / 1e6, x->done, x->size,
 				x->drained ? ", all of it" : "");
-	if (!x->finished)
-		ft_stop(x, x->incoming && !x->started && !x->path ? SFB_FT_CANCELLED : SFB_FT_FAILED,
-			x->started || !x->incoming ? "The connection was lost" : "The offer was withdrawn");
+	if (!x->finished) {
+		gchar *why = g_strdup(x->error ? x->error : x->started || !x->incoming ? "The connection was lost"
+										     : "The offer was withdrawn");
+		ft_stop(x, x->incoming && !x->started && !x->path ? SFB_FT_CANCELLED : SFB_FT_FAILED, why);
+		g_free(why);
+	}
 	io_close(x);
 	x->client->xfers = g_list_remove(x->client->xfers, x);
 	ft_emit(x, SFB_FT_GONE, NULL, (gint64) x->done);

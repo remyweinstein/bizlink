@@ -4,6 +4,7 @@
 #include <QSystemTrayIcon>
 #ifdef Q_OS_LINUX
 #include "DesktopAlerts.h"
+#include "LauncherCount.h"
 #endif
 #include <QQuickWindow>
 #include "Client.h"
@@ -220,7 +221,7 @@ int main(int argc, char **argv)
         if (!client.demo() && client.state()=="online") apple_alerts();
     });
     QObject::connect(&client,&Client::stateChanged,window,[&]{ apple_dock_offline(client.state()=="retry"); });
-    const auto showStatus=[](int status){
+    const auto showStatus=[](int status,int){   // the number is a badge of its own
         QByteArray png;
         QBuffer buffer(&png);
         buffer.open(QIODevice::WriteOnly);
@@ -253,22 +254,41 @@ int main(int argc, char **argv)
 #ifdef Q_OS_WIN
     TaskbarMark taskbar(window);
 #endif
-    const auto showStatus=[&](int status){
+    const auto showStatus=[&](int status,int unread){
         // Without a connection the tray icon turns grey.
-        tray.setIcon(client.state()=="retry"?QIcon(app.windowIcon().pixmap(64,QIcon::Disabled))
-                                            :PresenceMark::over(app.windowIcon(),status));
+        tray.setIcon(PresenceMark::over(client.state()=="retry"?QIcon(app.windowIcon().pixmap(64,QIcon::Disabled))
+                                                               :app.windowIcon(),status,unread));
 #ifdef Q_OS_WIN
-        taskbar.set(PresenceMark::image(status,TaskbarMark::side()));
+        taskbar.set(unread>0?PresenceMark::unread(unread,TaskbarMark::side()):PresenceMark::image(status,TaskbarMark::side()));
+#elif defined(Q_OS_LINUX)
+        LauncherCount::show(unread,unread>0 && !window->isActive());
 #endif
     };
+#ifdef Q_OS_LINUX
+    // Opened: the dock need not ask for attention, whatever is left unread.
+    QObject::connect(window,&QWindow::activeChanged,&tray,[&]{
+        if (window->isActive()) LauncherCount::show(client.badgeCount(),false);
+    });
+#endif
+    const auto syncTip=[&]{
+        const int unread=client.badgeCount();
+        const auto tip=client.state()=="retry"?QCoreApplication::translate("Client","BizLink · no connection, reconnecting…")
+            :unread>0?QCoreApplication::translate("Client","BizLink · unread: %1").arg(unread):QStringLiteral("BizLink");
+        if (tray.toolTip()!=tip) tray.setToolTip(tip);
+    };
+    QObject::connect(&client,&Client::peopleChanged,&tray,syncTip);
     QObject::connect(&client,&Client::stateChanged,&tray,[&]{
         last.clear();
-        const bool offline=client.state()=="retry";
-        tray.setToolTip(offline?QCoreApplication::translate("Client","BizLink · no connection, reconnecting…"):QStringLiteral("BizLink"));
+        syncTip();
     });
     QObject::connect(&client,&Client::notification,&tray,[&](QString title,QString body,QString target){
         callSounds.alert();
+#ifdef Q_OS_WIN
+        taskbar.flash();
+#endif
 #ifdef Q_OS_LINUX
+        // GNOME would answer with one more notification, "BizLink is ready".
+        if (window->isVisible() && !qgetenv("XDG_CURRENT_DESKTOP").contains("GNOME")) window->alert(0);
         if (desktop.available()) { desktop.send(title,body.left(512),target,CallSounds::systemAlertSound()); return; }
 #endif
         last=target;
@@ -278,14 +298,19 @@ int main(int argc, char **argv)
         if (!last.isEmpty()) client.activateNotification(last);
     });
 #endif
-    // The own status on the application icon. People change often, the icon seldom.
+    // The own status and the unread messages on the application icon. People change often, the icon seldom.
     QString shown;
     const auto syncStatus=[&]{
         const int status=client.state()=="online"?client.presence():0;
-        const auto now=client.state()+QString::number(status);
+#ifdef SFB_QT_MAC
+        const int unread=0;
+#else
+        const int unread=client.badgeCount();
+#endif
+        const auto now=client.state()+QString::number(status)+' '+QString::number(unread);
         if (shown==now) return;
         shown=now;
-        showStatus(status);
+        showStatus(status,unread);
     };
     QObject::connect(&client,&Client::peopleChanged,window,syncStatus);
     QObject::connect(&client,&Client::stateChanged,window,syncStatus);

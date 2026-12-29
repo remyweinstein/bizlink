@@ -80,6 +80,9 @@ QString Client::nativeText(const QString &text)
         QT_TR_NOOP("No file is chosen to save to"),
         QT_TR_NOOP("The transfer was interrupted"),
         QT_TR_NOOP("The other person cancelled the transfer"),
+        QT_TR_NOOP("The other person declined the file"),
+        QT_TR_NOOP("The other person did not accept the file. Try sending it again"),
+        QT_TR_NOOP("The time to accept the file has run out"),
         QT_TR_NOOP("The connection was lost"),
         QT_TR_NOOP("The offer was withdrawn"),
         QT_TR_NOOP("The file is unavailable"),
@@ -1260,7 +1263,7 @@ void Client::handleMedia(const sfb_event &e)
             });
         } else if (e.n1==SFB_FT_FAILED || e.n1==SFB_FT_CANCELLED) {
             f["error"]=nativeText(QString::fromUtf8(e.d));
-            if (e.n1==SFB_FT_FAILED && f["uri"].toString()!=active) warn(f["name"].toString()+": "+QString::fromUtf8(e.d));
+            if (e.n1==SFB_FT_FAILED && f["uri"].toString()!=active) warn(f["name"].toString()+": "+f["error"].toString());
         }
         return;
     }

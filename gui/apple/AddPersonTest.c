@@ -11,8 +11,9 @@ dispatch_queue_t sfb_queue(void);
 struct sfb_client { struct sipe_core_public *public; /* and more */ };
 
 static sfb_client *client;
-static gboolean refuse, leave, camera, follow, cross, theirs, microphone, meet, linked, heard, manage, plan;
+static gboolean refuse, leave, camera, follow, cross, theirs, microphone, meet, linked, heard, manage, plan, file;
 static gchar *recording;
+static const char *sent;
 static struct sipe_media_call *meeting;
 static void *direct;
 
@@ -154,7 +155,9 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 			g_free(sipe_private->focus_factory_uri);
 			sipe_private->focus_factory_uri = g_strdup("sip:test@example.org;gruu;opaque=app:conf:focusfactory");
 			sipe_private->conf_mcu_types = g_slist_append(sipe_private->conf_mcu_types, g_strdup("audio-video"));
-			if (plan) sfb_conf_plan(client, "A&B <100%s>", 1767225600, 7);
+			if (file) {   /* "file-late": they send one to us */
+				if (sent) sfb_ft_send(client, "sip:anna@example.org", sent);
+			} else if (plan) sfb_conf_plan(client, "A&B <100%s>", 1767225600, 7);
 			else if (meet) sfb_conf_new(client, !heard);
 			else sfb_call_start(client, "sip:anna@example.org", false);
 		});
@@ -170,6 +173,18 @@ static void event(G_GNUC_UNUSED void *ctx, const sfb_event *ev)
 		}
 		break;
 	}
+	case SFB_EV_FT:
+		printf("FILE %d %s\n", (int) ev->n1, ev->d ? ev->d : "-");
+		if (ev->n1 == SFB_FT_GONE) finish();
+		if (ev->n1 == SFB_FT_OFFER) later(300, ^{   /* the minute is over */
+			struct sipe_core_private *sipe_private = (struct sipe_core_private *) client->public;
+			GHashTableIter all;
+			gpointer offered = NULL;
+			g_hash_table_iter_init(&all, sipe_private->media_calls);
+			g_assert_true(g_hash_table_iter_next(&all, NULL, &offered));
+			call_ringing_timeout_cb(sipe_private, offered);
+		});
+		break;
 	case SFB_EV_ASK:
 		sfb_ask_reply(client, ev->ptr, true);
 		break;
@@ -266,6 +281,8 @@ int main(int argc, char **argv)
 	plan = g_str_has_prefix(argv[2], "plan");
 	manage = g_str_equal(argv[2], "meet-manage");
 	heard = g_str_equal(argv[2], "meet-silent");   /* no audio to wait for */
+	file = g_str_has_prefix(argv[2], "file");
+	if (file && !g_str_equal(argv[2], "file-late")) sent = argv[0];
 	if (g_str_equal(argv[2], "record"))
 		recording = g_strdup_printf("%s/bizlink-call-%u.wav", g_get_tmp_dir(), g_random_int());
 	const sfb_config config = {

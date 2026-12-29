@@ -93,6 +93,11 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   last notification.
 - Your status is shown on the BizLink icon: in the Dock on macOS, on the taskbar and in the
   tray on Windows, in the tray on Ubuntu.
+- While there are unread messages, on Windows and Linux a red circle with their number takes the
+  place of the status (more than nine is "9+", the tooltip of the tray icon has the exact number).
+  On Windows the taskbar button flashes with a notification and stays lit until you open the
+  window. On Linux the dock shows the number too, where the desktop can do it (Ubuntu, KDE), and
+  the desktop itself draws attention to the window.
 - On Windows and Linux the close button hides the window in the tray. A click on the tray icon or
   starting BizLink again brings it back. On a desktop without a tray the window is minimized.
 - In a one-to-one chat, paste a picture with ⌘V or Ctrl+V and confirm sending.

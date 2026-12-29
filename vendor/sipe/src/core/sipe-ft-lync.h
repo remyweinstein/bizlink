@@ -27,6 +27,11 @@ struct sipmsg;
 struct sipe_file_transfer *
 sipe_file_transfer_lync_new_outgoing(struct sipe_core_private *sipe_private);
 
+struct sipe_media_call;
+
+/* SfbMac: notes why the transfer of this call ends; FALSE if it is not a file transfer. */
+gboolean sfb_ft_lync_set_error(struct sipe_media_call *call, const gchar *reason);
+
 void process_incoming_invite_ft_lync(struct sipe_core_private *sipe_private,
 				     struct sipmsg *msg);
 

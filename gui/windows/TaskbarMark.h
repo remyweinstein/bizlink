@@ -7,7 +7,7 @@
 #include <windows.h>
 #include <shobjidl.h>
 
-// The status over the taskbar button. Windows forgets it with the button (the window
+// The status or the number of unread messages over the taskbar button. Windows forgets it with the button (the window
 // was hidden, Explorer restarted), so it is set again for every new one.
 class TaskbarMark final : public QAbstractNativeEventFilter {
     QWindow *window;
@@ -42,6 +42,13 @@ public:
         icon=image.isNull()?nullptr:image.toHICON();
         apply();
         if (old) DestroyIcon(old);
+    }
+    // Blinks a few times and stays lit until the window is opened.
+    void flash()
+    {
+        if (!window->isVisible() || window->isActive()) return;
+        FLASHWINFO info{sizeof(info),reinterpret_cast<HWND>(window->winId()),FLASHW_TRAY,5,0};
+        FlashWindowEx(&info);
     }
     bool nativeEventFilter(const QByteArray &, void *message, qintptr *) override
     {

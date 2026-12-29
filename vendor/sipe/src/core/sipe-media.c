@@ -43,6 +43,9 @@
 #include "sipe-core.h"
 #include "sipe-core-private.h"
 #include "sipe-dialog.h"
+#ifdef HAVE_XDATA
+#include "sipe-ft-lync.h"
+#endif
 #include "sipe-media.h"
 #include "sipe-ocs2007.h"
 #include "sipe-session.h"
@@ -1009,6 +1012,11 @@ call_ringing_timeout_cb(struct sipe_core_private *sipe_private,
 {
 	struct sipe_media_call_private *call_private = data;
 
+#ifdef HAVE_XDATA
+	/* SfbMac: a file that nobody has accepted: the offer was not withdrawn */
+	if (!sipe_backend_media_accepted(SIPE_MEDIA_CALL->backend_private))
+		sfb_ft_lync_set_error(SIPE_MEDIA_CALL, "The time to accept the file has run out");
+#endif
 	sip_transport_response(sipe_private, call_private->invitation,
 				       408, "Request Timeout", NULL);
 	sipe_backend_media_hangup(SIPE_MEDIA_CALL->backend_private, FALSE);
@@ -2684,6 +2692,16 @@ process_invite_call_response(struct sipe_core_private *sipe_private,
 			return TRUE;
 		}
 	}
+
+#ifdef HAVE_XDATA
+	/* SfbMac: nobody has accepted the file: said in its row, not as a failed call */
+	if (msg->response == 408 &&
+	    sfb_ft_lync_set_error(SIPE_MEDIA_CALL, "The other person did not accept the file. Try sending it again")) {
+		sipe_media_send_ack(sipe_private, msg, trans);
+		sipe_media_hangup(call_private);
+		return TRUE;
+	}
+#endif
 
 	if (msg->response >= 400) {
 		// An error occurred

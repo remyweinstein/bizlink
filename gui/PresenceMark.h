@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QFont>
 #include <QIcon>
 #include <QPainter>
 #include <QPainterPath>
@@ -55,18 +56,42 @@ inline QImage image(int status, int side)
     return result;
 }
 
-// The icon with the mark in its lower right corner, for the system tray.
-inline QIcon over(const QIcon &icon, int status)
+// The number of unread messages, in the place of the status while there are any.
+inline QImage unread(int count, int side)
 {
-    if (status<=0) return icon;
+    if (count<=0) return {};
+    QImage result(side,side,QImage::Format_ARGB32_Premultiplied);
+    result.fill(Qt::transparent);
+    QPainter p(&result);
+    p.setRenderHint(QPainter::Antialiasing);
+    p.scale(side/24.0,side/24.0);
+    p.setPen(Qt::NoPen);
+    p.setBrush(QColor("#ff3b30"));
+    p.drawEllipse(QRectF(0,0,24,24));
+    // More than one digit cannot be read at 16 pixels.
+    QFont font;
+    font.setBold(true);
+    font.setPixelSize(count>9?15:19);
+    QPainterPath text;
+    text.addText(0,0,font,count>9?QStringLiteral("9+"):QString::number(count));
+    text.translate(QPointF(12,12)-text.boundingRect().center());
+    p.setBrush(Qt::white);
+    p.drawPath(text);
+    return result;
+}
+
+// The icon with the mark in its lower right corner, for the system tray.
+inline QIcon over(const QIcon &icon, int status, int count=0)
+{
+    if (status<=0 && count<=0) return icon;
     QIcon result;
     for (int size : {16,20,24,32,48,64}) {
         QPixmap picture(size,size);
         picture.fill(Qt::transparent);
         QPainter p(&picture);
         icon.paint(&p,0,0,size,size);
-        const int side=qRound(size*0.56);
-        p.drawImage(size-side,size-side,image(status,side));
+        const int side=qRound(size*(count>0?0.7:0.56));
+        p.drawImage(size-side,size-side,count>0?unread(count,side):image(status,side));
         p.end();
         result.addPixmap(picture);
     }

@@ -44,7 +44,8 @@ affiliated with Microsoft.
   and you can stop that at any time
 - Exchange (EWS) meetings for the next 30 days, with reminders; answering invitations; scheduling a meeting with a Skype link, repetition and formatted text, with a look at when the people are free
 - Notifications, unread count on the Dock icon and a mark on it while the
-  connection is lost (macOS); a grey tray icon on Windows and Linux
+  connection is lost (macOS); on Windows and Linux, the unread
+  count on the tray and taskbar icons, and a grey tray icon without a connection
 - Your own sounds for new messages and incoming calls
 - The close button keeps BizLink running, minimized (in the tray on Windows and Linux), or quits it if set so
 - Light and dark appearance, colour themes and wallpapers behind the whole

@@ -37,6 +37,13 @@ USERS = ('<users><user entity="sip:test@example.org" state="full"><roles><entry>
          '<user entity="sip:Anna@example.org" state="full"><roles><entry>attendee</entry></roles>'
          '<endpoint entity="{ANNA}" msci:session-type="audio-video"><status>connected</status>'
          '<media id="5"><type>audio</type><status>sendrecv</status></media></endpoint></user></users>')
+# A file offered to us, as Lync 2013 does it.
+OFFER = "\r\n".join(["--part", "Content-Type: application/ms-filetransfer+xml", "",
+                     '<request xmlns="http://schemas.microsoft.com/rtc/2009/05/filetransfer" requestId="1"><publishFile>'
+                     '<fileInfo><id>{F}</id><name>photo.png</name><size>100</size></fileInfo></publishFile></request>',
+                     "--part", "Content-Type: application/sdp", "",
+                     SDP.replace("m=audio 50000 RTP/AVP 0", "m=data 50000 RTP/AVP 127").replace("rtpmap:0 PCMU/8000", "rtpmap:127 x-data/90000"),
+                     "--part--", ""])
 seen, videos, answers, direct, focus, microphone, managed, planned = [], [], [], {}, {}, [], [], []
 
 
@@ -86,6 +93,8 @@ def serve(conn):
 
 def answer(conn, first, fields, body):
     if first.startswith("SIP/2.0"):
+        if scenario == "file-late" and fields["cseq"] == "1 INVITE":
+            seen.append(first.split()[1])
         if fields["cseq"] == "7 INVITE" and first.split()[1] != "180":
             answers.append((first.split()[1], re.findall(r"m=(\w+) [1-9]", body), body.count("a=candidate")))
         return
@@ -141,6 +150,14 @@ def answer(conn, first, fields, body):
                       f"Contact: <{uri}>\r\nContent-Type: application/sdp\r\nContent-Length: {len(offer)}\r\n\r\n{offer}").encode())
     if method == "REGISTER":
         extra = "Expires: 3600\r\n"
+        if scenario == "file-late" and "offered" not in seen:
+            seen.append("offered")
+            threading.Timer(.7, conn.sendall, [(
+                "INVITE sip:test@example.org SIP/2.0\r\nVia: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-file\r\n"
+                "From: \"Anna\"<sip:anna@example.org>;tag=anna;epid=1\r\nTo: <sip:test@example.org>\r\n"
+                "Call-ID: file\r\nCSeq: 1 INVITE\r\nContact: <sip:anna@example.org>\r\n"
+                "Content-Type: multipart/mixed;boundary=\"part\"\r\n"
+                f"Content-Length: {len(OFFER)}\r\n\r\n{OFFER}").encode()]).start()
     elif method == "SERVICE" and "<addConference" in body:
         seen.append("create")
         planned.append(body)
@@ -178,6 +195,10 @@ def answer(conn, first, fields, body):
         seen.append("invite " + who)
         if who == "boris":
             code = "603 Decline"
+    elif method == "INVITE" and scenario.startswith("file"):
+        assert "publishFile" in body and "m=data" in body, body
+        seen.append("file")
+        code = "603 Decline" if scenario == "file-declined" else "408 Request Timeout"
     elif method == "INVITE":
         seen.append("video" if "m=video" in body else "direct")
         extra, reply = "Content-Type: application/sdp\r\n", SDP + (VIDEO if "m=video" in body else "")
@@ -248,6 +269,15 @@ elif scenario == "meet-manage":
     ok = ok and [line for line in lines if line.startswith("LOCKED")] == ["LOCKED 0", "LOCKED 1"]
     ok = ok and "ROLE sip:test@example.org 1" in lines and "ROLE sip:Anna@example.org 0" in lines
     ok = ok and errors_shown == ["ERROR The meeting was not changed: You are not allowed to do this in the meeting."]
+elif scenario.startswith("file"):
+    # A file nobody took: its row has the reason, and there is no error of a call beside it.
+    told = [line for line in lines if line.startswith("FILE")]
+    ok = ok and not errors_shown and not any(line.startswith("CALL") for line in lines)
+    ok = ok and told == {
+        "file-declined": ["FILE 2 -", "FILE 6 The other person declined the file", "FILE 7 -"],
+        "file-silent": ["FILE 2 -", "FILE 5 The other person did not accept the file. Try sending it again", "FILE 7 -"],
+        "file-late": ["FILE 1 -", "FILE 6 The time to accept the file has run out", "FILE 7 -"]}[scenario]
+    ok = ok and [s for s in seen if s != "180"] == (["offered", "408"] if scenario == "file-late" else ["file"])
 elif scenario.startswith("plan"):
     # A meeting for later: we enter it only for its address and leave, with no chat, call or error for the user.
     result = {"plan": f"{FOCUS} {LINK} -", "plan-linkless": f"{FOCUS} - -", "plan-refused": "- - No more meetings",

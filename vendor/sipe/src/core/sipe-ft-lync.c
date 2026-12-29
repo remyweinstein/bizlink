@@ -442,6 +442,18 @@ call_reject_cb(struct sipe_media_call *call, gboolean local)
 	}
 }
 
+gboolean
+sfb_ft_lync_set_error(struct sipe_media_call *call, const gchar *reason)
+{
+	struct sipe_file_transfer_lync *ft_private;
+
+	if (call->call_reject_cb != call_reject_cb) return FALSE;
+	ft_private = ft_private_from_call(call);
+	if (!ft_private) return FALSE;
+	sipe_backend_ft_error(SIPE_FILE_TRANSFER, reason);
+	return TRUE;
+}
+
 static void
 ft_lync_incoming_cancelled(struct sipe_file_transfer *ft)
 {
