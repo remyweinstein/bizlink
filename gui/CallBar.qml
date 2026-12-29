@@ -34,9 +34,9 @@ Item {
     readonly property bool compact:width<560
     readonly property bool narrow:width<440
     readonly property string title:peer.title || call.uri || ""
-    // Before the first recording: the others are not told of it by the program.
+    // Before the first recording: the others are told of it in the chat only.
     function toggleRecording() {
-        if (!call.recording && !biz.settings.recordingExplained) consent.open()
+        if (!call.recording && !biz.settings.recordingToldInChat) consent.open()
         else biz.media("record",call.key)
     }
     Popup {
@@ -50,14 +50,14 @@ Item {
             Caption { width:parent.width; wrapMode:Text.Wrap; font.weight:Font.DemiBold; font.pixelSize:14; text:qsTr("Record the call?") }
             Caption {
                 width:parent.width; wrapMode:Text.Wrap; color:win.sub
-                text:qsTr("BizLink does not tell the others that you are recording. Tell them yourself: in many countries and companies a call may be recorded only with consent.")
+                text:qsTr("BizLink will write in the chat of the call that you are recording. Those who came by phone or do not look at the chat will not see it: tell them yourself. In many countries and companies a call may be recorded only with consent.")
             }
             Row {
                 anchors.right:parent.right; spacing:8
                 ActionButton { objectName:"recordCancel"; text:qsTr("Cancel"); onClicked:consent.close() }
                 ActionButton {
                     objectName:"recordAgree"; text:qsTr("Record"); primary:true
-                    onClicked:{ consent.close(); biz.setting("recordingExplained",true); if (bar.active && !bar.call.recording) biz.media("record",bar.call.key) }
+                    onClicked:{ consent.close(); biz.setting("recordingToldInChat",true); if (bar.active && !bar.call.recording) biz.media("record",bar.call.key) }
                 }
             }
         }
@@ -122,7 +122,7 @@ Item {
         }
         ControlButton {
             objectName:"shareCall"
-            visible:!bar.incoming && !bar.call.screen && !bar.peer.multi
+            visible:!bar.incoming && !bar.call.screen
             enabled:bar.active
             glyph:"screen"; preferred:36; highlighted:!!bar.outgoingShare
             tip:bar.outgoingShare?qsTr("Stop sharing the screen"):qsTr("Share the screen")

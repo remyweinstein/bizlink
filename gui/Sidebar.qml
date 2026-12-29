@@ -13,6 +13,8 @@ Item {
     property bool foldedForCall:inCall
     readonly property bool inCall:win.primaryCalls.some(call=>call.state!==1)
     onInCallChanged:foldedForCall=inCall
+    property double now:Date.now()
+    Timer { interval:1000; repeat:true; running:win.primaryCalls.length>0; triggeredOnStart:true; onTriggered:sidebar.now=Date.now() }
     onFoldedChanged:if (folded) filter.clear()   // nothing would tell why people are missing
     readonly property int foldedWidth:listPanel.x+60
     function fold(yes) {
@@ -363,6 +365,8 @@ Item {
             delegate: Column {
                 width:list.width
                 property var p:modelData
+                // the call that goes on in this chat
+                readonly property var call:page.tab===0 && p.uri && win.primaryCalls.find(item=>win.callHome(item)===p.uri) || null
                 readonly property string answer:page.tab===1?win.meetingAnswer(p):""
                 readonly property var kind:page.tab===1?win.meetingKind(p):["","","transparent"]
                 property bool chosen:page.tab===1 ? page.eventInfo.id===p.id : page.tab===2?page.recent.start===p.start:biz.selected===p.uri && (page.tab!==3 || sidebar.byStatus || sidebar.byLevel || (sidebar.selectedGroup || list.model.find(item=>item.uri===p.uri)?.category)===p.category)
@@ -434,9 +438,14 @@ Item {
                                     objectName:"outDot"+index; visible:page.tab===3 && !!p.fields?.note_oof
                                     Layout.preferredWidth:6; Layout.preferredHeight:6; radius:3; color:chosen?"white":win.outTone
                                 }
+                                Glyph {
+                                    objectName:"chatCallMark"+index; visible:!!call; name:"handset"
+                                    tint:chosen?"white":callLine.color; Layout.preferredWidth:11; Layout.preferredHeight:11
+                                }
                                 Caption {
-                                    Layout.fillWidth:true; font.pixelSize:12; color:chosen?"#cfffffff":win.callKindId(p.kind)==="missed"?"#ec4646":win.sub
-                                    text:page.tab===2?win.callLine(p,page.when(p.start)):page.tab===3?(p.fields?.note||"").replace(/\n/g," "):p.typing?qsTr("Typing…"):(p.preview||"").replace(/\n/g," ")
+                                    id:callLine; objectName:"chatLine"+index
+                                    Layout.fillWidth:true; font.pixelSize:12; color:call?(chosen?"white":win.dark?"#34c759":"#248a3d"):chosen?"#cfffffff":win.callKindId(p.kind)==="missed"?"#ec4646":win.sub
+                                    text:call?win.callNote(call,sidebar.now):page.tab===2?win.callLine(p,page.when(p.start)):page.tab===3?(p.fields?.note||"").replace(/\n/g," "):p.typing?qsTr("Typing…"):(p.preview||"").replace(/\n/g," ")
                                 }
                             }
                         }
@@ -452,6 +461,12 @@ Item {
                     Avatar {
                         objectName:"foldedPerson"+index
                         visible:sidebar.folded; anchors.centerIn:parent; person:p; width:36; height:36
+                        Rectangle {
+                            objectName:"foldedCall"+index
+                            visible:!!call; color:"#34b759"; border.width:1; border.color:"white"
+                            width:17; height:17; radius:9; x:-5; y:-4
+                            Glyph { anchors.centerIn:parent; name:"handset"; tint:"white"; width:9; height:9 }
+                        }
                         Rectangle {
                             objectName:"foldedUnread"+index
                             visible:page.tab===0 && !!p.unread; color:"#ff3b30"

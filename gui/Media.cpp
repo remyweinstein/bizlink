@@ -1171,6 +1171,17 @@ void Client::record(const QString &key,bool on)
 #endif
 }
 
+void Client::tellOfRecording(const QVariantMap &call,bool on)
+{
+    const auto id=call.value("chat",call.value("uri")).toString();
+    const auto chat=peers.constFind(id);
+    if (chat==peers.cend() || (chat->multi && !chat->chat) || id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive)) {
+        if (on) warn(tr("The call has no chat, so the others were not told of the recording. Tell them yourself."));
+        return;
+    }
+    deliver(id,on?tr("I am recording this call."):tr("The recording has been stopped."),{});
+}
+
 QString Client::voiceOf(const QVariantMap &call,quint32 source) const
 {
     const auto room=peers.constFind(call.value("chat",call.value("uri")).toString());
@@ -1286,6 +1297,7 @@ void Client::handleMedia(const sfb_event &e)
             if (e.n1) {
                 c["recordBegan"]=QDateTime::currentMSecsSinceEpoch();
                 if (c.value("speaker").toUInt()) noteVoice(c);
+                tellOfRecording(c,true);
             } else {
                 // The list of the people may have come after somebody began to speak.
                 auto voices=c.take("voices").toList();
@@ -1299,6 +1311,8 @@ void Client::handleMedia(const sfb_event &e)
                 c.remove("recordFile");
                 const auto thread=c.value("chat",c.value("uri")).toString();
                 if (was && !thread.isEmpty()) append(thread,"The call was recorded",false,{},"notice",{{"recording",true}});
+                // The end of the call ends it too: that needs no words.
+                if (was && (!c.contains("recordOn") || !why.isEmpty())) tellOfRecording(c,false);
             }
         }
         if (!why.isEmpty()) {

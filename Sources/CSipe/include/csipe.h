@@ -321,7 +321,8 @@ void sfb_video_send(sfb_client *c, void *call, const uint8_t *avcc, size_t len, 
  * accept / reject / stop it with sfb_call_accept / sfb_call_hangup, and its
  * video goes through sfb_video_* like a camera. */
 /* rdp: over RDP alone, so that the other person can control it (sfb_screen_control);
- * in builds with FreeRDP, otherwise as without. */
+ * in builds with FreeRDP, otherwise as without. The address of a meeting's sound
+ * will do for the meeting: the screen goes to its server for screens, over RDP. */
 void sfb_share_start(sfb_client *c, const char *uri, bool rdp);
 
 /* Ask the peer for a key frame (PLI), at most once a second. A screen that comes

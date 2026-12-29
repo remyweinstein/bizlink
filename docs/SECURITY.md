@@ -67,7 +67,8 @@ Settings or with the environment variable `BIZLINK_NO_UPDATE_CHECK`.
 - Another person can control your screen only while you share it over RDP and after you
   press "Allow". You can take the control back at any time. The clipboard and disks are not shared.
 - A call is recorded only after you press the record button. The recording is not sent
-  anywhere, and it is turned into text on the computer, when you ask for it. **BizLink does not tell the other people about it**: that is up to you.
+  anywhere, and it is turned into text on the computer, when you ask for it. BizLink writes in the chat of the call when it begins and when you stop it.
+  **Those who came by phone, joined later or do not look at the chat will not see it**: telling them is up to you.
 - Voice input is recognized on the computer. The recording stays in memory until it is
   recognized, is not written to disk and is not sent anywhere.
 - Links open in your browser, and only when you click them.

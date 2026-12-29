@@ -304,6 +304,8 @@ private:
     QMap<QString, QVariantMap> calls, transfers;
     Recordings recorded;
     void record(const QString &key, bool on);
+    // Tells the others in the chat of the call; not send(): what is being typed there stays.
+    void tellOfRecording(const QVariantMap &call, bool on);
     // Whose sound of the conference this is, for the text of the recording. Not mine.
     QString voiceOf(const QVariantMap &call, quint32 source) const;
     void noteVoice(QVariantMap &call);

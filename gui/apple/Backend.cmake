@@ -88,7 +88,7 @@ if(BUILD_TESTING AND BIZLINK_RDP)
     target_include_directories(RdpCallTest PRIVATE ../Sources/CSipe/config ../Sources/CSipe/backend
         ../vendor/sipe/src/api ../vendor/sipe/src/core)
     target_link_libraries(RdpCallTest PRIVATE qt_sipe)
-    foreach(scenario IN ITEMS window switch pause silent late early meeting share rdp)
+    foreach(scenario IN ITEMS window switch pause silent late early meeting share rdp present)
         add_test(NAME rdp-call-${scenario} COMMAND ${Python3_EXECUTABLE}
             "${PROJECT_SOURCE_DIR}/scripts/test_rdp_call.py" $<TARGET_FILE:RdpCallTest> ${scenario})
         set_tests_properties(rdp-call-${scenario} PROPERTIES TIMEOUT 60 ENVIRONMENT "G_DEBUG=fatal-criticals")

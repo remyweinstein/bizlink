@@ -704,15 +704,45 @@ void sfb_appshare_meeting_join(struct sipe_media_call *call)
 }
 #endif
 
-void sfb_share_start(sfb_client *c, const char *uri, bool rdp)
+/* A meeting has a server for screens apart from the one for sound. The latter takes a
+ * second call from us for a replacement of the first ("User is replaced") and ends the
+ * first: our screen goes to the former. NULL: not a meeting. */
+static gchar *screens_of_meeting(sfb_client *c, const gchar *uri)
 {
-#ifndef SFB_RDP
-	rdp = false;
-#endif
+	static const gchar sound[] = ";opaque=app:conf:audio-video:";
+	gchar *lower = g_ascii_strdown(uri, -1), *screens = NULL;
+	const gchar *at = strstr(lower, sound);
+	if (at) {
+		gsize head = (gsize) (at - lower);
+		for (GList *l = c->calls; l; l = l->next) {   /* the UI has it in small letters */
+			struct sipe_media_call *call = l->data;
+			if (call->with && !g_ascii_strcasecmp(call->with, uri)) { uri = call->with; break; }
+		}
+		screens = g_strdup_printf("%.*s;opaque=app:conf:applicationsharing:%s",
+					  (int) head, uri, uri + head + strlen(sound));
+	}
+	g_free(lower);
+	return screens;
+}
+
+void sfb_share_start(sfb_client *c, const char *uri, bool over_rdp)
+{
 	if (!c || !uri) return;
-	gchar *with = g_strdup(uri);
+	gchar *asked = g_strdup(uri);
 	dispatch_async(sfb_queue(), ^{
-		if (!c->valid || !c->connected) { g_free(with); return; }
+		if (!c->valid || !c->connected) { g_free(asked); return; }
+		gchar *screens = screens_of_meeting(c, asked);
+		gchar *with = screens ? screens : g_strdup(asked);
+		gboolean in_meeting = screens != NULL;
+		g_free(asked);
+#ifdef SFB_RDP
+		/* those who came with RDP alone see it too, and nobody has to change the line */
+		gboolean rdp = over_rdp || in_meeting;
+#else
+		gboolean rdp = FALSE;
+		(void) over_rdp;
+		(void) in_meeting;
+#endif
 		struct sipe_core_private *sipe_private = (struct sipe_core_private *) c->public;
 		struct sipe_media_call *call = sipe_media_call_new(sipe_private, with, NULL,
 								   SIPE_ICE_RFC_5245, SIPE_MEDIA_CALL_NO_UI);
@@ -731,7 +761,7 @@ void sfb_share_start(sfb_client *c, const char *uri, bool rdp)
 #ifdef SFB_RDP
 		if (rdp) {   /* offered as SfB offers a window */
 			struct sipe_media_stream *line = sipe_core_media_get_stream_by_id(call, "applicationsharing");
-			sipe_media_stream_add_extra_attribute(line, "setup", "passive");
+			sipe_media_stream_add_extra_attribute(line, "setup", in_meeting ? "active" : "passive");
 			sipe_media_stream_add_extra_attribute(line, "connection", "new");
 			sipe_media_stream_add_extra_attribute(line, "mid", "1");
 			sfb_appshare_show_over_rdp(call);

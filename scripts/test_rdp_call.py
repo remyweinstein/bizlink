@@ -139,7 +139,7 @@ def serve(conn):
             elif ":focus:" in lines[0]:
                 pass
             elif method in ("INVITE", "ACK", "BYE", "CANCEL"):
-                if scenario == "meeting" and lines[0].startswith("INVITE"):
+                if scenario in ("meeting", "present") and lines[0].startswith("INVITE"):
                     called.append(lines[0].split()[1])
                 if scenario == "share" and lines[0].startswith("INVITE") and me == "anna" and "tag=" not in fields["to"]:
                     # Boris sees the RDP line alone; his answer says that he declines the video
@@ -149,7 +149,7 @@ def serve(conn):
                     if scenario == "silent" and me == "anna" and "m=video" not in offers[-1]:
                         if "tag=" not in fields["to"]:
                             message = offered_twice(message.decode(), offers[-1])
-                if scenario in ("share", "rdp") and me == "boris" and lines[0].startswith("SIP/2.0 200") and "INVITE" in fields["cseq"]:
+                if scenario in ("share", "rdp", "present") and me == "boris" and lines[0].startswith("SIP/2.0 200") and "INVITE" in fields["cseq"]:
                     message = re.sub(r"(?im)^Contact:.*?(?=\r?$)", f"Contact: <{DEVICE}>", message.decode()).encode()
                     if scenario == "share":
                         message = video_declined(message.decode())
@@ -185,7 +185,7 @@ output, errors = "\n".join(lines), stderr.read()
 boris = [line for line in lines if not line.startswith("BORIS CONTROL") and line.startswith(("BORIS", "PICTURE", "VIDEO", "DONE", "ERROR"))]
 # rung, accepted, connected, what is seen, the end
 first = ["BORIS 1 screen", "BORIS 3 screen", "BORIS 4 screen", "PICTURE", "BORIS 5 screen"]
-views = {"silent": [], "meeting": [], "late": ["PICTURE"], "early": ["PICTURE", "VIDEO"], "window": ["PICTURE"], "share": ["PICTURE"], "rdp": ["PICTURE"], "pause": ["VIDEO", "VIDEO"],
+views = {"silent": [], "meeting": [], "late": ["PICTURE"], "early": ["PICTURE", "VIDEO"], "window": ["PICTURE"], "share": ["PICTURE"], "rdp": ["PICTURE"], "present": ["PICTURE"], "pause": ["VIDEO", "VIDEO"],
          "switch": ["VIDEO", "PICTURE", "VIDEO", "PICTURE", "VIDEO"]}[scenario]
 ok = run.returncode == 0 and boris == ["BORIS 1 screen", "BORIS 3 screen", "BORIS 4 screen", *views,
                                        "BORIS 5 screen", "DONE"] \
@@ -198,7 +198,10 @@ if scenario == "window":
     ok = ok and [line for line in lines if line.startswith(("CONTROL ", "HEARD")) and line != "CONTROL 1 0x0"] == [
         "CONTROL 1 1000x600", "CONTROL 2 1000x600", "CONTROL 3 1000x600", "HEARD ask3 m9000@30,40 m1000@30,40 "]
     ok = ok and not any("m=video" in o for o in offers)
-elif scenario in ("share", "rdp"):
+elif scenario in ("share", "rdp", "present"):
+    if scenario == "present":   # not to the server of the sound: it would end the call there
+        ok = ok and called and called[0] == "sip:owner@example.org;gruu;opaque=app:conf:applicationsharing:id:m1"
+        ok = ok and "x-applicationsharing-role:sharer" in offers[0] and "a=setup:active" in offers[0]
     ok = ok and any("m=video" in o for o in offers) == (scenario == "share")
     ok = ok and [line for line in lines if line.startswith("ANNA CONTROL")] == [f"ANNA CONTROL {n}" for n in (1, 2, 1, 2, 3, 1)]
     ok = ok and [line for line in lines if line.startswith("BORIS CONTROL")] == [f"BORIS CONTROL {n}" for n in (1, 1, 2, 4, 2, 3, 1)]   # the size comes a little later

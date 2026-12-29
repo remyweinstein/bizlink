@@ -18,6 +18,7 @@
  *                           the script declines the video line for Boris. He asks for control,
  *                           she refuses, lets him, and takes it back
  * RdpCallTest port rdp      the same, with the screen offered over RDP alone
+ * RdpCallTest port present  the same in a meeting: Boris is its server for screens
  * RdpCallTest port early    RDP answers at once, the video comes later and is shown instead */
 #include "../../vendor/sipe/src/core/sipe-media.c"   /* to send what SfB sends */
 #include "csipe.h"
@@ -40,7 +41,7 @@ static struct sipe_media_call *sharing;
 static struct sipe_media_stream *line;
 static struct sfb_pipe *server;
 static int connected;
-static gboolean switching, pausing, silent, late, early, meeting, controlling, showing, rdp_alone;
+static gboolean switching, pausing, silent, late, early, meeting, controlling, showing, rdp_alone, presenting;
 static int offered;
 static volatile gint video_seen, picture_seen;
 static int step;
@@ -276,7 +277,8 @@ static void event(void *ctx, const sfb_event *ev)
 				return;
 			}
 			if (!switching && !showing) { share_window(); return; }
-			sfb_share_start(anna, "sip:boris@example.org", rdp_alone);
+			sfb_share_start(anna, presenting ? "sip:owner@example.org;gruu;opaque=app:conf:audio-video:id:m1"
+							 : "sip:boris@example.org", rdp_alone);
 			if (silent) later(14500, ^{ to_rdp(FALSE); });
 			else if (late) later(14500, ^{ to_rdp(FALSE); to_server(line); });
 			else if (early || showing) ;
@@ -377,7 +379,8 @@ int main(int argc, char **argv)
 	early = g_str_equal(argv[2], "early");
 	meeting = g_str_equal(argv[2], "meeting");
 	rdp_alone = g_str_equal(argv[2], "rdp");
-	showing = rdp_alone || g_str_equal(argv[2], "share");
+	presenting = g_str_equal(argv[2], "present");
+	showing = rdp_alone || presenting || g_str_equal(argv[2], "share");
 	encrypted = g_str_equal(argv[2], "window");   /* RC4, as SfB does: OpenSSL may not have it */
 	switching = pausing || silent || late || early || g_str_equal(argv[2], "switch");
 	controlling = grant_at_once = g_str_equal(argv[2], "window");

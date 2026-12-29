@@ -2094,6 +2094,7 @@ private Q_SLOTS:
             client.handleMedia({SFB_EV_CALL_RECORDING,path.constData(),why,nullptr,nullptr,on,0,ptr});
         };
         call(peer,SFB_CALL_OUTGOING,direct);
+        client.setDraft("anna@example.org","Черновик");
         client.record("1",true);   // not before somebody answers
         QVERIFY(!client.calls["1"].contains("recordFile"));
         call(peer,SFB_CALL_ACTIVE,direct);
@@ -2110,6 +2111,15 @@ private Q_SLOTS:
         file=client.calls["1"]["recordFile"].toString();
         told(file,1,nullptr,direct);
         QVERIFY(client.calls["1"]["recording"].toBool());
+        // The other one is told in the chat, what is being typed there stays.
+        const auto mine=[&](const QString &id) {
+            QStringList all;
+            for (const auto &row:client.messagesFor(id)) if (const auto m=row.toMap(); m["mine"].toBool()) all+=m["text"].toString();
+            return all;
+        };
+        const QString begun=client.tr("I am recording this call."), stopped=client.tr("The recording has been stopped.");
+        QCOMPARE(mine("anna@example.org"),QStringList{begun});
+        QCOMPARE(client.draft("anna@example.org"),QString("Черновик"));
         client.deleteRecording(file);   // not while it is being made
         QVERIFY(client.error().isEmpty());
         // A person is added: the conference goes on being recorded.
@@ -2117,6 +2127,7 @@ private Q_SLOTS:
         call(audio,SFB_CALL_OUTGOING,mcu);
         told(file,0,nullptr,direct);
         QCOMPARE(client.messagesFor("anna@example.org").last().toMap()["text"].toString(),QString("The call was recorded"));
+        QCOMPARE(mine("anna@example.org"),QStringList{begun});   // the call has ended it, not the user
         call(peer,SFB_CALL_ENDED,direct);
         QVERIFY(!client.calls["2"].contains("recordFile"));
         call(audio,SFB_CALL_ACTIVE,mcu);
@@ -2150,6 +2161,22 @@ private Q_SLOTS:
         told(client.calls["2"]["recordFile"].toString(),0,nullptr,mcu);
         call(audio,SFB_CALL_ACTIVE,mcu);
         QVERIFY(!client.calls["2"].contains("recordFile"));
+        // A conference without a chat: there is nowhere to write, the user is told.
+        client.dismiss();
+        client.tellOfRecording({{"uri",audio.mid(4)}},true);
+        QVERIFY(!client.error().isEmpty());
+        // In a direct call both the beginning and the stop are told.
+        client.dismiss();
+        auto *again=reinterpret_cast<void *>(3);
+        call(peer,SFB_CALL_OUTGOING,again);
+        call(peer,SFB_CALL_ACTIVE,again);
+        client.record("3",true);
+        file=client.calls["3"]["recordFile"].toString();
+        told(file,1,nullptr,again);
+        client.record("3",false);
+        told(file,0,nullptr,again);
+        QCOMPARE(mine("anna@example.org"),QStringList({begun,begun,stopped}));
+        QVERIFY(client.error().isEmpty());
 #endif
     }
 
@@ -4681,6 +4708,33 @@ private Q_SLOTS:
             Q_EMIT client.peopleChanged();
             QTRY_VERIFY(item("showCallText")->property("text").toString().startsWith("12:3"));
             capture("call-in-rail");
+            {   // The list of chats says where the call is, in its line and on the folded photo.
+                const auto rowOf=[&](const QString &uri) {
+                    const auto rows=item("people")->property("model").toList();
+                    for (int i=0;i<rows.size();++i) if (rows[i].toMap()["uri"].toString()==uri) return QString::number(i);
+                    return QString("-");
+                };
+                const auto anna=rowOf("anna@example.org"), oleg=rowOf("oleg@example.org");
+                const auto line=[&](const QString &row) { return item("chatLine"+row)->property("text").toString(); };
+                const auto seen=[&](const QString &name) { auto it=item(name); return it && it->isVisible(); };
+                const bool wasFolded=inSight("unfoldList");
+                if (!wasFolded) click(item("foldList"));
+                QTRY_VERIFY(seen("foldedCall"+anna));
+                QVERIFY(!seen("foldedCall"+oleg));
+                capture("call-in-list-folded");
+                click(item("unfoldList"));
+                QTRY_VERIFY(seen("chatCallMark"+anna));
+                QVERIFY(!seen("chatCallMark"+oleg));
+                QVERIFY(line(anna).startsWith("Идёт звонок · 12:"));
+                QVERIFY(!line(oleg).startsWith("Идёт звонок"));
+                capture("call-in-list");
+                client.calls["demo"]["state"]=2;
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(line(anna),QString("Вызов…"));
+                client.calls["demo"]["state"]=4;
+                Q_EMIT client.peopleChanged();
+                if (wasFolded) click(item("foldList"));
+            }
             client.calls["demo"]["started"]=started;
             Q_EMIT client.peopleChanged();
             const auto full=window->size();
@@ -4868,6 +4922,18 @@ private Q_SLOTS:
             speaks(4);
             QTRY_VERIFY(framed(guest) && !framed(anna));
             shot("call-attendees.png");
+            {   // Our screen is shown in the conference: the people stay in sight, the button ends the screen alone.
+                client.calls["ours"]={{"key","ours"},{"uri",client.calls["demo"]["uri"]},{"screen",true},{"state",4}};
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(callItem("shareCall")->property("highlighted").toBool());
+                QVERIFY(callItem("shareCall")->isVisible() && callItem("attendees")->isVisible());
+                QCOMPARE(shown(),3);
+                shot("call-attendees-presenting.png");
+                client.calls.remove("ours");
+                Q_EMIT client.peopleChanged();
+                QTRY_VERIFY(!callItem("shareCall")->property("highlighted").toBool());
+                QVERIFY(client.calls.contains("demo") && callItem("attendees")->isVisible());
+            }
             speaks(3);
             QTRY_VERIFY(framed(client.user) && !framed(guest));
             // The picture of a camera is in the tile of its owner, whoever speaks.
@@ -4942,7 +5008,7 @@ private Q_SLOTS:
                 };
                 return find(window->contentItem()->parentItem()?window->contentItem()->parentItem():window->contentItem());
             };
-            client.setting("recordingExplained",false);
+            client.setting("recordingToldInChat",false);
             click(callItem("recordCall"));
             QTRY_VERIFY(shown("recordConsent"));
             QVERIFY(!client.calls["demo"]["recording"].toBool());

@@ -66,7 +66,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   recording. If another person is added, the conference is recorded too, into a file of its
   own. The recordings are listed under "Recordings" in the call log and in the "View" menu:
   listen, open the folder, delete. A WAV file has you on the left channel and the others on
-  the right, about 230 MB an hour. The others are not told of the recording: tell them.
+  the right, about 230 MB an hour. BizLink writes in the chat of the call
+  when you begin the recording and when you stop it. Those who came by phone or joined later do not see it: tell them.
 - "Transcribe" beside a recording turns it into text on this computer, with the speech model
   and the language of the voice input. The text shows the time and who spoke: you and the
   other person, and in a conference the people by name, as far as the server told who was

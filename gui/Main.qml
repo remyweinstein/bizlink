@@ -327,6 +327,11 @@ ApplicationWindow {
         const sec=Math.max(0,Math.floor(now/1000)-call.started)
         return Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0")
     }
+    // The call of a chat in one line, for the list of chats.
+    function callNote(call,now) {
+        if (call.state!==4) return ["",qsTr("Incoming call…"),qsTr("Calling…"),qsTr("Connecting…"),"",qsTr("Ended"),qsTr("Error")][call.state] || ""
+        return (call.screen?qsTr("Screen sharing"):qsTr("Call in progress"))+(call.started?" · "+callTime(call,now):"")
+    }
     // The chat a call is shown in: a conference has its own.
     function callHome(call) { return call.chat || (call.awaitingRoom ? call.person : call.uri) || "" }
     property var callHomes:({})
