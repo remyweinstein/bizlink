@@ -18,7 +18,7 @@ Popup {
     closePolicy:Popup.CloseOnEscape | Popup.CloseOnPressOutside
     function show(person) {
         uri=person; open()
-        lines.contentY=Math.max(0,Math.min(lines.contentHeight-lines.height,((form.from<0?9*60:form.from)-90)*minute))
+        lines.contentY=Math.max(0,Math.min(lines.contentHeight-lines.height,(form.from-90)*minute))
     }
     // Minutes of this day; what begins before it or ends after it is cut off.
     function within(seconds) {
@@ -81,7 +81,6 @@ Popup {
             // The meeting itself.
             Rectangle {
                 objectName:"scheduleMeeting"
-                visible:form.from>=0 && form.to>form.from
                 x:47; y:form.from*schedule.minute; width:lines.width-54; height:(form.to-form.from)*schedule.minute; radius:5
                 color:"#18007aff"; border.width:2; border.color:win.blue
             }

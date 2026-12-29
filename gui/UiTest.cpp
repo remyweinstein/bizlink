@@ -3473,6 +3473,17 @@ private Q_SLOTS:
             const int before=client.messagesFor(id).size();
             QVERIFY(!item("important0")->isVisible());
             click(item("importance"));
+            // The list of emoji puts the chosen one into the text.
+            item("compose")->setProperty("text","");
+            for (const auto &face:{"🙄","🤷","🙈","🙉","🙊","💩"}) {
+                click(item("emojiButton"));
+                QTRY_VERIFY(item((QByteArray("emoji")+face).constData()));
+                QTest::qWait(150);
+                if (QByteArray(face)=="🙄") capture("emoji");
+                click(item((QByteArray("emoji")+face).constData()));
+                QTest::qWait(150);
+            }
+            QCOMPARE(item("compose")->property("text").toString(),QString("🙄🤷🙈🙉🙊💩"));
             item("compose")->setProperty("text","Срочно посмотри");
             capture("important-compose");
             click(item("send"));
@@ -3709,12 +3720,41 @@ private Q_SLOTS:
             click(cell());
             QTest::qWait(200);
             QVERIFY(item("planDay")->property("text").toString().startsWith(QLocale(QLocale::Russian).toString(day,"dddd, d MMMM")));
-            item("planStart")->setProperty("text","10:00");
-            item("planEnd")->setProperty("text","9:30");
-            QTRY_VERIFY(!item("planSend")->isEnabled());
-            QVERIFY(item("planNote")->isVisible());
-            item("planEnd")->setProperty("text","11:15");
-            QTRY_VERIFY(item("planSend")->isEnabled());
+            const auto choose=[&](const char *box,int row) {
+                QVERIFY(QMetaObject::invokeMethod(item(box),"activated",Q_ARG(int,row)));
+            };
+            const auto shown=[&](const char *box){ return item(box)->property("displayText").toString(); };
+            // The end follows the start half an hour later, and can be changed.
+            click(item("planStart"));
+            QTest::qWait(200);
+            // The list opens at the time chosen now, so 10:00 can be out of sight.
+            const auto list=item("planStartList");
+            QVERIFY(list);
+            capture("plan-time");
+            QVERIFY(QMetaObject::invokeMethod(list,"positionViewAtIndex",Q_ARG(int,20),Q_ARG(int,1)));
+            QTRY_VERIFY(item("planStart20"));
+            QTest::qWait(50);
+            click(item("planStart20"));
+            QTest::qWait(200);
+            QCOMPARE(shown("planStart"),QString("10:00"));
+            QCOMPARE(shown("planEnd"),QString("10:30"));
+            click(item("planEnd"));
+            QTest::qWait(200);
+            QTRY_VERIFY(item("planEnd2"));
+            capture("plan-end");
+            click(item("planEnd2"));   // the first one is half an hour after the start
+            QTest::qWait(200);
+            QCOMPARE(shown("planEnd"),QString("11:30"));
+            choose("planStart",47);
+            QCOMPARE(shown("planStart"),QString("23:30"));
+            QCOMPARE(shown("planEnd"),QString("24:00"));
+            QCOMPARE(item("planEnd")->property("count").toInt(),1);
+            choose("planStart",20);
+            QCOMPARE(shown("planEnd"),QString("10:30"));
+            choose("planEnd",2);
+            choose("planStart",20);   // the same start changes nothing
+            QCOMPARE(shown("planEnd"),QString("11:30"));
+            QVERIFY(item("planSend")->isEnabled());
             QVERIFY(!item("planWanted")->isVisible());   // nobody to ask yet
             click(item("planAdd"));
             QTRY_VERIFY(item("personQuery") && item("personQuery")->isVisible());
@@ -3729,10 +3769,10 @@ private Q_SLOTS:
             const auto times=[&]{ return item("planTimes")->property("text").toString(); };
             QTRY_COMPARE(times(),QString("В это время все свободны"));
             capture("plan-meeting");
-            item("planEnd")->setProperty("text","13:30");
+            choose("planEnd",6);
             QTRY_VERIFY(times().startsWith("Заняты в это время: Ирина"));
             capture("plan-busy");
-            item("planEnd")->setProperty("text","11:15");
+            choose("planEnd",2);
             // The day of the person: a click on another hour moves the meeting there.
             click(item("planPerson0"));
             QTRY_VERIFY(item("scheduleMeeting") && item("scheduleMeeting")->isVisible());
@@ -3741,8 +3781,8 @@ private Q_SLOTS:
                 QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,item("scheduleHours")->mapToScene(QPointF(120,(minutes+10)*44/60.)).toPoint());
             };
             hour(12*60+30);
-            QCOMPARE(item("planStart")->property("text").toString(),QString("12:30"));
-            QCOMPARE(item("planEnd")->property("text").toString(),QString("13:45"));
+            QCOMPARE(shown("planStart"),QString("12:30"));
+            QCOMPARE(shown("planEnd"),QString("14:00"));
             QTRY_VERIFY(times().startsWith("Заняты в это время: Ирина"));
             capture("plan-schedule");
             const auto dayText=item("planDay")->property("text").toString();
@@ -3752,13 +3792,10 @@ private Q_SLOTS:
             click(item("scheduleBefore"));
             QCOMPARE(item("planDay")->property("text").toString(),dayText);
             hour(10*60);
-            QCOMPARE(item("planEnd")->property("text").toString(),QString("11:15"));
+            QCOMPARE(shown("planEnd"),QString("11:30"));
             QTRY_COMPARE(times(),QString("В это время все свободны"));
             click(item("scheduleClose"));
             QTest::qWait(250);
-            const auto choose=[&](const char *box,int row) {
-                QVERIFY(QMetaObject::invokeMethod(item(box),"activated",Q_ARG(int,row)));
-            };
             QVERIFY(!item("planPrivate")->property("checked").toBool());
             click(item("planPrivate"));
             QVERIFY(item("planPrivate")->property("checked").toBool());
@@ -3789,6 +3826,7 @@ private Q_SLOTS:
             client.setting("look","dark");
             capture("plan-dark");
             client.setting("look","light");
+            click(item("richEmoji")); capture("plan-emoji"); click(item("richEmoji"));
             click(item("richSize")); capture("plan-sizes"); click(item("richSize"));
             click(item("richColor")); capture("plan-colors"); click(item("richColor"));
             click(item("planRepeat")); capture("plan-repeat"); click(item("planRepeat"));
@@ -3820,7 +3858,7 @@ private Q_SLOTS:
             QCOMPARE(row["location"].toString(),QString("Переговорная"));
             QVERIFY(row["link"].toString().isEmpty() && !item("planCopy")->isVisible());
             QCOMPARE(QDateTime::fromSecsSinceEpoch(row["start"].toLongLong()),QDateTime(day,QTime(10,0)));
-            QCOMPARE(row["end"].toLongLong()-row["start"].toLongLong(),75*60);
+            QCOMPARE(row["end"].toLongLong()-row["start"].toLongLong(),90*60);
             QCOMPARE(row["reminder"].toInt(),30);
             QVERIFY(row["recurring"].toBool());
             click(item("planClose"));

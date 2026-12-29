@@ -465,8 +465,6 @@
  "Increase the indent": "增加缩进",
  "Underlined": "下划线",
  "Add": "添加",
- "Enter the time as 09:30": "请按 09:30 的格式输入时间",
- "The meeting must end after it starts": "会议的结束时间必须晚于开始时间",
  "This time has passed": "该时间已过",
  "Description": "说明",
  "The meeting is in the calendar, and Exchange is sending the invitations.": "会议已加入日历，Exchange 正在发送邀请。",

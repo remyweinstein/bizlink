@@ -552,14 +552,15 @@ ColumnLayout {
         Layout.topMargin:quoteBar.visible || voiceBar.visible?3:14; Layout.bottomMargin:14; spacing:0
         IconButton { glyph:"paper"; iconSize:15; implicitWidth:26; tip:qsTr("Send a file"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.file("send",dropZone.peerId,"") }
         IconButton {
-            glyph:"smile"; iconSize:15; implicitWidth:22; tip:qsTr("Emoji"); onClicked:emoji.open()
+            objectName:"emojiButton"; glyph:"smile"; iconSize:15; implicitWidth:22; tip:qsTr("Emoji"); onClicked:emoji.open()
             Popup {
                 id:emoji; y:-height-8; width:260
                 contentItem:Grid {
                     columns:7
                     Repeater {
-                        model:Array.from(new Set(Object.values(Emoji.codes).concat(Object.values(Emoji.faces))))
+                        model:Emoji.all
                         AbstractButton {
+                            objectName:"emoji"+modelData
                             width:33; height:32; contentItem:Caption { text:modelData; font.pixelSize:20 }
                             onClicked:{ compose.insert(compose.cursorPosition,modelData); emoji.close(); compose.forceActiveFocus() }
                         }

@@ -87,7 +87,7 @@ Rectangle {
                     contentItem:Grid {
                         columns:9
                         Repeater {
-                            model:Array.from(new Set(Object.values(Emoji.codes).concat(Object.values(Emoji.faces))))
+                            model:Emoji.all
                             AbstractButton {
                                 required property string modelData
                                 width:32; height:30; focusPolicy:Qt.TabFocus; Accessible.name:modelData

@@ -8,7 +8,6 @@ Popup {
     objectName:"meetingForm"
     property date day:new Date()
     property var people:[]
-    property int length:30   // minutes, kept when the start is moved
     property string repeat
     property date until:new Date()   // the last day of a repeated one
     property int reminder:15
@@ -16,10 +15,10 @@ Popup {
     readonly property var plan:biz.data.plan||({})
     readonly property bool busy:plan.state==="busy"
     readonly property bool done:plan.state==="done"
-    readonly property int from:minutes(startTime.text)
-    readonly property int to:minutes(endTime.text)
-    readonly property string mistake:from<0 || to<0?qsTr("Enter the time as 09:30"):to<=from?qsTr("The meeting must end after it starts")
-        :at(to)<=new Date()?qsTr("This time has passed"):repeat==="workdays" && [0,6].includes(day.getDay())?qsTr("The first day must be a working day")
+    property int from:9*60   // minutes of the day
+    property int to:from+step
+    readonly property int step:30
+    readonly property string mistake:at(to)<=new Date()?qsTr("This time has passed"):repeat==="workdays" && [0,6].includes(day.getDay())?qsTr("The first day must be a working day")
         :repeat && until<midnight(day)?qsTr("The last day is before the first one"):""
     // The day is asked for whole, so that another hour needs no new answer.
     readonly property string asked:opened && !done && biz.state==="online"?people.join(" ")+"|"+day.toDateString():""
@@ -35,10 +34,6 @@ Popup {
     // A click beside it would lose what is written.
     closePolicy:busy?Popup.NoAutoClose:Popup.CloseOnEscape
     onClosed:biz.forgetPlan()
-    function minutes(text) {
-        const m=/^\s*(\d{1,2})[:.](\d{2})\s*$/.exec(text)
-        return m && m[1]<24 && m[2]<60?m[1]*60+Number(m[2]):-1
-    }
     function clock(value) { return String(Math.floor(value/60)).padStart(2,"0")+":"+String(value%60).padStart(2,"0") }
     // Hours and minutes of the day itself: a change to summer time does not move them.
     function at(value) { return new Date(day.getFullYear(),day.getMonth(),day.getDate(),Math.floor(value/60),value%60) }
@@ -47,7 +42,6 @@ Popup {
     function standing(uri) {
         const known=(biz.data.availability||{})[uri]
         if (!known || known.state!=="known") return {kind:known?known.state:"unknown",times:""}
-        if (from<0 || to<=from) return {kind:"unknown",times:""}
         const start=at(from)/1000,end=at(to)/1000,order=["free","tentative","oof","busy"]
         const met=known.slots.filter(slot=>slot.start<end && slot.end>start)
         const hour=value=>Qt.formatTime(new Date(value*1000),"HH:mm")
@@ -86,11 +80,11 @@ Popup {
         day=value
         if (repeat && until<value) chooseRepeat(repeat)
     }
+    function setTime(start,length) { from=start; to=Math.min(start+length,24*60) }
     // The same length, but within the day.
-    function moveTo(start) {
-        const last=to>from && from>=0?to-from:length
-        startTime.text=clock(start); endTime.text=clock(Math.min(start+last,23*60+59))
-    }
+    function moveTo(start) { setTime(start,to-from) }
+    // The times from the first one to the last, a step apart.
+    function times(first,last) { return Array.from({length:(last-first)/step+1},(_,i)=>first+i*step) }
     PersonSchedule { id:schedule; form:form }
     function show() {
         if (busy) { open(); return }
@@ -99,9 +93,8 @@ Popup {
         const next=new Date()
         next.setMinutes(next.getMinutes()<30?30:60,0,0)
         if (next.getHours()===23 && next.getMinutes()===30) next.setHours(33,0,0,0)
-        day=next; length=30; people=[]; repeat=""; reminder=15; shown="busy"
-        const start=next.getHours()*60+next.getMinutes()
-        startTime.text=clock(start); endTime.text=clock(start+length)
+        day=next; people=[]; repeat=""; reminder=15; shown="busy"
+        setTime(next.getHours()*60+next.getMinutes(),step)
         subject.text=""; place.text=""; words.clear(); skype.checked=true; skype.decided=false; wanted.checked=true; secret.checked=false
         open(); subject.forceActiveFocus()
     }
@@ -147,10 +140,17 @@ Popup {
         }
         popup.padding:4
         popup.contentItem:ListView {
-            clip:true; implicitHeight:contentHeight; boundsBehavior:Flickable.StopAtBounds
+            objectName:choice.objectName+"List"
+            clip:true; implicitHeight:Math.min(contentHeight,9*29); boundsBehavior:Flickable.StopAtBounds
+            ScrollBar.vertical:ScrollBar {}
             model:choice.delegateModel; currentIndex:choice.highlightedIndex; highlightMoveDuration:0
         }
         popup.background:Rectangle { radius:8; color:win.paper; border.color:win.line }
+        popup.onOpened:popup.contentItem.positionViewAtIndex(currentIndex,ListView.Center)
+    }
+    component TimeChoice:Choice {
+        name:form.clock
+        Layout.fillWidth:false; Layout.preferredWidth:78
     }
     background:Rectangle { radius:12; color:win.paper; border.color:win.line }
     Popup {
@@ -250,16 +250,16 @@ Popup {
                         text:form.day.toLocaleDateString(Qt.locale(),qsTr("dddd, d MMMM"))+(form.day.getFullYear()===new Date().getFullYear()?"":" "+form.day.getFullYear())
                         onClicked:calendar.choose(false)
                     }
-                    Field {
-                        id:startTime; objectName:"planStart"; Layout.preferredWidth:64; maximumLength:5; horizontalAlignment:TextInput.AlignHCenter; leftPadding:4; rightPadding:4
-                        Accessible.name:qsTr("Start time")
-                        onTextEdited:if (form.from>=0) endTime.text=form.clock(Math.min(form.from+form.length,23*60+59))
+                    TimeChoice {
+                        objectName:"planStart"; label:qsTr("Start time")
+                        model:form.times(0,24*60-form.step)
+                        currentIndex:model.indexOf(form.from); onActivated:index=>{ if (model[index]!==form.from) form.setTime(model[index],form.step) }
                     }
                     Caption { text:"–" }
-                    Field {
-                        id:endTime; objectName:"planEnd"; Layout.preferredWidth:64; maximumLength:5; horizontalAlignment:TextInput.AlignHCenter; leftPadding:4; rightPadding:4
-                        Accessible.name:qsTr("End time")
-                        onTextEdited:if (form.from>=0 && form.to>form.from) form.length=form.to-form.from
+                    TimeChoice {
+                        objectName:"planEnd"; label:qsTr("End time")
+                        model:form.times(form.from+form.step,24*60)
+                        currentIndex:model.indexOf(form.to); onActivated:index=>form.to=model[index]
                     }
                 }
                 Field { id:place; objectName:"planPlace"; Layout.fillWidth:true; placeholderText:qsTr("Location"); maximumLength:250
