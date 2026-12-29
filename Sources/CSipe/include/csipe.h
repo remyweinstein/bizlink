@@ -189,7 +189,12 @@ void sfb_client_connect(sfb_client *c);
 /* Disconnects and frees. No events are delivered after this returns. */
 void sfb_client_free(sfb_client *c);
 
+/* Ends "idle" too: the user is here, or the status says more. */
 void sfb_set_status(sfb_client *c, unsigned activity, const char *note);
+/* Nobody has used the computer for a while: an available user shows as inactive. */
+void sfb_set_idle(sfb_client *c, bool idle);
+/* Whether showing the screen publishes "Presenting" (do not disturb); it does by default. */
+void sfb_set_presenting_dnd(sfb_client *c, bool on);
 /* "id" (not 0) comes back in the events about this message. An important one goes
  * out with "Priority: urgent". */
 void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id, bool important);

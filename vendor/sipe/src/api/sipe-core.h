@@ -192,6 +192,15 @@ void sipe_core_schedule_execute(gpointer data);
 void sipe_core_update_calendar(struct sipe_core_public *sipe_public);
 void sipe_core_reset_status(struct sipe_core_public *sipe_public);
 
+/* SfbMac: nobody has used the computer for a while ("Inactive"). An available user shows as
+ * inactive, a busy one stays busy. Without "publish" it goes out with the next status. */
+void sfb_core_idle_set(struct sipe_core_public *sipe_public,
+		       gboolean idle,
+		       gboolean publish);
+/* SfbMac: whether showing the screen publishes "Presenting", which is "do not disturb" */
+void sfb_core_presenting_dnd_set(struct sipe_core_public *sipe_public,
+				 gboolean on);
+
 /* access levels */
 /* SfbMac: the privacy level of a person: 400, 300, 200, 100, 32000 = blocked, -1 = automatic.
  * The answer comes with sfb_access_told(), a refusal with sipe_backend_notify_error() too. */

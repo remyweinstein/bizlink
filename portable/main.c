@@ -129,6 +129,9 @@ static gboolean react_again(gpointer data)
 	return G_SOURCE_CONTINUE;
 }
 
+static gboolean nobody_here(gpointer client) { sfb_set_idle(client, true); return G_SOURCE_REMOVE; }
+static gboolean back_again(gpointer client) { sfb_set_idle(client, false); return G_SOURCE_REMOVE; }
+
 static void iterate(Session *s, guint ms, int expected)
 {
 	gboolean expired = FALSE;
@@ -140,7 +143,7 @@ static void iterate(Session *s, guint ms, int expected)
 int main(int argc, char **argv)
 {
 	gint watch = 0;
-	gboolean summary = FALSE, from_stdin = FALSE, kerberos = FALSE;
+	gboolean summary = FALSE, idle = FALSE, from_stdin = FALSE, kerberos = FALSE;
 	gchar *probe = NULL, *poll = NULL, *react = NULL, *obeyed = NULL;
 	GOptionEntry options[] = {
 		{"watch", 0, 0, G_OPTION_ARG_INT, &watch, "Monitor events after sign-in", "SECONDS"},
@@ -148,6 +151,7 @@ int main(int argc, char **argv)
 		{"probe", 0, 0, G_OPTION_ARG_STRING, &probe, "Ask which client people use (with --watch)", "URI[,URI]"},
 		{"react", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &react, "For the tests: send a reaction (with --watch)", "URI"},
 		{"obey", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_STRING, &obeyed, "For the tests: send what this person asks for (with --watch)", "URI"},
+		{"idle", 0, G_OPTION_FLAG_HIDDEN, G_OPTION_ARG_NONE, &idle, "For the tests: leave the computer and come back (with --watch)", NULL},
 		{"summary", 0, 0, G_OPTION_ARG_NONE, &summary, "Only show connection and counts", NULL},
 		{"password-stdin", 0, 0, G_OPTION_ARG_NONE, &from_stdin, "Read password from a pipe", NULL},
 		{"kerberos", 0, 0, G_OPTION_ARG_NONE, &kerberos, "Sign in with the Kerberos ticket of the system", NULL},
@@ -184,6 +188,10 @@ int main(int argc, char **argv)
 		if (react) {
 			react_again(&reaction);
 			again = g_timeout_add(300, react_again, &reaction);
+		}
+		if (idle) {
+			g_timeout_add(300, nobody_here, client);
+			g_timeout_add(600, back_again, client);
 		}
 		iterate(&s, watch * 1000, 0);
 		if (again) g_source_remove(again);

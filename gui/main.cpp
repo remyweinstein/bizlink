@@ -51,6 +51,26 @@ public:
     }
 };
 
+#ifndef Q_OS_MACOS
+// Tells the window whether there is a tray to hide in: a Linux desktop may have none, and its
+// panel may start after BizLink or go away. Asked when the window is used and closed.
+class TrayWatch final : public QObject {
+    QObject *window;
+    QSystemTrayIcon &tray;
+public:
+    TrayWatch(QObject *w, QSystemTrayIcon &t) : window(w), tray(t) { check(); window->installEventFilter(this); }
+    void check() {
+        const bool there=QSystemTrayIcon::isSystemTrayAvailable();
+        if (there && !tray.isVisible()) tray.show();
+        window->setProperty("trayThere",there);
+    }
+    bool eventFilter(QObject *, QEvent *event) override {
+        if (event->type()==QEvent::Close || event->type()==QEvent::FocusIn) check();
+        return false;
+    }
+};
+#endif
+
 int main(int argc, char **argv)
 {
 #ifdef Q_OS_LINUX
@@ -101,6 +121,12 @@ int main(int argc, char **argv)
 #ifndef Q_OS_MACOS
     const auto linkName = LinkPass::nameFor(app.arguments().contains("--demo"));
     if (!openedLink.isEmpty() && LinkPass::send(linkName, openedLink, activation)) return 0;
+    // Started again from the menu while its window is in the tray: the running copy shows it.
+    bool helper=false;
+#ifdef Q_OS_LINUX
+    helper=ShareOverlay::isHelper(argc,argv);
+#endif
+    if (openedLink.isEmpty() && !helper && LinkPass::send(linkName, {}, activation)) return 0;
 #endif
     app.setOrganizationName("BizLink");
 #if defined(Q_OS_WIN)
@@ -163,7 +189,8 @@ int main(int argc, char **argv)
 #ifndef Q_OS_MACOS
     LinkPass passed([&client](const QByteArray &link,const QByteArray &token){
         if (!token.isEmpty()) qputenv("XDG_ACTIVATION_TOKEN",token);   // Qt raises the window with it
-        client.openLink(QUrl(QString::fromUtf8(link)));
+        if (link.isEmpty()) Q_EMIT client.raiseWindow();
+        else client.openLink(QUrl(QString::fromUtf8(link)));
     });
     passed.listen(linkName);
     LinkScheme::refresh();
@@ -183,7 +210,8 @@ int main(int argc, char **argv)
 #endif
     QObject::connect(&client,&Client::raiseWindow,window,[window]{
         if (window->visibility()==QWindow::Minimized) window->showNormal();
-        window->show(); window->raise(); window->requestActivate();
+        window->setVisible(true);   // show() would lose the maximized state
+        window->raise(); window->requestActivate();
     });
 #ifdef SFB_QT_MAC
     QObject::connect(&client,&Client::peopleChanged,window,[&]{ apple_badge(client.badgeCount()); });
@@ -219,6 +247,9 @@ int main(int argc, char **argv)
     QObject::connect(&tray,&QSystemTrayIcon::activated,window,[&](QSystemTrayIcon::ActivationReason reason){
         if (reason==QSystemTrayIcon::Trigger || reason==QSystemTrayIcon::DoubleClick) Q_EMIT client.raiseWindow();
     });
+#ifndef Q_OS_MACOS
+    TrayWatch trayWatch(window,tray);
+#endif
 #ifdef Q_OS_WIN
     TaskbarMark taskbar(window);
 #endif

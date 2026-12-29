@@ -171,6 +171,7 @@ public:
 public Q_SLOTS:
     void power(bool sleeping);
     void updateIdle(double seconds);
+    void updateMirrored(bool on);
 Q_SIGNALS:
     void settingsChanged();
     void logChanged();
@@ -366,6 +367,10 @@ private:
     bool resumeIdle = false;
     QString resumeNote;
     bool focused = true, wasOnline = false, idleAway = false;
+    bool inactive = false;    // told by the state of the computer, the user's own stays
+    bool mirrored = false;    // the screen is duplicated, on a projector for one
+    int beforeMirror = 0;     // the status "do not disturb" has replaced for that time
+    int idleMinutes(const char *key) const;
     int attempts = 0;
     std::atomic_uint epoch{0};
     QTimer periodic, reconnect, persist, probing, asking;

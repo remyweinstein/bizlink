@@ -59,6 +59,32 @@ Popup {
             text:check.text; font.pixelSize:13; verticalAlignment:Text.AlignVCenter
         }
     }
+    // A time in minutes: typed or changed with the buttons.
+    component MinutesRow:RowLayout {
+        id:minutesRow
+        required property string kind
+        required property string title
+        Layout.fillWidth:true; spacing:12
+        Caption { text:minutesRow.title; font.pixelSize:13; wrapMode:Text.Wrap; Layout.fillWidth:true }
+        SpinBox {
+            id:spin
+            objectName:minutesRow.kind
+            from:1; to:360; editable:true
+            value:Number(biz.settings[minutesRow.kind])||15
+            onValueModified:biz.setting(minutesRow.kind,value)
+            implicitWidth:104; implicitHeight:28
+            leftPadding:28; rightPadding:28; topPadding:0; bottomPadding:0
+            Accessible.name:minutesRow.title
+            background:Rectangle { radius:7; color:win.panel; border.color:spin.activeFocus?win.blue:win.line }
+            contentItem:TextInput {
+                text:spin.displayText; color:win.ink; font.pixelSize:13; selectByMouse:true
+                horizontalAlignment:Qt.AlignHCenter; verticalAlignment:Qt.AlignVCenter
+                validator:spin.validator; inputMethodHints:Qt.ImhDigitsOnly
+            }
+            down.indicator:Caption { x:0; width:28; height:spin.height; text:"−"; font.pixelSize:16; color:spin.value>spin.from?win.blue:win.muted; horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter }
+            up.indicator:Caption { x:spin.width-width; width:28; height:spin.height; text:"+"; font.pixelSize:16; color:spin.value<spin.to?win.blue:win.muted; horizontalAlignment:Text.AlignHCenter; verticalAlignment:Text.AlignVCenter }
+        }
+    }
     // A sound setting: the current sound in a menu of choices, a file of one's own, a listen button.
     component SoundRow:RowLayout {
         id:soundRow
@@ -390,17 +416,37 @@ Popup {
                     text:qsTr("For servers that let in only the clients they know. Works from the next sign-in. Other BizLink users then take you for a Skype user: you get no read receipts from them, and their reactions come as text.")
                 }
             }
+            Heading { text:qsTr("Status") }
+            Section {
+                MinutesRow { kind:"inactiveMinutes"; title:qsTr("Show me as inactive when the computer is not used for this many minutes") }
+                MinutesRow { kind:"awayMinutes"; title:qsTr("Show me as away when I have been inactive for this many minutes") }
+                Rectangle { Layout.fillWidth:true; height:1; color:win.line }
+                Check {
+                    objectName:"presentingDnd"; Layout.fillWidth:true
+                    text:qsTr("Do not disturb while I show my screen")
+                    checked:biz.settings.presentingDnd===undefined || String(biz.settings.presentingDnd)==="true"
+                    onToggled:biz.setting("presentingDnd",checked)
+                }
+                Check {
+                    objectName:"mirroredDnd"; Layout.fillWidth:true
+                    text:qsTr("Do not disturb while my display is duplicated")
+                    checked:biz.settings.mirroredDnd===undefined || String(biz.settings.mirroredDnd)==="true"
+                    onToggled:biz.setting("mirroredDnd",checked)
+                }
+            }
             Heading { text:qsTr("Close button") }
             Section {
                 Repeater {
-                    model:[{id:"minimize",title:qsTr("Minimize the window, stay online")},
-                           {id:"quit",title:qsTr("Quit BizLink")}]
+                    // The titles stay out of the model: a new model makes new rows, and Qt 6.4
+                    // crashes laying them out when the tray is found at the start.
+                    model:["minimize","quit"]
                     Option {
-                        required property var modelData
-                        objectName:"closeAction_"+modelData.id
-                        text:modelData.title
-                        checked:(biz.settings.closeAction||"minimize")===modelData.id
-                        onClicked:biz.setting("closeAction",modelData.id)
+                        required property string modelData
+                        objectName:"closeAction_"+modelData
+                        text:modelData==="quit"?qsTr("Quit BizLink")
+                            :win.trayThere?qsTr("Hide the window in the tray, stay online"):qsTr("Minimize the window, stay online")
+                        checked:(biz.settings.closeAction||"minimize")===modelData
+                        onClicked:biz.setting("closeAction",modelData)
                     }
                 }
             }

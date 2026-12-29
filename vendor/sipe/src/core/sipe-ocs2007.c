@@ -150,6 +150,7 @@ const gchar *sipe_ocs2007_legacy_activity_description(guint availability)
  */
 #define SIPE_OCS2007_AVAILABILITY_UNKNOWN     0
 #define SIPE_OCS2007_AVAILABILITY_ONLINE   3500
+#define SIPE_OCS2007_AVAILABILITY_IDLE     5000 /* SfbMac: machine state only */
 #define SIPE_OCS2007_AVAILABILITY_BUSY     6500
 #define SIPE_OCS2007_AVAILABILITY_DND      9500 /* do not disturb */
 #define SIPE_OCS2007_AVAILABILITY_BRB     12500 /* be right back */
@@ -1749,9 +1750,17 @@ static gchar *sipe_publish_get_category_state(struct sipe_core_private *sipe_pri
 	    !sipe_strequal(sipe_private->status, sipe_status_activity_to_token(SIPE_ACTIVITY_OFFLINE))) {
 		availability = (publication_2 && publication_2->availability) ?
 			publication_2->availability : SIPE_OCS2007_AVAILABILITY_ONLINE;
+		if (availability == SIPE_OCS2007_AVAILABILITY_IDLE)
+			availability = SIPE_OCS2007_AVAILABILITY_ONLINE; /* decided below */
 		SIPE_DEBUG_INFO("sipe_publish_get_category_state: '%s' is not a state of the user, publishing %d",
 				sipe_private->status ? sipe_private->status : "", availability);
 	}
+
+	/* SfbMac patch: the server takes the least available of the user's state
+	 * and the newer machine state, so this turns "Available" into "Inactive". */
+	if (!is_user_state && sipe_private->sfb_idle &&
+	    (availability == SIPE_OCS2007_AVAILABILITY_ONLINE))
+		availability = SIPE_OCS2007_AVAILABILITY_IDLE;
 
 	if (!force_publish && publication_2 && (publication_2->availability == availability))
 	{
@@ -1786,6 +1795,51 @@ static gchar *sipe_publish_get_category_state_user(struct sipe_core_private *sip
 						   gboolean force_publish)
 {
 	return sipe_publish_get_category_state(sipe_private, force_publish, TRUE);
+}
+
+void sfb_core_idle_set(struct sipe_core_public *sipe_public,
+		       gboolean idle,
+		       gboolean publish)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	gchar *status;
+	gchar *publication;
+
+	if (!sipe_private->sfb_idle == !idle) return;
+	sipe_private->sfb_idle = idle;
+
+	/* the aggregate of the server has made it our status */
+	if (!idle && sipe_strequal(sipe_private->status,
+				   sipe_status_activity_to_token(SIPE_ACTIVITY_INACTIVE)))
+		sipe_status_set_activity(sipe_private, SIPE_ACTIVITY_AVAILABLE);
+
+	/* before that the initial publication will tell; OCS2005 has no such state */
+	if (!publish || !SIPE_CORE_PRIVATE_FLAG_IS(OCS2007) ||
+	    !SIPE_CORE_PRIVATE_FLAG_IS(INITIAL_PUBLISH))
+		return;
+
+	/* only the computer: a meeting or a call in our status must not get into its state */
+	status = sipe_private->status;
+	sipe_private->status = (gchar *) sipe_status_activity_to_token(SIPE_ACTIVITY_AVAILABLE);
+	publication = sipe_publish_get_category_state_machine(sipe_private, TRUE);
+	sipe_private->status = status;
+	send_presence_publish(sipe_private, publication);
+	g_free(publication);
+}
+
+void sfb_core_presenting_dnd_set(struct sipe_core_public *sipe_public,
+				 gboolean on)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+
+	if (!sipe_private->sfb_plain_presenting == !!on) return;
+	sipe_private->sfb_plain_presenting = !on;
+#ifdef HAVE_VV
+	if (SIPE_CORE_PRIVATE_FLAG_IS(OCS2007) &&
+	    SIPE_CORE_PRIVATE_FLAG_IS(INITIAL_PUBLISH) &&
+	    sipe_private->media_calls && g_hash_table_size(sipe_private->media_calls))
+		sipe_ocs2007_phone_state_publish(sipe_private);
+#endif
 }
 
 static void send_publish_category_initial(struct sipe_core_private *sipe_private)
@@ -2126,7 +2180,8 @@ void sipe_ocs2007_phone_state_publish(struct sipe_core_private *sipe_private)
 				token = sipe_status_activity_to_token(SIPE_ACTIVITY_IN_CONF);
 			}
 
-			if (sipe_appshare_get_role(i->data) == SIPE_APPSHARE_ROLE_PRESENTER) {
+			if (!sipe_private->sfb_plain_presenting &&
+			    sipe_appshare_get_role(i->data) == SIPE_APPSHARE_ROLE_PRESENTER) {
 				availability_min = 9000;
 				availability_max = 11999;
 				token = sipe_status_activity_to_token(SIPE_ACTIVITY_IN_PRES);
@@ -2141,6 +2196,11 @@ void sipe_ocs2007_phone_state_publish(struct sipe_core_private *sipe_private)
 					availability_min, token, availability_min, availability_max,
 					instance, publication_3 ? publication_3->version : 0,
 					availability_min, token, availability_min, availability_max);
+		} else if (sipe_private->sfb_plain_presenting && publication_2) {
+			/* SfbMac: "Presenting" was switched off while the screen is shown */
+			publications = g_strdup_printf(SIPE_PUB_XML_STATE_CALENDAR_PHONE_CLEAR,
+					instance, publication_2->version,
+					instance, publication_3 ? publication_3->version : 0);
 		}
 	} else
 #endif

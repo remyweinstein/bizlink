@@ -129,7 +129,8 @@ void Client::reset(bool keepLog)
     periodic.stop();
     reconnect.stop();
     persist.stop();
-    asleep = wasOnline = idleAway = false;
+    asleep = wasOnline = idleAway = inactive = mirrored = false;
+    beforeMirror = 0;
     attempts = 0;
     historyFile.clear();
     recorded.setFolder({});
@@ -248,6 +249,7 @@ void Client::login(QString id, QString loginName, QString password, QString host
     gst_session(client);
     gst_on_screen(screenShown,this);
 #endif
+    sfb_set_presenting_dnd(client, settings().value("presentingDnd", true).toBool());
     mode = wasOnline ? "retry" : "connecting";
     Q_EMIT stateChanged();
 #ifndef SFB_QT_MAC
@@ -955,7 +957,9 @@ void Client::handle(const sfb_event &e)
             // A new sign-in starts as available: put back what the user had.
             const int previous = resumeStatus;
             resumeStatus = 0;
+            const int kept = beforeMirror;
             if (previous != ownStatus || resumeNote != ownNote) status(previous, resumeNote);
+            beforeMirror = kept;
             idleAway = resumeIdle;
         }
         break;

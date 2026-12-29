@@ -42,7 +42,10 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - A contact in a call shows as "On the phone", in a conference as "In a
   conference". While you share your screen, the client publishes the
   presenting status at the Do not disturb level; your previous status comes
-  back when sharing ends.
+  back when sharing ends. This can be switched off in the settings, under Status.
+- Under Status you also set after how many minutes without the keyboard and the mouse you show as inactive, and
+  after how many more as away (15 and 15 at first). Only "Available" changes so, "Busy" and "Do not disturb" stay.
+  While your display is duplicated, on a projector for one, your status is Do not disturb; this can be switched off too.
 - The card of a contact shows their manager. A click on "Organization" opens all the
   managers above, the person with an arrow under "Same manager" (a click on that
   title opens all the colleagues) and the employees. A click on a person opens their card. The data comes from Exchange;
@@ -90,6 +93,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   last notification.
 - Your status is shown on the BizLink icon: in the Dock on macOS, on the taskbar and in the
   tray on Windows, in the tray on Ubuntu.
+- On Windows and Linux the close button hides the window in the tray. A click on the tray icon or
+  starting BizLink again brings it back. On a desktop without a tray the window is minimized.
 - In a one-to-one chat, paste a picture with ⌘V or Ctrl+V and confirm sending.
   The PNG is kept in the `Sent` folder of the application data; other sent files
   open from where they are. Clicking a thumbnail enlarges the picture, clicking

@@ -420,6 +420,15 @@ public func idleTime() -> Double {
     CGEventSource.secondsSinceLastEventType(.combinedSessionState, eventType: CGEventType(rawValue: ~0)!)
 }
 
+// The screen is duplicated on another one, a projector or a television.
+@_cdecl("apple_mirrored")
+public func screenMirrored() -> Bool {
+    var displays = [CGDirectDisplayID](repeating: 0, count: 16)
+    var count: UInt32 = 0
+    guard CGGetOnlineDisplayList(16, &displays, &count) == .success else { return false }
+    return displays.prefix(Int(count)).contains { CGDisplayIsInMirrorSet($0) != 0 }
+}
+
 @MainActor private var observers: [NSObjectProtocol] = []
 
 @_cdecl("apple_watch")

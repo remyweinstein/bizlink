@@ -348,9 +348,20 @@ void sfb_set_status(sfb_client *c, unsigned activity, const char *note)
 		c->activity = activity;
 		g_free(c->note);
 		c->note = g_strdup(n);
+		sfb_core_idle_set(c->public, FALSE, FALSE);
 		sipe_core_status_set(c->public, TRUE, activity, n);
 		g_free(n);
 	});
+}
+
+void sfb_set_idle(sfb_client *c, bool idle)
+{
+	ASYNC({ sfb_core_idle_set(c->public, idle, TRUE); });
+}
+
+void sfb_set_presenting_dnd(sfb_client *c, bool on)
+{
+	ASYNC({ sfb_core_presenting_dnd_set(c->public, on); });
 }
 
 void sfb_im_send(sfb_client *c, const char *who, const char *plain_text, int64_t id, bool important)

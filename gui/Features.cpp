@@ -150,6 +150,8 @@ void Client::setting(QString key, QVariant value)
     }
     prefs.setValue(key,value);
     if (key=="protocolLog") sfb_set_debug(value.toBool());   // at once, not from the next sign-in
+    if (key=="presentingDnd") sfb_set_presenting_dnd(client,value.toBool());
+    if (key=="mirroredDnd" || key=="inactiveMinutes" || key=="awayMinutes") idleCheck=0;
     Q_EMIT settingsChanged();
 }
 
@@ -272,6 +274,7 @@ void Client::lost(QString reason,bool retryForever)
         return;
     }
     if (mode=="online" && ownStatus) { resumeStatus=publishableStatus(ownStatus); resumeNote=ownNote; resumeIdle=idleAway; }
+    inactive=false;   // the new connection starts without it
     offlineGrace.stop();
     disconnectCore();
     for (auto &p:peers) { p.chat=nullptr; p.typing=false; p.groups.clear(); }
@@ -489,7 +492,8 @@ void Client::status(int activity,QString note)
 {
     if (mode!="online" || activity<1 || activity>17) return;
     activity=publishableStatus(activity);
-    idleAway=false;
+    idleAway=inactive=false;
+    beforeMirror=0;
     ownStatus=activity;
     ownNote=note;
     if (client) sfb_set_status(client,activity,note.toUtf8());

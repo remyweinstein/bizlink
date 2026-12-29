@@ -659,7 +659,9 @@ private Q_SLOTS:
         };
         QVERIFY(pass("conf:one","token"));
         QVERIFY(pass("conf:two",{}));
-        QCOMPARE(got.size(),2);
+        QVERIFY(pass({},"token"));   // a second start without a link
+        QCOMPARE(got.size(),3);
+        QCOMPARE(got[2],qMakePair(QByteArray(),QByteArray("token")));
         QCOMPARE(got[0],qMakePair(QByteArray("conf:one"),QByteArray("token")));
         QCOMPARE(got[1],qMakePair(QByteArray("conf:two"),QByteArray()));
         QVERIFY(!LinkPass::send(name,"conf:one\ntwo"));
@@ -4274,7 +4276,7 @@ private Q_SLOTS:
             };
             QCOMPARE(status(11,2*86400+60),QString("Не в сети 2 дня"));
             QCOMPARE(status(10,86400+60),QString("Не в сети 1 день"));
-            QCOMPARE(status(3,2*3600+60),QString("Нет на месте 2 часа"));
+            QCOMPARE(status(3,2*3600+60),QString("Неактивен 2 часа"));
             QCOMPARE(status(8,5*60+5),QString("Нет на месте 5 минут"));
             QCOMPARE(status(5,5*60+5),QString("Занят, неактивен 5 минут"));
             QCOMPARE(status(5,0),QString("Занят"));
@@ -4561,12 +4563,52 @@ private Q_SLOTS:
             QTRY_VERIFY(client.peers["ira@example.org"].items.isEmpty());
             click(item("tab3"));
         }
-        client.updateIdle(601);
+        // Not at the computer: inactive first, away later, each after its own time.
+        client.updateIdle(899);
+        QCOMPARE(client.presence(),1);
+        client.updateIdle(901);
+        QCOMPARE(client.presence(),3);
+        client.updateIdle(0);
+        QCOMPARE(client.presence(),1);
+        client.updateIdle(901);
+        client.updateIdle(1801);
         QCOMPARE(client.presence(),8);
         client.updateIdle(0);
         QCOMPARE(client.presence(),1);
+        client.setting("inactiveMinutes",60);
+        client.setting("awayMinutes",60);
+        client.updateIdle(3599);
+        QCOMPARE(client.presence(),1);
+        client.updateIdle(3601);
+        QCOMPARE(client.presence(),3);
+        client.ownStatus=14;   // a meeting has begun meanwhile
+        client.updateIdle(0);
+        QCOMPARE(client.presence(),14);
+        client.status(1,"");
+        client.updateIdle(7201);
+        QCOMPARE(client.presence(),8);
+        client.updateIdle(0);
+        client.setting("inactiveMinutes",15);
+        client.setting("awayMinutes",15);
+        // A duplicated screen: do not disturb for that time, then what was before.
+        client.status(4,"");
+        client.updateMirrored(true);
+        QCOMPARE(client.presence(),6);
+        client.updateMirrored(false);
+        QCOMPARE(client.presence(),4);
+        client.updateMirrored(true);
+        client.status(1,"");   // the user's own choice stays
+        client.updateMirrored(true);
+        QCOMPARE(client.presence(),1);
+        client.updateMirrored(false);
+        QCOMPARE(client.presence(),1);
+        client.status(7,"");
+        client.updateMirrored(true);
+        QCOMPARE(client.presence(),7);
+        client.updateMirrored(false);
+        client.status(1,"");
         client.status(6,"Совещание");
-        client.updateIdle(601);
+        client.updateIdle(1801);
         client.updateIdle(0);
         QCOMPARE(client.presence(),6);
         QCOMPARE(client.data()["note"].toString(),QString("Совещание"));
@@ -5679,10 +5721,40 @@ private Q_SLOTS:
             QCOMPARE(item("notifySoundChoice")->property("text").toString(),QString("Системный звук  ▾"));
             QCOMPARE(item("ringtoneChoice")->property("text").toString(),QString("Классический  ▾"));
             QVERIFY(item("closeAction_minimize")->property("checked").toBool());
+            window->setProperty("trayThere",true);
+            QTRY_VERIFY(item("closeAction_minimize")->property("text").toString().contains("трей"));
+            window->setProperty("trayThere",false);
             client.setting("closeAction","quit");
             QTRY_VERIFY(item("closeAction_quit")->property("checked").toBool());
             client.setting("closeAction","");
             QTRY_VERIFY(item("closeAction_minimize")->property("checked").toBool());
+            // The times of the status, and when it is "do not disturb" by itself.
+            QCOMPARE(item("inactiveMinutes")->property("value").toInt(),15);
+            QVERIFY(item("presentingDnd")->property("checked").toBool() && item("mirroredDnd")->property("checked").toBool());
+            {
+                auto row=item("mirroredDnd");
+                for (auto p=row->parentItem();p;p=p->parentItem())
+                    if (p->inherits("QQuickFlickable")) {
+                        p->setProperty("contentY",row->mapToItem(p->property("contentItem").value<QQuickItem*>(),QPointF()).y()-p->height()/2);
+                        break;
+                    }
+                QTest::qWait(50);
+                click(row);
+                QTRY_COMPARE(client.settings().value("mirroredDnd").toBool(),false);
+                capture("settings-status");
+                auto minutes=item("inactiveMinutes");
+                QTest::mouseClick(window,Qt::LeftButton,{},minutes->mapToScene(QPointF(minutes->width()-14,minutes->height()/2)).toPoint());
+                QTRY_COMPARE(client.settings().value("inactiveMinutes").toInt(),16);
+                QCOMPARE(minutes->property("value").toInt(),16);
+                QTest::mouseClick(window,Qt::LeftButton,{},minutes->mapToScene(QPointF(minutes->width()/2,minutes->height()/2)).toPoint());
+                QTest::keyClick(window,Qt::Key_A,QKeySequence(QKeySequence::SelectAll)[0].keyboardModifiers());
+                QTest::keyClick(window,Qt::Key_6); QTest::keyClick(window,Qt::Key_0);
+                QTest::keyClick(window,Qt::Key_Return);
+                QTRY_COMPARE(client.settings().value("inactiveMinutes").toInt(),60);
+                client.setting("inactiveMinutes",15);
+                QTRY_COMPARE(minutes->property("value").toInt(),15);
+                client.setting("mirroredDnd",true);
+            }
             // Which client the server sees.
             QVERIFY(item("clientName_bizlink")->property("checked").toBool());
             auto official=item("clientName_official");
@@ -5799,6 +5871,13 @@ private Q_SLOTS:
             // The close button keeps BizLink running.
             QVERIFY(!window->close());
             QVERIFY(window->isVisible());
+            // With a tray (Windows, Linux) it hides the window.
+            window->setProperty("trayThere",true);
+            QVERIFY(!window->close());
+            QVERIFY(!window->isVisible());
+            QMetaObject::invokeMethod(window,"comeForward");
+            QTRY_VERIFY(window->isVisible());
+            window->setProperty("trayThere",false);
             client.setting("closeAction","quit");
             // A problem Windows can put right has a button to its settings.
             client.handleExtra({SFB_EV_NOTIFY_ERROR,"No access to the microphone","The connection was lost",nullptr,nullptr,0,0,nullptr});

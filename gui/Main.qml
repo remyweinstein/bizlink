@@ -17,7 +17,7 @@ ApplicationWindow {
     readonly property color line: dark ? "#414144" : "#d3d3d3"
     palette.text: ink; palette.buttonText: ink; palette.windowText: ink
     palette.window: panel; palette.base: paper; palette.button: panel; palette.highlight: blue
-    function activity(n) { return [qsTr("Unknown"),qsTr("Available"),qsTr("Available"),qsTr("Away"),qsTr("Busy"),qsTr("Busy"),qsTr("Do not disturb"),qsTr("Be right back"),qsTr("Away"),qsTr("Away"),qsTr("Offline"),qsTr("Offline"),qsTr("On the phone"),qsTr("In a conference"),qsTr("In a meeting"),qsTr("Out of office"),qsTr("Do not disturb"),qsTr("Do not disturb")][n] || qsTr("Unknown") }
+    function activity(n) { return [qsTr("Unknown"),qsTr("Available"),qsTr("Available"),qsTr("Inactive"),qsTr("Busy"),qsTr("Busy"),qsTr("Do not disturb"),qsTr("Be right back"),qsTr("Away"),qsTr("Away"),qsTr("Offline"),qsTr("Offline"),qsTr("On the phone"),qsTr("In a conference"),qsTr("In a meeting"),qsTr("Out of office"),qsTr("Do not disturb"),qsTr("Do not disturb")][n] || qsTr("Unknown") }
     // Call log kinds are stored as ids; older history has the Russian words (data).
     function callKindId(kind) {
         return {"\u0418\u0441\u0445\u043e\u0434\u044f\u0449\u0438\u0439":"outgoing","\u0412\u0445\u043e\u0434\u044f\u0449\u0438\u0439":"incoming","\u041f\u0440\u043e\u043f\u0443\u0449\u0435\u043d\u043d\u044b\u0439":"missed"}[kind]||kind
@@ -300,12 +300,15 @@ ApplicationWindow {
     font.letterSpacing: -0.25
     // Set when the application quits (menu, tray, system logout), not by the close button.
     property bool quitting: false
+    // Windows and Linux: there is a tray for the close button to hide the window in.
+    property bool trayThere: false
     onClosing: function(close) {
         if (sizeSaver.running) saveSize()
-        // The close button keeps BizLink running, minimized, unless the settings say to quit.
+        // The close button keeps BizLink running, in the tray or minimized, unless the settings say to quit.
         if (!quitting && !exitAfterLogout && biz.settings.closeAction !== "quit") {
             close.accepted = false
-            win.showMinimized()
+            if (trayThere) win.hide()
+            else win.showMinimized()
             return
         }
         if (biz.state === "online" && !biz.demo) {
@@ -313,6 +316,8 @@ ApplicationWindow {
             exitAfterLogout = true
             biz.logout(false)
         } else if (biz.state === "closing") close.accepted = false
+        // Closing a hidden window does not end the application by itself.
+        else if (!win.visible) Qt.callLater(Qt.quit)
     }
     property bool exitAfterLogout: false
     Connections {
@@ -348,7 +353,7 @@ ApplicationWindow {
     }
     function comeForward() {
         if (win.visibility===Window.Minimized) win.showNormal()
-        else win.show()
+        else win.visible=true
         win.raise()
         win.requestActivate()
     }

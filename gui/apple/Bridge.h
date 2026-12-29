@@ -2,6 +2,7 @@
 #include "csipe.h"
 extern "C" {
 double apple_idle();
+bool apple_mirrored();
 void apple_watch(void *, void (*)(void *, bool));
 char *apple_presence(uint32_t, const char *, bool);
 char *apple_symbol(const char *, uint32_t);

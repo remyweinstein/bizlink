@@ -72,16 +72,17 @@ if message:
             f"Content-Length: {len(info)}\r\n\r\n"
         ).encode() + info)
     conn.settimeout(4)
-    if "--status" in sys.argv:
-        # In a call the server's aggregate says "on the phone". A publication
-        # refused with 409 (version conflict) and repeated at that moment must
-        # not turn the user's own state into 18500, "Appear offline".
+    if "--status" in sys.argv or "--idle" in sys.argv:
         import re
 
-        def roaming(number, categories):
+        def roaming(number, categories, answer=None):
             body = ('<roamingData xmlns="http://schemas.microsoft.com/2006/09/sip/roaming-self">'
                     '<categories xmlns="http://schemas.microsoft.com/2006/09/sip/categories" uri="sip:test@example.org">'
                     + categories + '</categories></roamingData>').encode()
+            if answer:
+                conn.sendall((answer + "Content-Type: application/vnd-microsoft-roaming-self+xml\r\n"
+                              f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
+                return
             conn.sendall(("NOTIFY sip:test@example.org SIP/2.0\r\n"
                           f"Via: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-roaming{number}\r\n"
                           "From: <sip:test@example.org>;tag=server\r\nTo: <sip:test@example.org>;tag=test\r\n"
@@ -91,6 +92,40 @@ if message:
                           f"Content-Length: {len(body)}\r\n\r\n").encode() + body)
 
         roaming(1, "")
+        if "--idle" in sys.argv:
+            # Nobody at the computer: only its own state changes, and the answer of
+            # the server, "Inactive" for all of the user, must not stay afterwards.
+            wanted = [{("machineState", "3500"), ("userState", "3500")}, {("machineState", "5000")}, {("machineState", "3500")}]
+            for step, states in enumerate(wanted, 1):
+                while b"</publish>" not in buf:
+                    chunk = receive()
+                    if not chunk:
+                        sys.exit(f"No publication {step}")
+                    buf += chunk
+                request, buf = buf.split(b"</publish>", 1)
+                head, body = request[request.rfind(b"SERVICE sip:"):].decode().split("\r\n\r\n", 1)
+                sent = re.findall(r'categoryName="state" instance="(\d+)" container="(\d+)" version="(\d+)" expireType="(\w+)">'
+                                  r'.*?xsi:type="(\w+)"><availability>(\d+)', body)
+                print("PUBLISH", sent, flush=True)
+                if {item[4:] for item in sent} != states or any(int(item[2]) != step - 1 for item in sent):
+                    sys.exit(f"Wrong publication {step}: {sent}")
+                xsi = 'xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"'
+                own = "".join(f'<category name="state" instance="{i}" publishTime="2026-12-22T00:00:00Z" container="{c}" version="{int(v) + 1}" expireType="{e}">'
+                              f'<state {xsi} xsi:type="{kind}"><availability>{a}</availability></state></category>'
+                              for i, c, v, e, kind, a in sent)
+                total = max(int(item[5]) for item in sent)
+                keep = "".join(line + "\r\n" for line in head.split("\r\n")[1:]
+                               if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq"))
+                roaming(0, own + f'<category name="state" instance="1" publishTime="2026-12-22T00:00:00Z" container="2" version="{step}" expireType="user">'
+                        f'<state {xsi} xsi:type="aggregateState"><availability>{total}</availability></state></category>',
+                        "SIP/2.0 200 OK\r\n" + keep)
+            print("Idle told", flush=True)
+            while receive():
+                pass
+            sys.exit(0)
+        # In a call the server's aggregate says "on the phone". A publication
+        # refused with 409 (version conflict) and repeated at that moment must
+        # not turn the user's own state into 18500, "Appear offline".
         published = []
         while len(published) < 2:
             chunk = receive()

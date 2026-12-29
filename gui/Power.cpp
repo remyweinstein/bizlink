@@ -1,7 +1,12 @@
 // System idle time, suspend and resume. GPLv2+
 #include "Client.h"
 #include <QCoreApplication>
+#include <QGuiApplication>
 #include <QNetworkInformation>
+#include <QScreen>
+#include <QSettings>
+#include <utility>
+#include <vector>
 #ifdef SFB_QT_MAC
 #include "apple/Bridge.h"
 #elif defined(Q_OS_WIN)
@@ -25,7 +30,6 @@ public:
 #include <QDBusPendingCallWatcher>
 #include <QDBusPendingReply>
 #ifdef HAVE_XSCREENSAVER
-#include <QGuiApplication>
 #include <cstdlib>
 #include <xcb/screensaver.h>
 
@@ -103,20 +107,85 @@ void Client::power(bool sleep)
     }
 }
 
+int Client::idleMinutes(const char *key) const
+{
+    return qBound(1,QSettings().value(key,15).toInt(),360);
+}
+
+// First "Inactive", then "Away", as Skype for Business does. "Away" is set as the user's
+// own status: it stays until they are back.
 void Client::updateIdle(double seconds)
 {
     if (mode!="online") return;
-    if (seconds>=600 && !idleAway && calls.isEmpty() && (ownStatus==1 || ownStatus==2)) {
+    const int first=idleMinutes("inactiveMinutes")*60, second=first+idleMinutes("awayMinutes")*60;
+    if (seconds<first) {
+        if (idleAway) {
+            idleAway=false;
+            if (ownStatus==8) status(1,ownNote);
+        }
+        if (inactive) {
+            inactive=false;
+            if (ownStatus==3) ownStatus=1;   // else a meeting or a call has begun meanwhile
+            sfb_set_idle(client,false);
+            Q_EMIT peopleChanged();
+        }
+        return;
+    }
+    if (idleAway || !calls.isEmpty() || ownStatus<1 || ownStatus>3) return;
+    if (seconds>=second) {
         status(8,ownNote);
         idleAway=true;
-    } else if (seconds<600 && idleAway) {
-        idleAway=false;
-        if (ownStatus==8) status(1,ownNote);
+    } else if (!inactive) {
+        inactive=true;
+        ownStatus=3;
+        sfb_set_idle(client,true);
+        Q_EMIT peopleChanged();
     }
+}
+
+// While the screen is duplicated others may be looking at it: no messages then.
+void Client::updateMirrored(bool on)
+{
+    if (mode!="online" || on==mirrored) return;
+    // Back from "Away" or from presenting the status changes by itself: wait for that.
+    if (on && (idleAway || inactive || ownStatus==17)) return;
+    mirrored=on;
+    if (on) {
+        const int before=publishableStatus(ownStatus);
+        if (before!=1 && before!=4) return;
+        status(6,ownNote);
+        beforeMirror=before;
+    } else if (const int before=std::exchange(beforeMirror,0); before && publishableStatus(ownStatus)==6)
+        status(before,ownNote);
+}
+
+static bool screenMirrored()
+{
+#ifdef SFB_QT_MAC
+    return apple_mirrored();
+#elif defined(Q_OS_WIN)
+    UINT32 paths=0, modes=0;
+    if (GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS,&paths,&modes)!=ERROR_SUCCESS) return false;
+    std::vector<DISPLAYCONFIG_PATH_INFO> path(paths);
+    std::vector<DISPLAYCONFIG_MODE_INFO> mode(modes);
+    if (QueryDisplayConfig(QDC_ONLY_ACTIVE_PATHS,&paths,path.data(),&modes,mode.data(),nullptr)!=ERROR_SUCCESS) return false;
+    // Duplicated displays show the same source.
+    for (UINT32 i=0;i<paths;++i) for (UINT32 j=0;j<i;++j) {
+        const auto &a=path[i].sourceInfo, &b=path[j].sourceInfo;
+        if (a.id==b.id && a.adapterId.LowPart==b.adapterId.LowPart && a.adapterId.HighPart==b.adapterId.HighPart) return true;
+    }
+    return false;
+#else
+    const auto screens=QGuiApplication::screens();
+    for (int i=0;i<screens.size();++i) for (int j=0;j<i;++j)
+        if (!screens[i]->geometry().isEmpty() && screens[i]->geometry().topLeft()==screens[j]->geometry().topLeft()) return true;
+    return false;
+#endif
 }
 
 void Client::checkIdle()
 {
+    if (!offlineDemo) updateMirrored(settings().value("mirroredDnd",true).toBool() && screenMirrored());
 #ifdef SFB_QT_MAC
     updateIdle(apple_idle());
 #elif defined(Q_OS_WIN)
