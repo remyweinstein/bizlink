@@ -1993,6 +1993,84 @@ private Q_SLOTS:
         QVERIFY(QDir(place.path()).entryList(QDir::Files).isEmpty());
     }
 
+    // A method that is declared private is there for C++ but not for QML: the button does nothing.
+    void methodsForQml()
+    {
+        for (const auto *type:{&Client::staticMetaObject,&Dictation::staticMetaObject,&Recordings::staticMetaObject,&Updates::staticMetaObject})
+            for (int i=type->methodOffset();i<type->methodCount();++i) {
+                const auto method=type->method(i);
+                if (method.methodType()==QMetaMethod::Method)
+                    QVERIFY2(method.access()==QMetaMethod::Public,method.methodSignature().constData());
+            }
+    }
+
+    // The same through the window: the button of a recording, and its text.
+    void transcriptionFromTheList()
+    {
+        const auto wav=qEnvironmentVariable("BIZLINK_TEST_CALL"), models=qEnvironmentVariable("BIZLINK_TEST_MODELS");
+        if (!Dictation::available() || wav.isEmpty() || models.isEmpty()) QSKIP("BIZLINK_TEST_CALL and BIZLINK_TEST_MODELS are not set");
+        QCoreApplication::setOrganizationName("BizLinkTranscriptionTest");
+        QSettings().clear();
+        const auto speech=QStandardPaths::writableLocation(QStandardPaths::AppDataLocation)+"/Speech";
+        QVERIFY(QDir().mkpath(speech));
+        const auto model=speech+"/ggml-base-q5_1.bin";
+        QFile::remove(model);
+        QVERIFY(QFile::copy(models+"/ggml-base-q5_1.bin",model));
+        QSettings().setValue("dictationModel","base");
+        QTemporaryDir place;
+        Client client;
+        Updates updates;
+        Dictation dictation;
+        Languages languages;
+        client.startDemo();
+        client.recorded.setFolder(place.path());
+        const auto file=client.recorded.prepare("room","Планёрка",true);
+        QVERIFY(QFile::copy(wav,file));
+        qmlRegisterType<VideoSurface>("BizLink",1,0,"VideoSurface");
+        qmlRegisterType<ThreadModel>("BizLink",1,0,"ThreadModel");
+        qmlRegisterType<RichText>("BizLink",1,0,"RichText");
+        QQmlApplicationEngine engine;
+        engine.addImageProvider("glyphs",new GlyphImageProvider);
+        engine.rootContext()->setContextProperty("biz",&client);
+        engine.rootContext()->setContextProperty("updates",&updates);
+        engine.rootContext()->setContextProperty("dictation",&dictation);
+        engine.rootContext()->setContextProperty("languages",&languages);
+        languages.setEngine(&engine);
+        engine.load(QUrl("qrc:/Main.qml"));
+        QVERIFY(!engine.rootObjects().isEmpty());
+        auto window=qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+        const auto inPopup=[&](const QString &name) {
+            std::function<QQuickItem*(QQuickItem*)> find=[&](QQuickItem *node)->QQuickItem* {
+                if (node->objectName()==name && node->isVisible()) return node;
+                for (auto child:node->childItems()) if (auto match=find(child)) return match;
+                return nullptr;
+            };
+            return find(window->contentItem()->parentItem()?window->contentItem()->parentItem():window->contentItem());
+        };
+        const auto click=[&](QQuickItem *button) {
+            QTest::mouseClick(window,Qt::LeftButton,Qt::NoModifier,button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        QVERIFY(QMetaObject::invokeMethod(window,"openRecordings"));
+        QTRY_VERIFY(inPopup("recordingTranscribe0"));
+        QTest::qWait(400);
+        const auto shot=[&](const char *name) {
+            QTest::qWait(150);
+            if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS"))
+                QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/"+name));
+        };
+        shot("recording-ready.png");
+        click(inPopup("recordingTranscribe0"));
+        QCOMPARE(client.recorded.working(),file);
+        QTRY_VERIFY(inPopup("recordingStop0"));
+        shot("recording-working.png");
+        QTRY_VERIFY_WITH_TIMEOUT(client.recorded.working().isEmpty(),120000);
+        QCOMPARE(client.recorded.error(),QString());
+        QVERIFY(!client.recorded.text(file).isEmpty());
+        QTRY_VERIFY(inPopup("recordingText0"));
+        shot("recording-done.png");
+        QFile::remove(model);
+    }
+
     void callIsRecorded()
     {
 #if defined(SFB_QT_MAC) || defined(SFB_QT_MEDIA)
@@ -3376,6 +3454,15 @@ private Q_SLOTS:
         }
         capture("chats");
         {
+            // Room for the window buttons only where they lie over the rail.
+            const auto top=[&] { return item("ownButton")->mapToScene({0,0}).y(); };
+            const auto usual=top();
+            window->setProperty("titleHidden",true);
+            QTRY_COMPARE(top(),usual+25);
+            window->setProperty("titleHidden",false);
+            QTRY_COMPARE(top(),usual);
+        }
+        {
             // The size of the window and the width of the list are kept for the next run.
             const auto drag=[&](int by) {
                 const auto *divider=item("paneDivider");
@@ -3454,6 +3541,19 @@ private Q_SLOTS:
             QVERIFY(!item("addPerson")->isVisible());
             QCOMPARE(item("returnToMeeting")->property("text").toString(),QString("Вернуться в собрание"));
             capture("meeting-return");
+            {
+                // In a narrow header only the icon is left, everything stays inside.
+                const auto full=window->size();
+                const auto wide=item("returnToMeeting")->width();
+                window->resize(window->minimumSize());
+                QTRY_VERIFY(item("returnToMeeting")->width()<wide/2);
+                capture("meeting-return-small");
+                const auto spot=item("returnToMeeting");
+                QVERIFY(spot->mapToScene({spot->width(),0}).x()<=window->width());
+                window->resize(full);
+                QTRY_COMPARE(spot->width(),wide);
+                QTest::qWait(150);
+            }
             click(item("returnToMeeting"));
             QTRY_VERIFY(!item("returnToMeeting")->isEnabled());
             capture("meeting-returning");
@@ -3499,10 +3599,11 @@ private Q_SLOTS:
             client.handle(im);
             QTRY_VERIFY(item("important"+QString::number(before+4)) && item("important"+QString::number(before+4))->isVisible());
             capture("important");
+            const bool focused=client.focused;   // the window may be behind another one
             client.offlineDemo=false; client.focused=false;
             QSignalSpy alerts(&client,&Client::notification);
             client.handle(im);
-            client.offlineDemo=true; client.focused=true;
+            client.offlineDemo=true; client.focused=focused;
             QCOMPARE(alerts.size(),1);
             QCOMPARE(alerts.first().at(1).toString(),QString("❗ Горит!"));
             auto &items=client.peers[id].items;
@@ -4483,7 +4584,7 @@ private Q_SLOTS:
         };
         const auto barTitle=[&]{ auto bar=callItem("callBar"); return bar?bar->property("title").toString():QString(); };
         const auto inSight=[&](const char *name) { auto found=item(name); return found && found->isVisible(); };
-        const auto on=[&](const char *name) { return callItem(name)->mapRectToScene(callItem(name)->boundingRect()); };
+        const auto on=[&](const QString &name) { return callItem(name)->mapRectToScene(callItem(name)->boundingRect()); };
         const auto held=[&](bool on) {
             if (on) client.calls["held"]={{"key","held"},{"uri","anna@example.org"},{"screen",true},{"incoming",true},{"state",4}};
             else client.calls.remove("held");
@@ -4564,6 +4665,28 @@ private Q_SLOTS:
             QTRY_VERIFY(inSight("showCall"));
             QVERIFY(!inSight("callView") && item("conversation")->isVisible());
             QTest::qWait(150);
+            // In the rail, between the tabs and the theme, also in the smallest window.
+            const auto inRail=[&] {
+                const auto tile=on("showCall");
+                return tile.top()>=on("tab3").bottom() && tile.bottom()<=on("themeButton").top()
+                    && tile.right()<=on("listPanel").left() && item("railCalls")->height()>=tile.height();
+            };
+            QVERIFY(inRail());
+            QCOMPARE(item("showCallText")->property("text").toString(),client.personFor("anna@example.org").value("title").toString());
+            const auto started=client.calls["demo"].value("started");
+            client.calls["demo"]["started"]=QDateTime::currentSecsSinceEpoch()-754;
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(item("showCallText")->property("text").toString().startsWith("12:3"));
+            capture("call-in-rail");
+            client.calls["demo"]["started"]=started;
+            Q_EMIT client.peopleChanged();
+            const auto full=window->size();
+            window->resize(window->minimumSize());
+            QTest::qWait(150);
+            QVERIFY(inRail());
+            capture("call-in-rail-small");
+            window->resize(full);
+            QTest::qWait(150);
             click(item("showCall"));
             QTRY_COMPARE(client.selected(),QString("anna@example.org"));
             QTRY_VERIFY(inSight("callView"));
@@ -4631,6 +4754,37 @@ private Q_SLOTS:
                 QTest::qWait(200);
                 QVERIFY(window->grabWindow().save(qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/"+name));
             };
+            {
+                // Alone in a conference: our own tile and a line that nobody has come. A call to a person has neither.
+                const auto everybody=room.attendees;
+                room.attendees={{client.user,everybody[client.user]}};
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(shown(),0);
+                client.calls["demo"].remove("person");
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(shown(),1);
+                QTRY_VERIFY(callItem("aloneInCall")->isVisible());
+                QTest::qWait(100);
+                QVERIFY(on("aloneInCall").top()>on("tile:"+client.user).bottom());
+                QVERIFY(on("aloneInCall").bottom()<on("callStage").bottom());
+                shot("call-alone.png");
+                const auto full=window->size();
+                window->resize(window->minimumSize());
+                QTest::qWait(150);
+                clickCall("toggleCallChat");   // it takes the place of the tiles here
+                QTRY_VERIFY(callItem("aloneInCall")->isVisible());
+                QTest::qWait(100);
+                QVERIFY(on("callStage").contains(on("tile:"+client.user)) && on("aloneInCall").bottom()<on("callStage").bottom());
+                shot("call-alone-small.png");
+                clickCall("toggleCallChat");
+                window->resize(full);
+                client.calls["demo"]["person"]="anna@example.org";
+                room.attendees=everybody;
+                Q_EMIT client.peopleChanged();
+                QTRY_COMPARE(shown(),3);
+                QVERIFY(!callItem("aloneInCall")->isVisible());
+                QTest::qWait(150);
+            }
             const auto speaks=[&](quint32 source) { client.calls["demo"]["speaker"]=source; Q_EMIT client.peopleChanged(); };
             // Equal tiles; the frame is around whoever speaks, the user too.
             const QString anna="anna@example.org", guest="guest@example.org";
@@ -4849,6 +5003,19 @@ private Q_SLOTS:
                 click(inPopup("transcriptCopy"));
                 QCOMPARE(QGuiApplication::clipboard()->text(),client.recorded.plainText(file));
                 QVERIFY(client.recorded.plainText(file).contains("[1:02:05] Участник: Тогда я проверю цены."));
+                // Into a document: both kinds, with what XML does not like.
+                QVERIFY(inPopup("transcriptSave"));
+                note["title"]="Планы <A&B>\x01";
+                QVERIFY(Recordings::write(file,note));
+                const auto saved=[&](const QString &name) {
+                    QFile made(place.path()+"/"+name);
+                    return client.recorded.exportText(file,made.fileName()) && made.open(QIODevice::ReadOnly)?made.readAll():QByteArray();
+                };
+                const auto docx=saved("text.docx"), txt=saved("text.txt");
+                QVERIFY(docx.startsWith("PK\x03\x04") && docx.contains("Планы &lt;A&amp;B&gt;</w:t>") && docx.contains("Тогда я проверю цены."));
+                QVERIFY(txt.contains("[1:02:05] Участник: Тогда я проверю цены."));
+                QVERIFY(!client.recorded.exportText(file,place.path()+"/none/text.docx"));
+                if (qEnvironmentVariableIsSet("BIZLINK_SCREENSHOTS")) QFile::copy(place.path()+"/text.docx",qEnvironmentVariable("BIZLINK_SCREENSHOTS")+"/text.docx");
                 click(inPopup("transcriptBack"));
                 QTRY_VERIFY(inPopup("recordingText0"));
             }

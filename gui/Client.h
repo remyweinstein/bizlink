@@ -87,6 +87,8 @@ public:
     QStringList log() const { return journal; }
     Recordings *recordings() { return &recorded; }
     Q_INVOKABLE void deleteRecording(QString file);
+    // Asks where to; false if it was not saved.
+    Q_INVOKABLE bool saveTranscript(QString file);
     Q_INVOKABLE void setting(QString key, QVariant value);
     Q_INVOKABLE void status(int activity, QString note);
     Q_INVOKABLE void contact(QString action, QString id, QString group);

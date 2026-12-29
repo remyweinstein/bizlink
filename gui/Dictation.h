@@ -33,9 +33,8 @@ class Dictation final : public QObject {
     Q_PROPERTY(QString model READ model WRITE setModel NOTIFY changed)
     // id, size (MB), installed
     Q_PROPERTY(QVariantList models READ models NOTIFY changed)
-    // The file of the chosen model and the language to expect, for the recorded calls.
+    // The file of the chosen model, for the recorded calls.
     Q_PROPERTY(QString modelFile READ modelFile NOTIFY changed)
-    Q_INVOKABLE QString tongue(const QString &interfaceLanguage) const;
     Q_PROPERTY(int modelSize READ modelSize NOTIFY changed)
     // Tell the language by the speech, not by the interface.
     Q_PROPERTY(bool anyLanguage READ anyLanguage WRITE setAnyLanguage NOTIFY changed)
@@ -56,6 +55,8 @@ public:
     QString modelFile() const { return path(chosen()); }
     bool anyLanguage() const;
     void setAnyLanguage(bool on);
+    // The language to expect. Under "public:", or QML cannot call it.
+    Q_INVOKABLE QString tongue(const QString &interfaceLanguage) const;
     double progress() const { return fraction; }
     int seconds() const;
     double level() const { return loudness; }

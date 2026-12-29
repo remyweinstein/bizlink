@@ -62,7 +62,9 @@ ApplicationWindow {
         if ((c||"").startsWith(":level")) return privacyTitle(Number(c.slice(6)))
         return c===":favorites"?qsTr("Favorites"):c===":other"?qsTr("Other contacts"):c===":directory"?qsTr("Directory"):(c||"")
     }
-    readonly property int titleInset: Qt.platform.os==="osx" ? 25 : 0
+    // Set by main.cpp on macOS: the window buttons lie over the rail. A title bar of its own needs no room.
+    property bool titleHidden: false
+    readonly property int titleInset: titleHidden ? 25 : 0
     readonly property color canvas: dark ? paper : "#f0eeee"
     readonly property color muted: dark ? "#949499" : "#b2b1b2"
     readonly property color selected: dark ? "#1060b5" : "#589fff"
@@ -321,6 +323,10 @@ ApplicationWindow {
     }
     readonly property var primaryCalls:biz.data.calls.filter(call=>
         !call.joining && (!call.screen || !biz.data.calls.some(other=>!other.screen && other.uri===call.uri)))
+    function callTime(call,now) {
+        const sec=Math.max(0,Math.floor(now/1000)-call.started)
+        return Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0")
+    }
     // The chat a call is shown in: a conference has its own.
     function callHome(call) { return call.chat || (call.awaitingRoom ? call.person : call.uri) || "" }
     property var callHomes:({})

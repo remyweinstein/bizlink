@@ -27,6 +27,7 @@ Item {
     }
     readonly property bool screenShown:!!call.screen || !preferCamera && receivedShare?.state===4
     readonly property bool inConference:mainBar.attendees.length>0
+    readonly property bool alone:mainBar.attendees.length===1
     // The server sends one picture, of the last speaker with a camera, and says whose it is.
     readonly property int cameraIndex: {
         const all=mainBar.attendees
@@ -159,7 +160,9 @@ Item {
                         readonly property real tileHeight:Math.floor(tileWidth*9/16)
                         function tileWidthFor(n) {
                             const lines=Math.ceil(count/n)
-                            return Math.min((width-gap*(n-1))/n,(height-gap*(lines-1))/lines*16/9)
+                            const across=Math.min((width-gap*(n-1))/n,(height-gap*(lines-1))/lines*16/9)
+                            // a single tile is not blown up and leaves room for the line below it
+                            return callView.alone?Math.min(across,480,(height-100)*16/9):across
                         }
                         // the last row is in the middle
                         function tileX(index) {
@@ -168,6 +171,14 @@ Item {
                         }
                         function tileY(index) {
                             return Math.round((height-rows*tileHeight-(rows-1)*gap)/2+Math.floor(index/columns)*(tileHeight+gap))
+                        }
+                        Caption {
+                            objectName:"aloneInCall"
+                            visible:callView.alone
+                            anchors.horizontalCenter:parent.horizontalCenter
+                            y:conference.tileY(0)+conference.tileHeight+22
+                            text:qsTr("Nobody else is here yet")
+                            Card { z:-1; anchors.fill:parent; anchors.margins:-6; anchors.leftMargin:-12; anchors.rightMargin:-12; radius:height/2 }
                         }
                         Repeater {
                             model:mainBar.attendees

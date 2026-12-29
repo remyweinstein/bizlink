@@ -70,8 +70,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - "Transcribe" beside a recording turns it into text on this computer, with the speech model
   and the language of the voice input. The text shows the time and who spoke: you and the
   other person, and in a conference the people by name, as far as the server told who was
-  speaking. It can be copied, and it is deleted together with the recording. The program
-  makes mistakes: check what matters by the sound.
+  speaking. It can be copied or saved as a Word document or plain text; in BizLink it is
+  deleted together with the recording. The program makes mistakes: check what matters by the sound.
 - The button above the chat list folds it to a narrow panel with photos. During a
   call, a conference or screen sharing it folds by itself and unfolds afterwards,
   unless you had folded it yourself.

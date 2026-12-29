@@ -49,6 +49,8 @@ public:
     Q_INVOKABLE QVariantList text(const QString &file) const;
     // The same to paste somewhere.
     Q_INVOKABLE QString plainText(const QString &file) const;
+    // Into a file of the user: a Word document, or plain text if its name ends with .txt.
+    bool exportText(const QString &file, const QString &to) const;
 Q_SIGNALS:
     void changed();
     void workChanged();

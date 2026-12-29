@@ -218,11 +218,56 @@ ColumnLayout {
             }
             Caption { Layout.fillWidth:true; text:chat.person.audioConference?qsTr("Call log"):chat.person.multi?qsTr("%n participant(s)","",(chat.person.members||[]).length):chat.person.typing?qsTr("Typing…"):chat.person.fields?.disabled?qsTr("Account disabled"):win.activity(chat.person.status); color:win.sub; font.pixelSize:10 }
         }
-        ActionButton {
+        AbstractButton {
+            id:comeBack
             objectName:"returnToMeeting"; visible:!!chat.person.canReturn
-            enabled:biz.state==="online" && !chat.person.returning
-            text:chat.person.returning?qsTr("Connecting…"):chat.person.meeting?qsTr("Return to the meeting"):qsTr("Return to the chat")
+            readonly property bool busy:!!chat.person.returning
+            readonly property bool brief:header.width<480   // only the icon, the title needs the room
+            // green like the call in the rail; no handset on it: one comes back without sound
+            readonly property color base:chat.person.meeting?"#25a044":win.blue
+            enabled:biz.state==="online" && !busy
+            opacity:enabled || busy?1:.5
+            text:busy?qsTr("Connecting…"):chat.person.meeting?qsTr("Return to the meeting"):qsTr("Return to the chat")
             onClicked:biz.returnTo(dropZone.peerId)
+            hoverEnabled:true
+            implicitHeight:32; implicitWidth:brief?40:comeBackRow.implicitWidth+28
+            Layout.rightMargin:4
+            Accessible.name:text
+            ToolTip.text:text; ToolTip.visible:hovered && brief; ToolTip.delay:450
+            background:Rectangle {
+                radius:height/2
+                color:comeBack.down?Qt.darker(comeBack.base,1.2):comeBack.hovered && comeBack.enabled?Qt.lighter(comeBack.base,1.1):comeBack.base
+                border.width:comeBack.visualFocus?2:0; border.color:win.ink
+                Behavior on color { ColorAnimation { duration:120 } }
+            }
+            contentItem:Item {
+                Row {
+                    id:comeBackRow; anchors.centerIn:parent; spacing:8
+                    Glyph {
+                        visible:!comeBack.busy
+                        anchors.verticalCenter:parent.verticalCenter; width:18; height:18
+                        name:chat.person.meeting?"group":"bubbles"; tint:"white"
+                    }
+                    Row {   // three dots light up in turn
+                        id:dots
+                        property int step:0
+                        visible:comeBack.busy; spacing:3; anchors.verticalCenter:parent.verticalCenter
+                        Timer { running:dots.visible; repeat:true; interval:300; onTriggered:dots.step=(dots.step+1)%3 }
+                        Repeater {
+                            model:3
+                            Rectangle {
+                                required property int index
+                                width:5; height:5; radius:2.5; color:"white"; opacity:dots.step===index?1:.45
+                                Behavior on opacity { NumberAnimation { duration:200 } }
+                            }
+                        }
+                    }
+                    Caption {
+                        visible:!comeBack.brief; anchors.verticalCenter:parent.verticalCenter
+                        text:comeBack.text; color:"white"; font.weight:Font.DemiBold
+                    }
+                }
+            }
         }
         IconButton {
             objectName:"meetingParticipants"; visible:!!chat.person.multi && !!chat.person.attendees?.length

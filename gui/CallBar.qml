@@ -20,6 +20,8 @@ Item {
         const people=biz.people   // read again when somebody comes or leaves
         const all=call.chat && !call.screen ? biz.personFor(call.chat).attendees || [] : []
         const others=all.filter(p=>!p.me)
+        // Nobody else in a conference: our own tile tells that we are waiting.
+        if (!others.length) return active && (!call.person || call.person===call.chat) ? all : []
         return others.length>1 || others.length===1 && others[0].uri!==call.person ? all : []
     }
     // the screen we are shown in this call; control: sfb_control
@@ -62,10 +64,6 @@ Item {
     }
     implicitHeight:40
 
-    function duration(now) {
-        const sec=Math.max(0,Math.floor(now/1000)-call.started)
-        return Math.floor(sec/60)+":"+String(sec%60).padStart(2,"0")
-    }
     RowLayout {
         anchors.fill:parent
         anchors.leftMargin:bar.compact?12:30
@@ -92,7 +90,7 @@ Item {
                     property double now:Date.now()
                     Timer { interval:1000; repeat:true; running:bar.active && bar.visible; triggeredOnStart:true; onTriggered:status.now=Date.now() }
                     text:(bar.call.screen?qsTr("Screen sharing")+" · ":"")+
-                         (bar.active ? (bar.call.started?bar.duration(now):qsTr("In a call"))+(bar.call.recording?" · "+qsTr("being recorded"):"")+(bar.call.muted?" · "+qsTr("microphone off"):"")
+                         (bar.active ? (bar.call.started?win.callTime(bar.call,now):qsTr("In a call"))+(bar.call.recording?" · "+qsTr("being recorded"):"")+(bar.call.muted?" · "+qsTr("microphone off"):"")
                              +(bar.attendees.length?" · "+qsTr("%n participant(s)","",bar.attendees.length):"")
                              +(bar.call.adding?.length?" · "+qsTr("adding a participant…"):"")
                              +(bar.control===3?" · "+qsTr("you control the screen"):bar.control===2?" · "+qsTr("waiting for permission to control…")

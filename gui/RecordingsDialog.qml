@@ -49,6 +49,12 @@ Popup {
             IconButton { objectName:"transcriptPlay"; visible:!!dialog.reading; glyph:"play"; tip:qsTr("Listen"); onClicked:biz.openFile(dialog.reading) }
             IconButton { objectName:"transcriptCopy"; visible:!!dialog.reading && dialog.lines.length>0; glyph:"copy"; tip:qsTr("Copy the text"); onClicked:biz.copy(dialog.records.plainText(dialog.reading)) }
             IconButton {
+                objectName:"transcriptSave"; visible:!!dialog.reading && dialog.lines.length>0
+                glyph:savedPause.running?"tick":"save"; tip:savedPause.running?qsTr("Saved"):qsTr("Save the text to a document")
+                onClicked:if (biz.saveTranscript(dialog.reading)) savedPause.restart()
+                Timer { id:savedPause; interval:1800 }
+            }
+            IconButton {
                 objectName:"transcriptAgain"; visible:!!dialog.reading && dictation.available
                 glyph:"reload"; tip:qsTr("Transcribe again"); onClicked:{ const file=dialog.reading; dialog.reading=""; dialog.transcribe(file) }
             }
@@ -113,17 +119,17 @@ Popup {
                                 :[Qt.formatDateTime(new Date(row.modelData.start*1000),"dd.MM.yyyy HH:mm"),dialog.length(row.modelData.seconds),biz.dataSize(row.modelData.size)].join(" · ")
                         }
                     }
-                    ActionButton {
-                        objectName:"recordingText"+row.index
+                    IconButton {
+                        objectName:"recordingText"+row.index; glyph:"lines"
                         visible:row.quiet && row.modelData.transcribed
-                        text:qsTr("Read the text"); onClicked:dialog.reading=row.file
+                        tip:qsTr("Read the text"); onClicked:dialog.reading=row.file
                     }
-                    ActionButton {
-                        objectName:"recordingTranscribe"+row.index
+                    IconButton {
+                        objectName:"recordingTranscribe"+row.index; glyph:"wave"
                         visible:row.quiet && !row.modelData.transcribed && dictation.available
-                        text:qsTr("Transcribe"); onClicked:dialog.transcribe(row.file)
+                        tip:qsTr("Transcribe"); onClicked:dialog.transcribe(row.file)
                     }
-                    ActionButton { objectName:"recordingStop"+row.index; visible:row.working || row.waiting; text:qsTr("Cancel"); onClicked:dialog.records.cancel(row.file) }
+                    IconButton { objectName:"recordingStop"+row.index; glyph:"close"; visible:row.working || row.waiting; tip:qsTr("Cancel"); onClicked:dialog.records.cancel(row.file) }
                     IconButton { objectName:"recordingPlay"+row.index; visible:!row.live && !row.asked; glyph:"play"; tip:qsTr("Listen"); onClicked:biz.openFile(row.file) }
                     IconButton { objectName:"recordingFolder"+row.index; visible:!row.asked; glyph:"folder"; tip:qsTr("Show in folder"); onClicked:biz.reveal(row.file) }
                     IconButton { objectName:"recordingDelete"+row.index; visible:row.quiet; glyph:"trash"; tip:qsTr("Delete"); onClicked:dialog.doomed=row.file }

@@ -176,19 +176,6 @@ Item {
                         }
                     }
                 }
-                Repeater {
-                    // not for the call that is in sight here
-                    model:win.primaryCalls.filter(call=>!(page.chatHere && page.callKey===call.key))
-                    ActionButton {
-                        required property var modelData
-                        objectName:"showCall"
-                        Layout.topMargin:4
-                        Layout.leftMargin:16
-                        Layout.bottomMargin:4
-                        text:qsTr("Open the call · %1").arg(biz.personFor(modelData.person || modelData.uri).title)
-                        onClicked:win.showCall(modelData.key)
-                    }
-                }
             }
         }
     }

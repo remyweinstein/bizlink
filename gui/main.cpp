@@ -178,6 +178,7 @@ int main(int argc, char **argv)
     app.installEventFilter(&quitWatch);
 #ifdef SFB_QT_MAC
     apple_window(reinterpret_cast<void*>(window->winId()));
+    window->setProperty("titleHidden",true);
     if (!client.demo() && apple_links_first()) client.setting("openLinks",true);
 #endif
     QObject::connect(&client,&Client::raiseWindow,window,[window]{

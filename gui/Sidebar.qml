@@ -186,9 +186,49 @@ Item {
             }
         }
     }
+    // The way back to a call that goes on out of sight.
+    component CallTile:AbstractButton {
+        id:tile
+        required property var modelData
+        readonly property var person:biz.personFor(modelData.person || modelData.uri)
+        property double now:Date.now()
+        width:84; height:Math.max(56,Math.min(70,railCalls.room)); hoverEnabled:true   // lower in a low window
+        Accessible.name:qsTr("Open the call · %1").arg(person.title)
+        ToolTip.text:Accessible.name; ToolTip.visible:hovered; ToolTip.delay:550
+        onClicked:win.showCall(modelData.key)
+        Timer { interval:1000; repeat:true; running:tile.visible && tile.modelData.state===4; triggeredOnStart:true; onTriggered:tile.now=Date.now() }
+        background:Item {
+            Rectangle {
+                anchors.fill:parent; anchors.leftMargin:9; anchors.rightMargin:9; radius:14
+                color:tile.down?"#1c8537":tile.hovered?"#2bb14c":"#25a044"
+                border.width:tile.visualFocus?2:1; border.color:tile.visualFocus?"white":"#40ffffff"
+            }
+        }
+        contentItem:Item {
+            Column {
+                anchors.centerIn:parent; spacing:5
+                Item {
+                    width:34; height:34; anchors.horizontalCenter:parent.horizontalCenter
+                    Avatar { anchors.fill:parent; person:tile.person; presence:false }
+                    Rectangle {
+                        x:22; y:20; width:18; height:18; radius:9; color:"white"
+                        Glyph { anchors.centerIn:parent; width:10; height:10; name:tile.modelData.screen?"screen":"handset"; tint:"#1c8537" }
+                    }
+                }
+                // Until they are connected there is no time to show, the name is there instead.
+                Caption {
+                    objectName:"showCallText"
+                    width:58; horizontalAlignment:Text.AlignHCenter; anchors.horizontalCenter:parent.horizontalCenter
+                    color:"white"; font.pixelSize:11; font.weight:Font.DemiBold
+                    text:tile.modelData.state===4 && tile.modelData.started?win.callTime(tile.modelData,tile.now):tile.person.title
+                }
+            }
+        }
+    }
     Rectangle {
         width:84; height:parent.height; color:win.dark?"#172b45":"#124573"
         Column {
+            id:railTop
             width:parent.width; y:win.titleInset+8; spacing:4
             AbstractButton {
                 id:me; objectName:"ownButton"
@@ -225,7 +265,19 @@ Item {
                 }
             }
         }
+        ListView {
+            id:railCalls; objectName:"railCalls"
+            readonly property real room:railBottom.y-4-y
+            // Several calls in a low window are scrolled, the buttons below stay free.
+            y:railTop.y+railTop.height+6; width:parent.width
+            height:Math.max(0,Math.min(contentHeight,room))
+            clip:true; spacing:6; boundsBehavior:Flickable.StopAtBounds
+            // not for the call that is in sight here
+            model:win.primaryCalls.filter(call=>!(page.chatHere && page.callKey===call.key))
+            delegate:CallTile { objectName:"showCall" }
+        }
         Column {
+            id:railBottom
             anchors.bottom:parent.bottom; anchors.bottomMargin:8
             width:parent.width; spacing:4
             Rectangle { width:48; height:1; color:"#30ffffff"; anchors.horizontalCenter:parent.horizontalCenter }

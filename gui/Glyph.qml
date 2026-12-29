@@ -59,6 +59,9 @@ Item {
         indent:"M3 4 H21 M12 9.5 H21 M12 14.5 H21 M3 20 H21 M3 12 H8.5 M6 9.5 L8.5 12 L6 14.5",
         outdent:"M3 4 H21 M12 9.5 H21 M12 14.5 H21 M3 20 H21 M8.5 12 H3 M5.5 9.5 L3 12 L5.5 14.5",
         down: "M6 9 L12 15 L18 9",
+        save: "M12 3 V15 M7 10 L12 15 L17 10 M4 16 V19 Q4 21 6 21 H18 Q20 21 20 19 V16",
+        wave: "M3 10 V14 M7.5 6 V18 M12 3 V21 M16.5 7 V17 M21 10 V14",
+        lines: "M4 6 H20 M4 12 H20 M4 18 H13",
         play: "M7 4 L20 12 L7 20 Z",
         pause: "M6 4 H10 V20 H6 Z M14 4 H18 V20 H14 Z",
         tick1: "M5 12.5 L9.5 17 L19 7.5",
@@ -79,7 +82,7 @@ Item {
         search:"magnifyingglass",pointer:"cursorarrow",down:"chevron.down",log:"doc.text.magnifyingglass",
         heart:"heart",reply:"arrowshape.turn.up.left",reload:"arrow.clockwise",link:"link",info:"info.circle",
         sidebar:"sidebar.left",logo:"bubble.left.and.bubble.right.fill",copy:"doc.on.doc",
-        lock:"lock.fill",unlock:"lock.open.fill",more:"ellipsis"
+        save:"square.and.arrow.down",wave:"waveform",lines:"text.alignleft",lock:"lock.fill",unlock:"lock.open.fill",more:"ellipsis"
     })
     Image {
         id:nativeIcon; scale:root.name==="bubbles" || root.name==="book"?1.2:1.07

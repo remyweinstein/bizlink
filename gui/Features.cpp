@@ -376,6 +376,25 @@ QString Client::downloadFolder() const
     return downloads.isEmpty()?QString():downloads+"/BizLink";
 }
 
+bool Client::saveTranscript(QString file)
+{
+    const auto word=tr("Word document")+" (*.docx)", plain=tr("Plain text")+" (*.txt)";
+    const QDir documents(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation));
+    auto kind=word;
+    auto to=QFileDialog::getSaveFileName(nullptr,tr("Save the text"),
+        documents.filePath(QFileInfo(file).completeBaseName()+".docx"),word+";;"+plain,&kind);
+    if (to.isEmpty()) return false;
+    const auto end=QFileInfo(to).suffix().toLower();
+    if (end!="docx" && end!="txt") {
+        to+=kind==plain?".txt":".docx";
+        // The dialog has not asked about this name.
+        if (QFileInfo::exists(to)) { warn(tr("Could not save %1.").arg(to)); return false; }
+    }
+    if (recorded.exportText(file,to)) return true;
+    warn(tr("Could not save %1.").arg(to));
+    return false;
+}
+
 void Client::chooseDownloadFolder()
 {
     const auto folder=QFileDialog::getExistingDirectory(nullptr,tr("Folder for received files"),downloadFolder());

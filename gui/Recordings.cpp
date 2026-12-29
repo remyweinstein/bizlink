@@ -13,6 +13,58 @@ namespace {
 // As sfb-record.c writes it: 16 kHz, two sides, 16 bits.
 constexpr qint64 header = 44, bytesPerSecond = 16000 * 2 * 2;
 const auto stamp = QStringLiteral("yyyy-MM-dd HH-mm-ss");
+
+quint32 crc32(const QByteArray &data)
+{
+    quint32 crc = 0xffffffffu;
+    for (const char c : data) {
+        crc ^= quint8(c);
+        for (int i = 0; i < 8; ++i) crc = crc >> 1 ^ (crc & 1 ? 0xedb88320u : 0);
+    }
+    return ~crc;
+}
+
+// A ZIP archive without compression: a document of Word is one.
+QByteArray zipped(const QList<QPair<QByteArray, QByteArray>> &files)
+{
+    QByteArray body, list;
+    const auto put = [](QByteArray &to, quint32 value, int bytes) { for (int i = 0; i < bytes; ++i) to.append(char(value >> 8 * i)); };
+    for (const auto &[name, data] : files) {
+        QByteArray common;   // what the entry and the list have alike
+        put(common, 20, 2); put(common, 0, 2); put(common, 0, 2);     // version, flags, stored
+        put(common, 0, 2); put(common, 0x21, 2);                      // 1 January 1980
+        put(common, crc32(data), 4);
+        put(common, quint32(data.size()), 4); put(common, quint32(data.size()), 4);
+        put(common, quint32(name.size()), 2); put(common, 0, 2);
+        const auto at = quint32(body.size());
+        put(body, 0x04034b50, 4); body += common + name + data;
+        put(list, 0x02014b50, 4); put(list, 20, 2); list += common;
+        put(list, 0, 2); put(list, 0, 2); put(list, 0, 2); put(list, 0, 4); put(list, at, 4);
+        list += name;
+    }
+    const auto start = quint32(body.size()), size = quint32(list.size());
+    body += list;
+    put(body, 0x06054b50, 4); put(body, 0, 2); put(body, 0, 2);
+    put(body, quint32(files.size()), 2); put(body, quint32(files.size()), 2);
+    put(body, size, 4); put(body, start, 4); put(body, 0, 2);
+    return body;
+}
+
+// A piece of text in a paragraph of Word. size: in half points.
+QString run(QString text, bool bold, int size, const QString &color = {})
+{
+    static const QRegularExpression control(QStringLiteral("[\\x{0}-\\x{8}\\x{b}\\x{c}\\x{e}-\\x{1f}\\x{fffe}\\x{ffff}]"));   // not allowed in XML
+    return QStringLiteral("<w:r><w:rPr>") + (bold ? QStringLiteral("<w:b/>") : QString())
+        + (color.isEmpty() ? QString() : "<w:color w:val=\"" + color + "\"/>")
+        + "<w:sz w:val=\"" + QString::number(size) + "\"/></w:rPr><w:t xml:space=\"preserve\">"
+        + text.remove(control).toHtmlEscaped() + "</w:t></w:r>";
+}
+
+QString paragraph(const QString &runs, int after, bool withNext = false)
+{
+    return QStringLiteral("<w:p><w:pPr>") + (withNext ? QStringLiteral("<w:keepNext/>") : QString())
+        + "<w:spacing w:after=\"" + QString::number(after) + "\"/></w:pPr>" + runs + "</w:p>";
+}
 }
 
 QString Recordings::noteOf(const QString &file) { return file.chopped(4) + ".json"; }
@@ -175,6 +227,38 @@ QString Recordings::plainText(const QString &file) const
         lines << QStringLiteral("[%1] %2: ").arg(line["time"].toString(), line["who"].toString()) + line["text"].toString();
     }
     return lines.join('\n');
+}
+
+bool Recordings::exportText(const QString &file, const QString &to) const
+{
+    const auto known = note(file);
+    const auto title = known["title"].toString(QFileInfo(file).completeBaseName());
+    const auto when = QDateTime::fromSecsSinceEpoch(known["start"].toInteger(QFileInfo(file).lastModified().toSecsSinceEpoch()))
+        .toString(QStringLiteral("dd.MM.yyyy HH:mm"));
+    QByteArray data;
+    if (to.endsWith(".txt", Qt::CaseInsensitive))
+        data = "\xEF\xBB\xBF" + (title + "\n" + when + "\n\n" + plainText(file) + "\n").toUtf8();   // the mark is for Notepad
+    else {
+        auto body = paragraph(run(title, true, 32), 40) + paragraph(run(when, false, 20, "808080"), 240);
+        for (const auto &row : text(file)) {
+            const auto line = row.toMap();
+            body += paragraph(run(line["who"].toString(), true, 22) + run("  " + line["time"].toString(), false, 18, "808080"), 20, true)
+                + paragraph(run(line["text"].toString(), false, 22), 160);
+        }
+        const QByteArray xml = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+        data = zipped({
+            {"[Content_Types].xml", xml + "<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">"
+                "<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>"
+                "<Default Extension=\"xml\" ContentType=\"application/xml\"/>"
+                "<Override PartName=\"/word/document.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml\"/></Types>"},
+            {"_rels/.rels", xml + "<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">"
+                "<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"word/document.xml\"/></Relationships>"},
+            {"word/document.xml", xml + "<w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><w:body>"
+                + body.toUtf8() + "<w:sectPr><w:pgSz w:w=\"11906\" w:h=\"16838\"/>"
+                "<w:pgMar w:top=\"1134\" w:right=\"1134\" w:bottom=\"1134\" w:left=\"1134\" w:header=\"709\" w:footer=\"709\" w:gutter=\"0\"/></w:sectPr></w:body></w:document>"}});
+    }
+    QSaveFile out(to);
+    return out.open(QIODevice::WriteOnly) && out.write(data) == data.size() && out.commit();
 }
 
 void Recordings::forget(const QString &file)
