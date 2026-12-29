@@ -54,6 +54,7 @@ private final class PictureView: NSView {
         if old == nil {
             view.layer = layer
             view.wantsLayer = true
+            view.clipsToBounds = true   // the view takes masksToBounds away from its layer
         }
         var position = rect
         if !parent.isFlipped { position.origin.y = parent.bounds.height - rect.maxY }
