@@ -1401,6 +1401,8 @@ void Client::handleMedia(const sfb_event &e)
     }
     // A screen alone, from somebody not talked to before, needs a chat to be shown in.
     if (!id.isEmpty() && !c.contains("chat") && !peers.contains(id) && e.n2 && e.n1<SFB_CALL_ACTIVE) peers[id].order=++sequence;
+    // A call that goes on is not connecting again, whatever is agreed on in it (the camera).
+    if (e.n1==SFB_CALL_CONNECTING && c.value("state").toInt()==SFB_CALL_ACTIVE) return;
     c["state"]=int(e.n1);
     if (e.n1==4) {
         if (c.contains("joining")) {

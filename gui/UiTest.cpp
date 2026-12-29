@@ -931,6 +931,9 @@ private Q_SLOTS:
         QCOMPARE(client.messagesFor(room).last().toMap()["text"].toString(),QString("Outgoing call"));
         QCOMPARE(client.messagesFor(person).size(),1);
         client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_ACTIVE,0,direct});
+        // The camera is agreed on in a call that goes on: it stays active, or the window hides the picture.
+        client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_CONNECTING,0,direct});
+        QVERIFY(std::any_of(client.calls.cbegin(),client.calls.cend(),[](const QVariantMap &call) { return call["state"].toInt()==SFB_CALL_ACTIVE; }));
         client.handleMedia({SFB_EV_CALL,peer.constData(),nullptr,nullptr,nullptr,SFB_CALL_ENDED,0,direct});
         QVERIFY(client.messagesFor(room).last().toMap()["text"].toString().startsWith("Call ended"));
         QCOMPARE(client.recentCalls.size(),1);

@@ -1677,8 +1677,11 @@ static void apply_deferred_candidates(struct sipe_backend_media_stream *s);
 void sipe_backend_media_accept(struct sipe_backend_media *m, gboolean local)
 {
 	if (!m || m->ending) return;
+	/* The core comes here after every re-INVITE of ours too, such as the one for
+	 * the camera: a call that goes on is not connecting again. */
+	gboolean first = !m->accepted;
 	m->accepted = TRUE;
-	if (!m->meeting) call_event(m, SFB_CALL_CONNECTING, NULL);   /* told when the user agreed */
+	if (first && !m->meeting) call_event(m, SFB_CALL_CONNECTING, NULL);   /* told when the user agreed */
 	for (GList *l = m->streams; l; l = l->next)
 		apply_deferred_candidates(l->data);
 
