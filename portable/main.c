@@ -35,6 +35,8 @@ static void obey(Session *s, const char *order)
 		g_strfreev(words);
 		return;
 	}
+	if (!g_strcmp0(words[0], "here")) sfb_set_present(s->client, true);
+	if (!g_strcmp0(words[0], "gone")) sfb_set_present(s->client, false);
 	if (!g_strcmp0(words[0], "type")) sfb_typing(s->client, s->obey, true);
 	for (guint i = 1; words[0] && words[i]; i++) {
 		g_ptr_array_add(s->said, g_strdup(words[i]));
@@ -99,10 +101,17 @@ static void event(void *ctx, const sfb_event *ev)
 		}
 		break;
 	case SFB_EV_CLIENT:
-		if (!s->summary) display("CLIENT", ev->a, ev->n1 == 1 ? "BizLink" : ev->n1 == 2 ? "SkyWork" : ev->n1 == 3 ? "Skype" : "other");
+		if (!s->summary) display("CLIENT", ev->a, ev->n1 == 1 ? "BizLink" : ev->n1 == 2 ? "SkyWork" : ev->n1 == 3 ? ev->n2 == 2 ? "Skype-phone" : "Skype" : "other");
 		break;
 	case SFB_EV_REACTION:
 		if (!s->summary) display(ev->n1 ? "CONFIRMED" : "REACTION", ev->a, ev->c);
+		break;
+	case SFB_EV_EDIT:
+		if (!s->summary) {
+			gchar *what = g_strdup_printf("%d %d %s", (int) ev->n1, (int) ev->n2, ev->c);
+			display("EDIT", ev->a, what);
+			g_free(what);
+		}
 		break;
 	case SFB_EV_BUDDY_INFO:
 		if (!s->summary && ev->a && !g_strcmp0(ev->b, "display_name")) display("NAME", ev->a, ev->c);
@@ -126,6 +135,9 @@ static gboolean react_again(gpointer data)
 {
 	Reaction *r = data;
 	sfb_reaction(r->client, r->who, false, "test:0:0", "\xE2\x9D\xA4\xEF\xB8\x8F", false);
+	sfb_edit(r->client, r->who, false, "test:0:1", "YQpi", 2, 0);
+	/* no conversation there: an edit must not open one */
+	sfb_edit(r->client, "unopened@example.org", false, "test:0:1", "YQpi", 2, 0);
 	return G_SOURCE_CONTINUE;
 }
 

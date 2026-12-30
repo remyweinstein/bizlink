@@ -214,6 +214,7 @@ if message:
                 keep = [line for line in lines if line.split(":")[0].lower() in ("via", "from", "to", "call-id", "cseq")]
                 conn.sendall((f"SIP/2.0 {status}\r\n" + "\r\n".join(keep) +
                               f"\r\n{agent}\r\nContent-Length: 0\r\n\r\n").encode())
+        assert b" sip:unopened@example.org" not in buf, "an edit opened a conversation"
         # A reaction with no conversation open: an empty INVITE, then the notice.
         for kind in (b"INVITE", b"INFO"):
             start = buf.find(kind + b" sip:react@example.org")
@@ -233,6 +234,22 @@ if message:
             conn.sendall(("SIP/2.0 200 OK\r\n" + keep + "Contact: <sip:react@example.org>\r\n"
                           "Supported: ms-text-format\r\nContent-Length: 0\r\n\r\n").encode())
             if kind == b"INFO":
+                if b"<bizlinkEdit " in body:
+                    assert b'<bizlinkEdit message="test:0:1" text="YQpi" revision="2" answer="0" />' in body, body
+                    if "changed" in globals():
+                        continue
+                    changed = True
+                    print("EDIT", flush=True)
+                    for n, (text, answer) in enumerate((("", 1), ("0JTQsAo8Yj4=", 0)), 11):
+                        info = ('<?xml version="1.0"?><KeyboardActivity> <status status="idle" />'
+                                f'<bizlinkEdit message="test:0:1" text="{text}" revision="2" answer="{answer}" /></KeyboardActivity>').encode()
+                        conn.sendall(("INFO sip:test@example.org SIP/2.0\r\n"
+                                      f"Via: SIP/2.0/TCP 127.0.0.1;branch=z9hG4bK-edit{n}\r\n"
+                                      f"From: {fields['to']}\r\nTo: {fields['from']}\r\n"
+                                      f"Call-ID: {fields['call-id']}\r\nCSeq: {n} INFO\r\n"
+                                      "Content-Type: application/xml\r\n"
+                                      f"Content-Length: {len(info)}\r\n\r\n").encode() + info)
+                    continue
                 assert '<bizlinkReaction message="test:0:0" emoji="❤️" confirm="0" />'.encode() in body, body
                 assert b'<status status="idle" />' in body
                 if "reacted" in globals():

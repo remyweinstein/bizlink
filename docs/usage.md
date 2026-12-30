@@ -89,8 +89,9 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   active chat, received files, and meetings: once, at the reminder
   time set in Exchange. A meeting without a reminder there gets no notification.
   Clicking a notification opens the chat or meeting. On macOS, allow BizLink
-  notifications at the first sign-in. On Windows, the tray icon leads to the
-  last notification.
+  notifications at the first sign-in. For people hard of hearing, the settings have loud
+  sounds: "Loud signal" and "Loud two-tone" for messages, "Loud telephone" and "Loud melody"
+  for calls. On Windows, the tray icon leads to the last notification.
 - Your status is shown on the BizLink icon: in the Dock on macOS, on the taskbar and in the
   tray on Windows, in the tray on Ubuntu.
 - While there are unread messages, on Windows and Linux a red circle with their number takes the
@@ -162,6 +163,8 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
 - Contacts tell their status as it changes. For people outside the contact list
   (conversations, search results) BizLink asks the server when you open or find
   them and then once a minute.
+- A small phone by a name in the chats, contacts and the chat header: the person is in the
+  mobile app. The server says so; of several devices it names the one whose status it shows.
 - A small BizLink badge by a name in the chats, contacts and the chat header marks a person whose
   last message or call came from BizLink; an orange bubble marks SkyWork Business,
   a light blue "S" the Microsoft client. Skype for Business on a computer is
@@ -182,6 +185,17 @@ Signing in, chats, files, meetings, updates, and where BizLink keeps its data.
   no reactions: they get an ordinary message with a quote and the emoji, while
   you see the reaction on the message. It cannot be taken back; a red outline
   means it was not delivered.
+- Editing and deleting a sent message: right-click it, then "Edit" or "Delete for
+  both". It works in one-to-one chats, for text sent less than an hour ago. If
+  the other person uses BizLink too, the message changes on both sides. An edited message is marked "edited", a deleted one
+  leaves "Message deleted" on both sides. "…" next to the time: not confirmed yet. A change
+  opens no conversation by itself: it goes out with the next message either of you sends
+  (within seven days of the changed one). A version without editing never confirms it. A red "!": the other side did not accept it
+  and still has the earlier text. This does not take back what was read, copied or shown
+  in a notification, nor what the server archives. The official client
+  cannot change a message: "Edit" sends the person a new one, "Correction: …", and
+  only your copy changes; there is no "Delete for both". A red "!" then means the correction was not
+  delivered. Messages in group chats cannot be edited.
 - The last 200 messages of each conversation, one-to-one or group, and 500
   calls are kept in unencrypted local JSON, per profile, in
   `AppDataLocation/History`. Drafts are kept in memory. The diagnostic log may contain the names

@@ -359,6 +359,11 @@ void sfb_set_idle(sfb_client *c, bool idle)
 	ASYNC({ sfb_core_idle_set(c->public, idle, TRUE); });
 }
 
+void sfb_set_present(sfb_client *c, bool present)
+{
+	ASYNC({ sfb_core_present_set(c->public, present); });
+}
+
 void sfb_set_presenting_dnd(sfb_client *c, bool on)
 {
 	ASYNC({ sfb_core_presenting_dnd_set(c->public, on); });
@@ -396,6 +401,14 @@ void sfb_reaction(sfb_client *c, const char *who, bool typing, const char *messa
 {
 	gchar *uri = normalize_uri(who), *ref = g_strdup(message), *what = g_strdup(emoji);
 	ASYNC({ sipe_core_user_reaction(c->public, uri, typing, ref, what, confirm);
+		g_free(uri); g_free(ref); g_free(what); });
+}
+
+void sfb_edit(sfb_client *c, const char *who, bool typing, const char *message,
+	      const char *text, int revision, int answer)
+{
+	gchar *uri = normalize_uri(who), *ref = g_strdup(message), *what = g_strdup(text);
+	ASYNC({ sipe_core_user_edit(c->public, uri, typing, ref, what, revision, answer);
 		g_free(uri); g_free(ref); g_free(what); });
 }
 
@@ -464,6 +477,12 @@ void sfb_backend_peer_disabled(struct sipe_core_public *sipe_public, const gchar
 void sfb_backend_peer_disabled(struct sipe_core_public *sipe_public, const gchar *uri)
 {
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_BUDDY_INFO, uri, "disabled", "1", NULL, 0, 0, NULL);
+}
+
+void sfb_backend_peer_mobile(struct sipe_core_public *sipe_public, const gchar *uri, gboolean mobile, gboolean no_device);
+void sfb_backend_peer_mobile(struct sipe_core_public *sipe_public, const gchar *uri, gboolean mobile, gboolean no_device)
+{
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_BUDDY_INFO, uri, "on_mobile", mobile ? "1" : "", NULL, no_device ? 1 : 0, 0, NULL);
 }
 
 int64_t sfb_search(sfb_client *c, const char *given_name, const char *surname,
@@ -979,11 +998,11 @@ void sipe_backend_user_feedback_typing_stop(struct sipe_core_public *sipe_public
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_TYPING, from, NULL, NULL, NULL, 0, 0, NULL);
 }
 
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess);
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess)
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, guint guess);
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, guint guess)
 {
 #if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
-	sfb_emit(sfb_client_of(sipe_public), SFB_EV_CLIENT, uri, NULL, NULL, NULL, kind, guess ? 1 : 0, NULL);
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_CLIENT, uri, NULL, NULL, NULL, kind, guess, NULL);
 #else
 	(void) sipe_public; (void) uri; (void) bizlink;
 #endif
@@ -1005,6 +1024,16 @@ void sipe_backend_user_reaction(struct sipe_core_public *sipe_public, const gcha
 	sfb_emit(sfb_client_of(sipe_public), SFB_EV_REACTION, from, message, emoji, NULL, confirm ? 1 : 0, 0, NULL);
 #else
 	(void) sipe_public; (void) from; (void) message; (void) emoji; (void) confirm;
+#endif
+}
+
+void sipe_backend_user_edit(struct sipe_core_public *sipe_public, const gchar *from,
+			    const gchar *message, const gchar *text, int revision, int answer)
+{
+#if defined(SFB_PORTABLE) || defined(SFB_QT_MAC)
+	sfb_emit(sfb_client_of(sipe_public), SFB_EV_EDIT, from, message, text, NULL, answer, revision, NULL);
+#else
+	(void) sipe_public; (void) from; (void) message; (void) text; (void) revision; (void) answer;
 #endif
 }
 

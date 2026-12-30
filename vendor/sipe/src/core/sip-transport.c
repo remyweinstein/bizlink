@@ -1545,7 +1545,7 @@ guint sip_transport_port(struct sipe_core_private *sipe_private)
 }
 
 /* SfbMac: implemented by the backend, tells the UI which client a person uses */
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess);
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, guint guess);
 
 /* SfbMac: conversation messages carry the User-Agent of the person's client.
  * Servers and unknown clients say nothing about the person: ignored. */
@@ -1581,7 +1581,9 @@ static void sfb_peer_agent(struct sipe_core_private *sipe_private,
 
 	uri = msg->response ? sipmsg_parse_to_address(msg) : sipmsg_parse_from_address(msg);
 	if (uri && !strstr(uri, "opaque="))
-		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, kind, FALSE);
+		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, kind,
+				       /* the server speaks for a phone: a computer may be signed in too */
+				       options && kind == 3 && strstr(agent, "UCWA/") ? 2 : 0);
 	g_free(uri);
 }
 

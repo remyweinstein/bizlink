@@ -73,11 +73,14 @@ typedef enum {
 	SFB_EV_IM_UNCONFIRMED,   /* a = peer, n2 = id: no answer, the fate is unknown; a late answer still follows */
 	SFB_EV_READ,             /* a = peer (BizLink), b = mark of the last message of ours it has read */
 	SFB_EV_CLIENT,           /* a = peer, n1 = its client: 1 BizLink, 2 SkyWork Business, 3 Skype for Business, 0 another;
-	                          * n2 = 1 judging by the status only */
+	                          * n2 = 1 judging by the status only, 2 the server answered for Skype on a phone
+	                          * or in a browser: the person may use another client on a computer as well */
 	SFB_EV_CALL_ADDING,      /* ptr = direct call, n1 = 1 people are being added to it: a conference is made, and
 	                          * its call (SFB_EV_CALL, outgoing) replaces this one / 0 it failed, the call goes on */
 	SFB_EV_REACTION,         /* a = peer (BizLink), b = the message, as given to sfb_reaction, c = emoji ("" = taken back),
 	                          * n1 = 1 the peer confirms our reaction / 0 its own */
+	SFB_EV_EDIT,             /* a = peer (BizLink), b = the message, c = its new text in base64 ("" = deleted), as given
+	                          * to sfb_edit; n1 = answer, n2 = revision */
 	SFB_EV_CALL_CONTROL,     /* ptr = call with a screen we are shown, or show over RDP: then it says
 	                          * what the other person may do with ours. n1 = sfb_control,
 	                          * n2 = width << 16 | height of the picture, 0 = none now */
@@ -193,6 +196,9 @@ void sfb_client_free(sfb_client *c);
 void sfb_set_status(sfb_client *c, unsigned activity, const char *note);
 /* Nobody has used the computer for a while: an available user shows as inactive. */
 void sfb_set_idle(sfb_client *c, bool idle);
+/* Somebody uses the computer right now (not told: nobody does). New conversations are then
+ * accepted at once; otherwise the user's other devices have 10 seconds to take them first. */
+void sfb_set_present(sfb_client *c, bool present);
 /* Whether showing the screen publishes "Presenting" (do not disturb); it does by default. */
 void sfb_set_presenting_dnd(sfb_client *c, bool on);
 /* "id" (not 0) comes back in the events about this message. An important one goes
@@ -208,6 +214,12 @@ void sfb_read_receipt(sfb_client *c, const char *who, bool typing, const char *l
  * again until SFB_EV_REACTION confirms it. */
 void sfb_reaction(sfb_client *c, const char *who, bool typing, const char *message,
 		  const char *emoji, bool confirm);
+/* A message of ours gets a new text (base64, "" = it is deleted), or our answer to such a
+ * request: 0 a request, 1 done, 2 not done. "revision" grows with every change of the
+ * message. Rides on a typing notice, so it is lost without an open conversation and opens
+ * none; send again until SFB_EV_EDIT answers. */
+void sfb_edit(sfb_client *c, const char *who, bool typing, const char *message,
+	      const char *text, int revision, int answer);
 
 void sfb_buddy_add(sfb_client *c, const char *uri, const char *group);
 void sfb_buddy_remove(sfb_client *c, const char *uri, const char *group);

@@ -13,7 +13,28 @@ void presence_arrives(struct sipe_core_private *sipe_private, const gchar *uri, 
 #define SINCE " lastActive=\"2026-12-14T06:27:06\""
 #define NOTE "<category name=\"note\"><note><body type=\"personal\">Hello</body></note></category>"
 
+#define DEVICE(name) \
+	"<category name=\"state\"><state><availability>3500</availability><device>" name "</device></state></category>"
+
 static int failures;
+static gchar *mobile;   /* what was last said about the device */
+
+static void event(void *ctx, const sfb_event *ev)
+{
+	(void) ctx;
+	if (ev->kind != SFB_EV_BUDDY_INFO || g_strcmp0(ev->b, "on_mobile")) return;
+	g_free(mobile);
+	mobile = g_strdup(ev->n1 ? "no device" : ev->c);
+}
+
+static void check_device(sfb_client *client, const gchar *what, const gchar *uri, const gchar *categories, const gchar *expected)
+{
+	g_clear_pointer(&mobile, g_free);
+	presence_arrives((struct sipe_core_private *) client->public, uri, categories);
+	gboolean ok = !g_strcmp0(mobile, expected);
+	printf("%s: %s\n", ok ? "ok" : "FAILED", what);
+	if (!ok) failures++;
+}
 
 static void check(sfb_client *client, const gchar *what, const gchar *categories, guint activity, time_t since)
 {
@@ -36,7 +57,7 @@ int main(void)
 		.transport = SFB_TRANSPORT_TLS, .auth = SFB_AUTH_NTLM
 	};
 	const time_t since = 1797229626;   /* 2026-12-14 06:27:06 UTC */
-	sfb_client *client = sfb_client_new(&config, NULL, NULL, NULL);
+	sfb_client *client = sfb_client_new(&config, event, NULL, NULL);
 	g_assert_nonnull(client);
 	sipe_backend_buddy_add(client->public, "sip:gone@example.org", "Gone Person", "One");
 	presence_contact((struct sipe_core_private *) client->public, "sip:gone@example.org");
@@ -46,6 +67,12 @@ int main(void)
 	check(client, "available has no time", STATE("3500", ""), SIPE_ACTIVITY_AVAILABLE, 0);
 	check(client, "a note does not bring the time back", NOTE, SIPE_ACTIVITY_AVAILABLE, 0);
 	check(client, "busy and inactive since", STATE("8000", SINCE), SIPE_ACTIVITY_BUSYIDLE, since);
+	check_device(client, "on the phone", "sip:gone@example.org", DEVICE("mobile"), "1");
+	check_device(client, "a note says nothing about the device", "sip:gone@example.org", NOTE, NULL);
+	check_device(client, "at the computer again", "sip:gone@example.org", DEVICE("computer"), "");
+	check_device(client, "no device named", "sip:gone@example.org", STATE("3500", ""), "no device");
+	check_device(client, "a person outside the contacts", "sip:far@example.org", DEVICE("Mobile"), "1");
 	sfb_client_free(client);
+	g_free(mobile);
 	return failures ? 1 : 0;
 }

@@ -12,6 +12,7 @@ DropArea {
     property var threadMessages:[]
     property bool loadingDraft:false
     function syncDraft() {
+        if (chat.editing) return   // the draft comes back after it
         const draft=biz.draft(peerId)
         if (compose.text===draft) return
         loadingDraft=true
@@ -29,7 +30,7 @@ DropArea {
         threadMessages=rows
     }
     function loadPeer() {
-        typing.stop(); chat.quote=null; chat.important=false; chat.searching=false; query.clear()
+        typing.stop(); chat.editing=null; chat.quote=null; chat.important=false; chat.searching=false; query.clear()
         syncDraft()
         loadThread()
         Qt.callLater(thread.end)
@@ -92,7 +93,7 @@ Rectangle {
 }
 Rectangle {
     objectName:"composerCard"; visible:composer.visible
-    readonly property real first:(quoteBar.visible?quoteBar.y:voiceBar.visible?voiceBar.y:composer.y)-6
+    readonly property real first:(editBar.visible?editBar.y:quoteBar.visible?quoteBar.y:voiceBar.visible?voiceBar.y:composer.y)-6
     x:10; width:dropZone.width-20; y:first; height:composer.y+composer.height+6-first
     radius:18; color:win.glass; border.width:1; border.color:win.glassEdge
 }
@@ -105,8 +106,29 @@ ColumnLayout {
     property var quote:null
     // For the message being written; group chats have no importance.
     property bool important:false
+    // My message being changed: its text is in the composer, the draft waits.
+    property var editing:null
+    function startEdit(row) {
+        const text=row.text.replace(/\r\n/g,"\n"), body=splitQuote(text).body
+        quote=null; important=false
+        editing={date:row.date,prefix:text.endsWith(body)?text.slice(0,text.length-body.length):"",body:body,shared:biz.editsBoth(dropZone.peerId,row.date)}
+        dropZone.loadingDraft=true
+        compose.text=body
+        dropZone.loadingDraft=false
+        compose.cursorPosition=compose.length
+        compose.forceActiveFocus()
+    }
+    function stopEdit() {
+        editing=null
+        dropZone.syncDraft()
+        compose.forceActiveFocus()
+    }
     function send() {
         if(!compose.text.trim()) return
+        if (editing) {
+            if (biz.edit(dropZone.peerId,editing.date,editing.prefix+compose.text,qsTr("Correction: %1").arg(compose.text.trim()))) stopEdit()
+            return
+        }
         const prefix=quote ? quoted(quote) : ""
         if(biz.send(dropZone.peerId,prefix+compose.text,important)) { quote=null; important=false; compose.clear(); compose.forceActiveFocus() }
     }
@@ -119,6 +141,7 @@ ColumnLayout {
     }
     function reply(row,selection) {
         const excerpt=selection || splitQuote(row.text).body || row.text
+        if (editing) stopEdit()
         quote=quoteOf(row,excerpt)
         compose.forceActiveFocus()
     }
@@ -213,6 +236,12 @@ ColumnLayout {
                     Layout.preferredWidth:13; Layout.preferredHeight:13
                     HoverHandler { id:clientHover }
                     ToolTip.visible:clientHover.hovered; ToolTip.delay:400; ToolTip.text:hint
+                }
+                MobileBadge {
+                    objectName:"chatMobileBadge"; person:chat.person
+                    Layout.preferredWidth:13; Layout.preferredHeight:13
+                    HoverHandler { id:mobileHover }
+                    ToolTip.visible:mobileHover.hovered; ToolTip.delay:400; ToolTip.text:hint
                 }
                 Item { Layout.fillWidth:true; Layout.preferredWidth:0 }
             }
@@ -386,7 +415,8 @@ ColumnLayout {
                     TextEdit {
                         font.letterSpacing: win.font.letterSpacing
                         id:body; objectName:"messageText"+index; visible:!row.attachment && !!text; width:parent.width; height:Math.max(16,contentHeight)
-                        readonly property string plain:row.attachment?"":Emoji.render(bubble.parts.body)
+                        readonly property string plain:row.attachment?"":row.m.deleted?qsTr("Message deleted"):Emoji.render(bubble.parts.body)
+                        font.italic:!!row.m.deleted; opacity:row.m.deleted?.7:1
                         readonly property bool linked:Links.has(plain) || Links.formatted(plain)
                         readOnly:true; selectByMouse:true; textFormat:linked?TextEdit.RichText:TextEdit.PlainText
                         color:bubble.ink; font.pixelSize:win.messageFont; wrapMode:TextEdit.Wrap
@@ -419,7 +449,10 @@ ColumnLayout {
                 }
                 TapHandler {
                     acceptedButtons:Qt.RightButton
+                    enabled:!row.m.deleted
                     onTapped:point=>{
+                        menu.editable=biz.canEdit(dropZone.peerId,row.m.date)
+                        menu.shared=menu.editable && biz.editsBoth(dropZone.peerId,row.m.date)
                         // Opening the menu moves focus away from the text editor.
                         menu.selection=body.selectedText.replace(/\u2028|\u2029/g,"\n")
                         menu.popup(bubble,point.position.x,point.position.y)
@@ -427,9 +460,16 @@ ColumnLayout {
                 }
                 BizMenu {
                     property string selection:""
-                    id:menu; objectName:"messageMenu"+index; width:row.m.file?206:130
+                    property bool editable:false
+                    property bool shared:false   // changes on both sides
+                    id:menu; objectName:"messageMenu"+index; width:row.m.file?206:editable?170:130
                     MenuCommand { objectName:"quoteAction"+index; symbol:"❝"; text:qsTr("Quote"); onTriggered:chat.reply(row.m,menu.selection) }
                     MenuCommand { symbol:"⧉"; text:qsTr("Copy"); onTriggered:biz.copy(menu.selection||bubble.parts.body) }
+                    MenuCommand { objectName:"editAction"+index; visible:menu.editable; height:visible?24:0; symbol:"✎"; text:qsTr("Edit"); onTriggered:chat.startEdit(row.m) }
+                    MenuCommand {
+                        objectName:"deleteMessage"+index; visible:menu.shared; height:visible?24:0; symbol:"✕"; text:qsTr("Delete for both")
+                        onTriggered:page.prompt("deleteMessage",qsTr("Delete this message for both of you? The other person may have read it already."),"",dropZone.peerId+"\n"+row.m.date)
+                    }
                     MenuCommand { visible:!!row.m.file; height:visible?24:0; text:qsTr("Show in folder"); onTriggered:biz.reveal(row.m.file) }
                     MenuCommand { visible:!!row.m.file; height:visible?24:0; text:qsTr("Copy the path"); onTriggered:biz.copy(row.m.file) }
                 }
@@ -439,12 +479,15 @@ ColumnLayout {
                 id:stamp
                 visible:!row.m.notice; y:bubble.y+bubble.height+3; x:row.m.mine?bubble.x+bubble.width-width:bubble.x
                 spacing:3
-                readonly property color ink:row.m.receipt==="failed"?"#ff3b30":win.chatColors?win.sub:win.muted
+                // How my change of the message fares on the other side.
+                readonly property bool changing:row.m.editState==="pending" || row.m.editState==="sending"
+                readonly property bool refused:row.m.editState==="refused" || row.m.editState==="failed"
+                readonly property color ink:row.m.receipt==="failed" || refused?"#ff3b30":win.chatColors?win.sub:win.muted
                 HoverHandler { id:overTime }
                 Caption {
                     objectName:"time"+index
                     font.pixelSize:10; color:parent.ink
-                    text:row.m.time+({pending:"  …",unknown:"  ?"}[row.m.receipt]||"")
+                    text:(row.m.edited?qsTr("edited")+(stamp.changing?"… ":" "):stamp.changing?"… ":"")+(stamp.refused?"! ":row.m.editState==="unknown"?"? ":"")+row.m.time+({pending:"  …",unknown:"  ?"}[row.m.receipt]||"")
                 }
                 Glyph {
                     objectName:"ticks"+index
@@ -457,7 +500,13 @@ ColumnLayout {
                 }
                 ToolTip.delay:550; ToolTip.visible:overTime.hovered && row.m.mine && (row.m.receipt==="ok" || row.m.receipt==="unknown")
                 // From BizLink a read receipt; Skype for Business has none: an answer or typing after the message counts.
-                ToolTip.text:row.m.receipt==="unknown"?qsTr("No confirmation from the server. The message was not sent again.")
+                ToolTip.text:row.m.editState==="sending"?qsTr("Sending")
+                    :row.m.editState==="failed"?qsTr("The correction was not delivered. Edit the message again to send it")
+                    :row.m.editState==="unknown"?qsTr("No confirmation that the correction was delivered. Edit the message again to send it")
+                    :row.m.editState==="message"?qsTr("The other side got the correction as a new message")
+                    :stamp.changing?qsTr("Not confirmed yet: the person is offline or has an older BizLink")
+                    :stamp.refused?qsTr("Changed only here: BizLink on the other side did not accept the change")
+                    :row.m.receipt==="unknown"?qsTr("No confirmation from the server. The message was not sent again.")
                     :row.m.receiptRead?qsTr("Read")
                     :row.m.read?qsTr("Read: %1 answered or started typing after it").arg(chat.person.title||"")
                     :qsTr("Delivered: confirmed by the SIP server")
@@ -474,14 +523,14 @@ ColumnLayout {
                 ToolTip.text:row.m.failure?biz.shown(row.m.failure):qsTr("Not delivered")
             }
             IconButton {
-                objectName:"reply"+index; visible:!row.m.notice && over.hovered
+                objectName:"reply"+index; visible:!row.m.notice && !row.m.deleted && over.hovered
                 glyph:"reply"; tip:qsTr("Quote"); focusPolicy:Qt.TabFocus
                 x:row.m.mine?bubble.x-32-(row.failed?25:0):bubble.x+bubble.width+2; y:bubble.y
                 onClicked:chat.reply(row.m,body.selectedText)
             }
             IconButton {
                 id:heart; objectName:"react"+index
-                visible:!row.m.notice && !row.failed && !chat.person.audioConference && biz.state==="online" && (over.hovered || (reactions.opened && reactions.parent===heart))
+                visible:!row.m.notice && !row.m.deleted && !row.failed && !chat.person.audioConference && biz.state==="online" && (over.hovered || (reactions.opened && reactions.parent===heart))
                 glyph:"heart"; tip:qsTr("React"); focusPolicy:Qt.TabFocus
                 x:row.m.mine?bubble.x-62:bubble.x+bubble.width+32; y:bubble.y
                 onClicked:{ reactions.message=row.m; reactions.parent=heart; reactions.open() }
@@ -543,6 +592,18 @@ ColumnLayout {
     }
     }
     RowLayout {
+        id:editBar
+        objectName:"editBar"; visible:!!chat.editing; Layout.fillWidth:true; Layout.fillHeight:false; Layout.preferredHeight:32
+        Layout.leftMargin:24; Layout.rightMargin:22; Layout.topMargin:14; spacing:8
+        Rectangle { Layout.preferredWidth:3; Layout.preferredHeight:32; color:win.blue }
+        Column {
+            Layout.fillWidth:true; spacing:1
+            Caption { objectName:"editHint"; width:parent.width; font.pixelSize:10; text:!chat.editing || chat.editing.shared?qsTr("Editing the message"):qsTr("Editing the message. The other side gets the correction as a new message"); color:win.blue; font.weight:Font.DemiBold }
+            Caption { width:parent.width; font.pixelSize:10; text:chat.editing?chat.editing.body.replace(/\n/g," "):""; color:win.sub }
+        }
+        IconButton { objectName:"cancelEdit"; glyph:"close"; iconSize:14; tip:qsTr("Cancel"); onClicked:chat.stopEdit() }
+    }
+    RowLayout {
         id:quoteBar
         objectName:"quoteBar"; visible:!!chat.quote; Layout.fillWidth:true; Layout.fillHeight:false; Layout.preferredHeight:32
         Layout.leftMargin:24; Layout.rightMargin:22; Layout.topMargin:14; spacing:8
@@ -594,7 +655,7 @@ ColumnLayout {
         id:composer
         visible:!chat.person.audioConference
         Layout.fillWidth:true; Layout.leftMargin:18; Layout.rightMargin:20
-        Layout.topMargin:quoteBar.visible || voiceBar.visible?3:14; Layout.bottomMargin:14; spacing:0
+        Layout.topMargin:editBar.visible || quoteBar.visible || voiceBar.visible?3:14; Layout.bottomMargin:14; spacing:0
         IconButton { glyph:"paper"; iconSize:15; implicitWidth:26; tip:qsTr("Send a file"); enabled:!!biz.data.media && !chat.person.multi; onClicked:biz.file("send",dropZone.peerId,"") }
         IconButton {
             objectName:"emojiButton"; glyph:"smile"; iconSize:15; implicitWidth:22; tip:qsTr("Emoji"); onClicked:emoji.open()
@@ -621,7 +682,7 @@ ColumnLayout {
                 textFormat:TextEdit.PlainText
                 onTextChanged:{
                     if (dropZone.loadingDraft) return
-                    biz.setDraft(dropZone.peerId,text)
+                    if (!chat.editing) biz.setDraft(dropZone.peerId,text)
                     if(activeFocus && text.length && !typing.running) biz.typing(true,dropZone.peerId)
                     typing.restart()
                 }
@@ -630,6 +691,7 @@ ColumnLayout {
                     // Enter ends the recording: the text is read before it is sent.
                     if(voice.recording && (event.key===Qt.Key_Return || event.key===Qt.Key_Enter)) { event.accepted=true; dictation.stop(); return }
                     if(voice.recording && event.key===Qt.Key_Escape) { event.accepted=true; dictation.cancel(); return }
+                    if(chat.editing && event.key===Qt.Key_Escape) { event.accepted=true; chat.stopEdit(); return }
                     if(event.matches(StandardKey.Bold)) { event.accepted=true; toggleStyle("bold"); return }
                     if(event.matches(StandardKey.Italic)) { event.accepted=true; toggleStyle("italic"); return }
                     if(event.matches(StandardKey.Underline)) { event.accepted=true; toggleStyle("underline"); return }
@@ -754,12 +816,12 @@ ColumnLayout {
             onClicked:voice.toggle()
         }
         IconButton {
-            objectName:"importance"; visible:!chat.person.multi; glyph:"important"; iconSize:15
+            objectName:"importance"; visible:!chat.person.multi && !chat.editing; glyph:"important"; iconSize:15
             tip:chat.important?qsTr("Important message. Click to make it an ordinary one"):qsTr("Mark the message as important")
             tint:chat.important?"#ff3b30":"#85858a"; base:chat.important?"#26ff3b30":"transparent"
             onClicked:{ chat.important=!chat.important; compose.forceActiveFocus() }
         }
-        IconButton { objectName:"send"; glyph:"send"; tip:qsTr("Send"); enabled:!!compose.text.trim() && biz.state==="online"; tint:enabled?win.blue:win.sub; iconSize:15; onClicked:chat.send() }
+        IconButton { objectName:"send"; glyph:chat.editing?"tick":"send"; tip:chat.editing?qsTr("Save"):qsTr("Send"); enabled:!!compose.text.trim() && biz.state==="online"; tint:enabled?win.blue:win.sub; iconSize:15; onClicked:chat.send() }
     }
 }
 }

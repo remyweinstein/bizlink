@@ -263,6 +263,16 @@ void process_incoming_info(struct sipe_core_private *sipe_private,
 								   emoji ? emoji : "",
 								   sipe_xml_int_attribute(reaction, "confirm", 0) != 0);
 			}
+			/* SfbMac patch: a BizLink message edited or deleted (sipe-user.c) */
+			{
+				const sipe_xml *edit = sipe_xml_child(xn_keyboard_activity, "bizlinkEdit");
+				const gchar *message = sipe_xml_attribute(edit, "message");
+				const gchar *text    = sipe_xml_attribute(edit, "text");
+				if (message && text)
+					sipe_backend_user_edit(SIPE_CORE_PUBLIC, from, message, text,
+							       sipe_xml_int_attribute(edit, "revision", 0),
+							       sipe_xml_int_attribute(edit, "answer", 0));
+			}
 			sipe_xml_free(xn_keyboard_activity);
 		}
 
@@ -411,6 +421,13 @@ void sipe_incoming_cancel_delayed_invite(struct sipe_core_private *sipe_private,
 	dialog->delayed_invite = NULL;
 	send_invite_response(sipe_private, delayed_invite->msg);
 	sipe_schedule_cancel(sipe_private, delayed_invite->action);
+}
+
+/* SfbMac patch */
+void sfb_core_present_set(struct sipe_core_public *sipe_public,
+			  gboolean present)
+{
+	SIPE_CORE_PRIVATE->sfb_present = present;
 }
 
 /* SfbMac patch: the importance the sender gave, a standard header (RFC 3261) */
@@ -700,7 +717,8 @@ void process_incoming_invite(struct sipe_core_private *sipe_private,
 
 	sipmsg_add_header(msg, "Supported", "com.microsoft.rtc-multiparty");
 
-	if (dont_delay || !SIPE_CORE_PRIVATE_FLAG_IS(MPOP)) {
+	/* SfbMac patch: the sender should not wait for the other devices while the user is here */
+	if (dont_delay || sipe_private->sfb_present || !SIPE_CORE_PRIVATE_FLAG_IS(MPOP)) {
 		send_invite_response(sipe_private, msg);
 	} else {
 		delayed_invite_response(sipe_private, msg, session->callid);

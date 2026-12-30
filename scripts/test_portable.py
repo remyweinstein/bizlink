@@ -32,12 +32,15 @@ with subprocess.Popen([sys.executable, str(server), "0", *flags], stdout=subproc
             or (message and ("IM sip:sender@example.org Local message" not in run.stdout
                              or "incoming=1" not in run.stdout
                              or output.count("REACTION") != 1
+                             or output.count("EDIT") != 1
+                             or "EDIT sip:react@example.org 1 2 \n" not in run.stdout
+                             or "EDIT sip:react@example.org 0 2 0JTQsAo8Yj4=" not in run.stdout
                              or "CONFIRMED sip:react@example.org ❤️" not in run.stdout
                              or "REACTION sip:react@example.org 👍" not in run.stdout
                              or "CLIENT sip:sender@example.org BizLink" not in run.stdout
                              or "CLIENT sip:quiet@example.org SkyWork" not in run.stdout
                              or "CLIENT sip:linuxref@example.org SkyWork" not in run.stdout
-                             or "CLIENT sip:mobile@example.org Skype" not in run.stdout
+                             or "CLIENT sip:mobile@example.org Skype-phone\n" not in run.stdout
                              or "NAME sip:near@example.org Near Person" not in run.stdout
                              or "STATUS sip:near@example.org" not in run.stdout
                              or "NAME sip:far@example.org Far Person" not in run.stdout

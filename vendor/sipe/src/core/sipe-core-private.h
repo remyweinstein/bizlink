@@ -84,6 +84,7 @@ struct sipe_core_private {
 	gchar *note;
 	time_t note_since;
 	gboolean status_set_by_user;
+	gboolean sfb_present;          /* SfbMac: somebody uses the computer now, see sfb_core_present_set() */
 	gboolean sfb_idle;             /* SfbMac: nobody at the computer, see sfb_core_idle_set() */
 	gboolean sfb_plain_presenting; /* SfbMac: a screen being shown does not mean "do not disturb" */
 

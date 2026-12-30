@@ -282,6 +282,8 @@ ApplicationWindow {
         if (!m.isMeeting || m.cancelled) return ""
         return m.response==="noResponseReceived"?(m.wanted===false?"":qsTr("reply requested")):m.response==="tentative"?qsTr("tentative"):m.response==="decline"?qsTr("declined"):""
     }
+    // The server names the device whose status it shows; of a person who is not there it means nothing.
+    function onPhone(p) { return !!p.fields?.on_mobile && !p.fields.disabled && !p.multi && ![0,10,11].includes(p.status||0) }
     function statusText(p) {
         if (p.fields?.disabled) return qsTr("Account disabled")
         minutes   // read, so the time shown goes on by itself

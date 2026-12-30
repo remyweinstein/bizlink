@@ -197,6 +197,30 @@ void sipe_core_user_reaction(struct sipe_core_public *sipe_public,
 	}
 }
 
+/* SfbMac patch: a new text for a message of ours, or what became of the peer's request
+ * (answer: 0 a request, 1 done, 2 not done). "text" is base64: an attribute keeps
+ * no line breaks; empty = the message is deleted. Only goes out in a conversation that is
+ * open: unlike a reaction it opens none, for nobody may answer the INVITE, and the messages
+ * written meanwhile would wait for it and fail with it. */
+void sipe_core_user_edit(struct sipe_core_public *sipe_public,
+			 const gchar *to,
+			 gboolean typing,
+			 const gchar *message,
+			 const gchar *text,
+			 int revision,
+			 int answer)
+{
+	struct sipe_core_private *sipe_private = SIPE_CORE_PRIVATE;
+	struct sip_session *session = sipe_session_find_im(sipe_private, to);
+
+	if (sipe_dialog_find(session, to)) {
+		gchar *edit = g_markup_printf_escaped(" <bizlinkEdit message=\"%s\" text=\"%s\" revision=\"%d\" answer=\"%d\" />",
+						      message, text ? text : "", revision, answer);
+		send_keyboard_activity(sipe_public, to, typing, edit);
+		g_free(edit);
+	}
+}
+
 struct sipe_user_ask_ctx {
 	struct sipe_core_private *sipe_private;
 	gpointer accept_cb;

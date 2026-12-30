@@ -28,6 +28,8 @@ affiliated with Microsoft.
   official client a message counts as read once the person answers or types
 - Reactions to messages: on the message itself between BizLink users, others
   get a message with a quote and the emoji
+- Editing and deleting sent messages within an hour, between BizLink users; others
+  get the correction as a new message
 - Voice input: speech becomes text on your computer, without a cloud service
 - A folder of your choice for received files
 - Contacts, groups, address book search, contact cards with the manager and the

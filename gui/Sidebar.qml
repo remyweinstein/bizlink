@@ -407,6 +407,11 @@ Item {
                                     person:p; onAccent:chosen; visible:known && (page.tab===0 || page.tab===3)
                                     Layout.preferredWidth:13; Layout.preferredHeight:13
                                 }
+                                MobileBadge {
+                                    objectName:"mobileBadge"+index
+                                    person:p; onAccent:chosen; visible:known && (page.tab===0 || page.tab===3)
+                                    Layout.preferredWidth:13; Layout.preferredHeight:13
+                                }
                                 Caption { visible:page.tab===3; text:"- "+win.statusText(p); font.pixelSize:12; color:chosen?"#cfffffff":win.sub }
                                 Item { Layout.fillWidth:true; Layout.preferredWidth:0 }
                             }

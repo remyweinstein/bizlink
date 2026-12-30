@@ -117,6 +117,11 @@ int Client::idleMinutes(const char *key) const
 void Client::updateIdle(double seconds)
 {
     if (mode!="online") return;
+    // Much sooner than "Inactive": who went away with the phone should get new messages there.
+    if (const bool here=seconds<120 || !calls.isEmpty(); here!=present) {
+        present=here;
+        if (client) sfb_set_present(client,here);
+    }
     const int first=idleMinutes("inactiveMinutes")*60, second=first+idleMinutes("awayMinutes")*60;
     if (seconds<first) {
         if (idleAway) {

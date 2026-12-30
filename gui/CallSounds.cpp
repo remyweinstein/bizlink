@@ -1,12 +1,11 @@
 #include "CallSounds.h"
+#include "Tones.h"
 
 #include <QDataStream>
 #include <QIODevice>
 #include <QSettings>
 #include <QUrl>
 #include <algorithm>
-#include <array>
-#include <cmath>
 
 #ifdef SFB_QT_MAC
 #include "apple/Bridge.h"
@@ -15,85 +14,7 @@
 #endif
 
 namespace {
-constexpr int sampleRate=16000;
-
-// Adds a tone to what is already there: decay fades it out exponentially,
-// endFrequency glides the pitch.
-void addTone(QByteArray &pcm,int startMs,int durationMs,double frequency,int amplitude,
-             double decay=0,double endFrequency=0)
-{
-    const int start=startMs*sampleRate/1000;
-    const int length=std::min(durationMs*sampleRate/1000,int(pcm.size()/2)-start);
-    constexpr int fadeSamples=sampleRate/100;
-    constexpr double turn=6.283185307179586;
-    double phase=0;
-    for (int i=0;i<length;++i) {
-        const double fade=std::min({i,length-i-1,fadeSamples})/double(fadeSamples);
-        const double t=double(i)/sampleRate;
-        const double f=endFrequency>0?frequency+(endFrequency-frequency)*i/length:frequency;
-        phase+=turn*f/sampleRate;
-        const int offset=(start+i)*2;
-        const auto before=qint16(quint16(quint8(pcm[offset]) | quint8(pcm[offset+1])<<8));
-        const int value=std::clamp(int(before+std::sin(phase)*amplitude*fade*std::exp(-decay*t)),-32767,32767);
-        const auto sample=quint16(qint16(value));
-        pcm[offset]=char(sample & 0xff);
-        pcm[offset+1]=char(sample >> 8);
-    }
-}
-
-QByteArray silence(int ms) { return QByteArray(sampleRate*ms/1000*2,'\0'); }
-
-// A built-in sound: one period of a ringtone, or a whole message sound.
-QByteArray builtIn(const QString &id)
-{
-    if (id=="ringback") {
-        auto pcm=silence(5000);
-        addTone(pcm,0,1000,425,5700);
-        return pcm;
-    }
-    if (id=="melody") {
-        auto pcm=silence(3000);
-        for (int pass:{0,700})
-            for (int n=0;n<4;++n)
-                addTone(pcm,pass+n*130,320,std::array{523.25,659.25,783.99,1046.5}[n],6200,6);
-        return pcm;
-    }
-    if (id=="phone") {
-        auto pcm=silence(3000);
-        for (int at:{0,600}) {
-            addTone(pcm,at,400,440,3800);
-            addTone(pcm,at,400,480,3800);
-        }
-        return pcm;
-    }
-    if (id=="chime") {
-        auto pcm=silence(900);
-        addTone(pcm,0,500,880,6500,6);
-        addTone(pcm,140,700,1318.5,6000,5);
-        return pcm;
-    }
-    if (id=="drop") {
-        auto pcm=silence(300);
-        addTone(pcm,0,110,1400,7000,10,650);
-        return pcm;
-    }
-    if (id=="ping") {
-        auto pcm=silence(700);
-        addTone(pcm,0,650,1568,7200,7);
-        addTone(pcm,0,400,3136,1400,12);
-        return pcm;
-    }
-    if (id=="classic") {
-        auto pcm=silence(3000);
-        addTone(pcm,0,180,660,7600);
-        addTone(pcm,200,230,880,7600);
-        addTone(pcm,620,180,660,7600);
-        addTone(pcm,820,230,880,7600);
-        return pcm;
-    }
-    return {};
-}
-
+using Tones::sampleRate;
 QString ringtoneSetting()
 {
     const auto id=QSettings().value("ringtone").toString();
@@ -214,7 +135,7 @@ void CallSounds::preview(const QString &kind,const QString &id)
 void CallSounds::play(const QString &id,bool ringing,bool loop)
 {
     const QString path=id.startsWith("file:")?id.mid(5):QString();
-    const QByteArray pcm=path.isEmpty()?builtIn(id):QByteArray();
+    const QByteArray pcm=path.isEmpty()?Tones::builtIn(id):QByteArray();
 #ifdef SFB_QT_MAC
     const auto wave=pcm.isEmpty()?QByteArray():asWave(pcm);
     const auto file=path.toUtf8();
@@ -235,9 +156,9 @@ void CallSounds::play(const QString &id,bool ringing,bool loop)
         const auto uri=QUrl::fromLocalFile(path).toEncoded();
         description="uridecodebin uri=\""+uri+"\" ! audioconvert ! audioresample ! "+output;
     } else {
-        description=QByteArray("appsrc name=tone is-live=true format=time max-bytes=3200 "
-            "caps=audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=16000 ! "
-            "audioconvert ! audioresample ! ")+output+" async=false";
+        description=QByteArray("appsrc name=tone is-live=true format=time max-bytes=9600 "
+            "caps=audio/x-raw,format=S16LE,channels=1,layout=interleaved,rate=")+QByteArray::number(sampleRate)+" ! "
+            "audioconvert ! audioresample ! "+output+" async=false";
     }
     GError *error=nullptr;
     auto pipeline=gst_parse_launch(description.constData(),&error);

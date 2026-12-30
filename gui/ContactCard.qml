@@ -53,7 +53,7 @@ Flickable {
             Row {
                 spacing:8
                 Presence { objectName:"contactPresence"; status:profile.p.status||0; out:win.outOfOffice(profile.p) }
-                Caption { text:win.statusText(profile.p); color:"white"; font.weight:Font.Medium }
+                Caption { text:win.statusText(profile.p)+(win.onPhone(profile.p)?" · "+qsTr("In the mobile app"):""); color:"white"; font.weight:Font.Medium }
             }
         }
         Rectangle {

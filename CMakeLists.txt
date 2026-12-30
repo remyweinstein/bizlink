@@ -134,7 +134,7 @@ if(BUILD_TESTING)
     add_test(NAME privacy COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_privacy.py $<TARGET_FILE:sfb-smoke>)
     set_tests_properties(privacy PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")
-    foreach(scenario IN ITEMS bye typing reopened order late replaced crossed crossed-text refused forbidden partner silent important)
+    foreach(scenario IN ITEMS bye typing reopened order late replaced crossed crossed-text refused forbidden partner silent important devices)
         add_test(NAME fate-${scenario} COMMAND ${Python3_EXECUTABLE}
             ${CMAKE_CURRENT_SOURCE_DIR}/scripts/test_message_fate.py $<TARGET_FILE:sfb-smoke> ${scenario})
         set_tests_properties(fate-${scenario} PROPERTIES TIMEOUT 20 ENVIRONMENT "G_DEBUG=fatal-criticals")

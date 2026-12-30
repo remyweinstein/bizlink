@@ -629,7 +629,9 @@ static void process_incoming_notify_msrtc(struct sipe_core_private *sipe_private
 /* SfbMac: name and status of a person outside the contact list */
 void sfb_backend_peer_name(struct sipe_core_public *sipe_public, const gchar *uri, const gchar *name);
 
-void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, gboolean guess);
+void sfb_backend_peer_agent(struct sipe_core_public *sipe_public, const gchar *uri, guint kind, guint guess);
+
+void sfb_backend_peer_mobile(struct sipe_core_public *sipe_public, const gchar *uri, gboolean mobile, gboolean no_device);
 
 /* SfbMac: Skype for Business on a computer does not answer OPTIONS, but it is the
  * one that publishes the time zone: this core never does, SkyWork is a "web" device. */
@@ -641,7 +643,10 @@ static void sfb_client_from_state(struct sipe_core_private *sipe_private,
 	gchar *zone   = sipe_xml_data(sipe_xml_child(state, "timeZoneName"));
 
 	if (device && !g_ascii_strcasecmp(device, "computer") && !is_empty(zone))
-		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, 3, TRUE);
+		sfb_backend_peer_agent(SIPE_CORE_PUBLIC, uri, 3, 1);
+	/* Microsoft's clients always name the device, BizLink does not;
+	 * of several devices the server names the one whose status it shows */
+	sfb_backend_peer_mobile(SIPE_CORE_PUBLIC, uri, device && !g_ascii_strcasecmp(device, "mobile"), is_empty(device));
 	g_free(zone);
 	g_free(device);
 }

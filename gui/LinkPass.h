@@ -2,9 +2,12 @@
 #pragma once
 #include <QCryptographicHash>
 #include <QDir>
+#include <QElapsedTimer>
 #include <QLocalServer>
 #include <QLocalSocket>
+#include <QLockFile>
 #include <QStandardPaths>
+#include <QThread>
 #include <functional>
 #ifdef Q_OS_WIN
 #include <windows.h>
@@ -62,6 +65,41 @@ public:
         if (socket.state()==QLocalSocket::ConnectedState) socket.waitForDisconnected(5000);
         return true;
     }
+
+    // Held by the copy that runs, from before it can answer in the socket until its end. Two
+    // copies started at once would otherwise both sign in, as one device: the server would
+    // drop one for the other every few seconds, and no message would arrive.
+    class Place final {
+        QLockFile lock;
+        static QString fileFor(const QString &name)
+        {
+#ifdef Q_OS_WIN
+            // Not the temporary folder: each session of a terminal server has its own.
+            const auto dir=QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)+"/BizLink";
+            QDir().mkpath(dir);
+            return dir+"/"+name+".lock";
+#else
+            return name+".lock";
+#endif
+        }
+    public:
+        enum Result { Mine, Passed, Silent };
+        explicit Place(const QString &name) : lock(fileFor(name)) { lock.setStaleLockTime(0); }   // stale only when its process is gone
+
+        // Passed: the running copy has the link, or shows its window. Silent: it runs but does not answer.
+        Result take(const QString &name, const QByteArray &link, const QByteArray &token, int patience=10000)
+        {
+            QElapsedTimer waited;
+            waited.start();
+            for (;;) {
+                if (send(name,link,token)) return Passed;   // also a version that knows no lock
+                if (lock.tryLock(0)) return Mine;
+                if (lock.error()!=QLockFile::LockFailedError) return Mine;   // no place for the file: as without it
+                if (waited.elapsed()>=patience) return Silent;
+                QThread::msleep(100);   // starting, or on its way out
+            }
+        }
+    };
 
     explicit LinkPass(std::function<void(QByteArray, QByteArray)> f) : opened(std::move(f)) {}
 

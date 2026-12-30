@@ -330,8 +330,8 @@ QVariantList Client::soundChoices(QString kind) const
     const bool ring=kind=="ringtone";
     QVariantList rows;
     const auto add=[&](const QString &id){ rows.append(QVariantMap{{"id",id},{"title",soundName(id)}}); };
-    if (ring) { add("classic"); add("melody"); add("phone"); }
-    else { add("system"); add("chime"); add("drop"); add("ping"); }
+    if (ring) { add("classic"); add("melody"); add("phone"); add("loudring"); add("loudmelody"); }
+    else { add("system"); add("chime"); add("drop"); add("ping"); add("loud"); add("loudbells"); }
 #ifdef Q_OS_MACOS
     // The alert sounds of macOS, under their own names.
     for (const auto &name:QDir("/System/Library/Sounds").entryList({"*.aiff"},QDir::Files,QDir::Name))
@@ -349,6 +349,8 @@ QString Client::soundName(QString id) const
     static const QMap<QString,const char*> names{
         {"system",QT_TR_NOOP("System sound")},{"none",QT_TR_NOOP("No sound")},
         {"chime",QT_TR_NOOP("Chime")},{"drop",QT_TR_NOOP("Drop")},{"ping",QT_TR_NOOP("Ping")},
+        {"loud",QT_TR_NOOP("Loud signal")},{"loudbells",QT_TR_NOOP("Loud two-tone")},
+        {"loudring",QT_TR_NOOP("Loud telephone")},{"loudmelody",QT_TR_NOOP("Loud melody")},
         {"classic",QT_TR_NOOP("Classic")},{"melody",QT_TR_NOOP("Melody")},{"phone",QT_TR_NOOP("Telephone")}};
     return names.contains(id)?tr(names.value(id)):id;
 }
@@ -745,11 +747,17 @@ void Client::handleExtra(const sfb_event &e)
         if (peers.contains(id)) markRead(id,b.isEmpty()?QStringLiteral("-"):b);
         return;
     case SFB_EV_REACTION: reactionEvent(id,b,c,e.n1); return;
+    case SFB_EV_EDIT: editEvent(id,b,QByteArray(e.c),int(e.n2),int(e.n1)); return;
     case SFB_EV_CLIENT:
         if (id==user) return;
         // The status is of the computer in use now; what a client said itself weighs
         // more, unless it does not answer any longer.
-        if (e.n2) {
+        if (e.n2==2 && noDevice.contains(id)) {
+            // Of a phone and a computer the first to answer is heard, and the status is not of the phone.
+            silent.remove(id); answered.insert(id);
+            if (bizlinkUsers.contains(id) || skyworkUsers.contains(id)) return;
+            probeAgain(id);
+        } else if (e.n2==1) {
             skypeStatus.insert(id);
             if ((bizlinkUsers.contains(id) || skyworkUsers.contains(id)) && !silent.contains(id)) return;
         } else { silent.remove(id); answered.insert(id); }
@@ -761,6 +769,7 @@ void Client::handleExtra(const sfb_event &e)
         break;
     case SFB_EV_BUDDY_INFO:
         peers[id].fields[b]=c;
+        if (b=="on_mobile") { if (e.n1) noDevice.insert(id); else noDevice.remove(id); }
         if (id==user && b=="display_name") ownName=c.simplified();
         else if (b=="display_name" && peers[id].name.isEmpty()) peers[id].name=c.simplified();
         break;

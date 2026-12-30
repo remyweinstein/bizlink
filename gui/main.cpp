@@ -39,6 +39,7 @@
 #include <QQmlContext>
 #include <QQuickStyle>
 #include <QMenu>
+#include <QMessageBox>
 #include <QTimer>
 
 // Notes on the window that the application is quitting, before its windows are closed.
@@ -121,13 +122,15 @@ int main(int argc, char **argv)
 #endif
 #ifndef Q_OS_MACOS
     const auto linkName = LinkPass::nameFor(app.arguments().contains("--demo"));
-    if (!openedLink.isEmpty() && LinkPass::send(linkName, openedLink, activation)) return 0;
-    // Started again from the menu while its window is in the tray: the running copy shows it.
     bool helper=false;
 #ifdef Q_OS_LINUX
     helper=ShareOverlay::isHelper(argc,argv);
 #endif
-    if (openedLink.isEmpty() && !helper && LinkPass::send(linkName, {}, activation)) return 0;
+    // Started again, by a link or from the menu while its window is in the tray: the running copy
+    // takes the link or shows the window, and this one leaves.
+    LinkPass::Place place(linkName);
+    const auto taken = helper ? LinkPass::Place::Mine : place.take(linkName, openedLink, activation);
+    if (taken == LinkPass::Place::Passed) return 0;
 #endif
     app.setOrganizationName("BizLink");
 #if defined(Q_OS_WIN)
@@ -146,6 +149,13 @@ int main(int argc, char **argv)
 #ifdef Q_OS_LINUX
     preferColorEmoji(modules.isEmpty() ? QString() : modules + "/fonts/NotoColorEmoji.ttf");
     if (ShareOverlay::isHelper(argc,argv)) return ShareOverlay::runHelper();
+#endif
+#ifndef Q_OS_MACOS
+    if (taken == LinkPass::Place::Silent) {
+        QMessageBox::warning(nullptr, "BizLink", QCoreApplication::translate("Client",
+            "BizLink is already running but does not answer. Close it and start it again."));
+        return 1;
+    }
 #endif
     CallSounds callSounds;
     Client client;

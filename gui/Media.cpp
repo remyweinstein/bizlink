@@ -199,6 +199,7 @@ void Client::demoExtras()
     updated=QTime::currentTime().toString("HH:mm");
     ownName=tr("Alexey Orlov");
     peers["anna@example.org"].fields={{"job_title",tr("Analyst")},{"note",tr("At work")},{"company",tr("Example")},{"department",tr("Analytics")},{"city",tr("Vladivostok")},{"country","RU"}};
+    peers["oleg@example.org"].fields["on_mobile"]="1";
     const auto employee=[this](const QString &id,const QString &job,const QString &manager,const QStringList &reports={}) {
         auto &p=staff[id];
         p.email=id; p.job=job;

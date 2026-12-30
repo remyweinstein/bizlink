@@ -215,6 +215,7 @@ Item {
                         else if(k==="clear") { biz.clearCalls(""); page.recent={} }
                         else if(k==="clearWith") { biz.clearCalls(t); if(page.recent.uri===t) page.recent={} }
                         else if(k==="decline") biz.answerMeeting(t,"decline",entry.text)
+                        else if(k==="deleteMessage") biz.edit(t.split("\n")[0],Number(t.split("\n")[1]),"")
                         else if(k==="block") biz.privacy(t,32000)
                         else if(k==="join") biz.meeting(entry.text,!!biz.data.media)
                         else if(k==="eject") biz.manageMeeting(t.split("\n")[0],"remove",t.split("\n")[1])

@@ -75,6 +75,13 @@ public:
     // and group chats get "text", a message with a quote: here it stays out of the
     // chat, and the reaction shows on the message all the same.
     Q_INVOKABLE void react(QString id, qint64 date, QString emoji, QString text = {});
+    // A delivered text message of mine to a person, for an hour. With BizLink there it changes on
+    // both sides, and "" deletes it. Other clients get "correction", a message that is not shown here.
+    Q_INVOKABLE bool canEdit(QString id, qint64 date) const;
+    // Whether it is a BizLink that has the message. One that has read it does, though a phone with
+    // Skype may answer for the person now: then the change waits for that BizLink.
+    Q_INVOKABLE bool editsBoth(QString id, qint64 date) const;
+    Q_INVOKABLE bool edit(QString id, qint64 date, QString text, QString correction = {});
     Q_INVOKABLE void setDraft(QString id, QString text);
     // Back into a meeting or a group chat of the history, while the server still has it.
     Q_INVOKABLE void returnTo(QString id);
@@ -205,6 +212,8 @@ private:
     void sendReceipt(const QString &id);
     // The same mark on both sides for the same message text.
     static QString readMark(const QString &text);
+    // The mark of a message: an edited one keeps that of its first text.
+    static QString textMark(const QVariantMap &message);
     QString typingTo;
     // Names a message to the other side: its mark, how many newer ones read the
     // same, and whether the one who reacts wrote it.
@@ -218,6 +227,12 @@ private:
     void sendReaction(const QString &id, qint64 date, int attempt = 0);
     void resendReactions(const QString &id);
     void reactionEvent(const QString &id, const QString &target, const QString &emoji, bool confirmed);
+    // A message that only carries a reaction or a correction to another client: not shown.
+    static bool carrier(const QVariantMap &message) { return message.contains("reactionFor") || message.contains("editFor"); }
+    static void change(QVariantMap &message, const QString &text, int revision);
+    void sendEdit(const QString &id, qint64 date, int attempt = 0);
+    void resendEdits(const QString &id);
+    void editEvent(const QString &id, const QString &target, const QByteArray &text, int revision, int answer);
     void attachment(QString id, bool incoming, QString name, QString path, qint64 size);
     struct Person {
         QString name, draft, photo, conferenceKey, receiptSent;
@@ -254,6 +269,10 @@ private:
     // whose status looks like Skype on a computer, which never answers: the last two
     // together outweigh the client seen before.
     QSet<QString> answered, silent, skypeStatus;
+    // Those whose status names no device: Skype always names it, BizLink does not.
+    QSet<QString> noDevice;
+    QHash<QString,int> askedAgain;
+    void probeAgain(const QString &id);
     void setClientOf(const QString &id, int kind);
     void probeUnanswered(const QString &id);
     bool canProbe(const QString &id) const;
@@ -367,6 +386,7 @@ private:
     bool resumeIdle = false;
     QString resumeNote;
     bool focused = true, wasOnline = false, idleAway = false;
+    bool present = false;     // uses the computer now, as the core was told
     bool inactive = false;    // told by the state of the computer, the user's own stays
     bool mirrored = false;    // the screen is duplicated, on a projector for one
     int beforeMirror = 0;     // the status "do not disturb" has replaced for that time

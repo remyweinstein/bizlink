@@ -2,6 +2,7 @@
 #include "Client.h"
 #include "LinkWatch.h"
 #include "LinkPass.h"
+#include "Tones.h"
 #include "LinkScheme.h"
 #include "VideoSurface.h"
 #include "RichText.h"
@@ -690,6 +691,29 @@ private Q_SLOTS:
         QFile file(stale); QVERIFY(file.open(QIODevice::WriteOnly)); file.close();
         QVERIFY(second.listen(stale));
 #endif
+        // Two copies started at once: the later one does not sign in, even before the other listens.
+        using Place=LinkPass::Place;
+        const auto early=name+"-e";
+        {
+            Place one(early), two(early);
+            QCOMPARE(one.take(early,{},{}),Place::Mine);
+            QCOMPARE(two.take(early,{},{},300),Place::Silent);
+            int shown=0;
+            LinkPass running([&](const QByteArray &,const QByteArray &){ ++shown; });
+            auto answer=Place::Mine;
+            auto *copy=QThread::create([&]{ answer=two.take(early,{},{}); });
+            copy->start();
+            QTest::qWait(300);   // the first one is slow to start
+            const bool listening=running.listen(early);
+            const bool ended=QTest::qWaitFor([&]{ return copy->isFinished(); },12000);
+            copy->wait();
+            delete copy;
+            QVERIFY(listening && ended);
+            QCOMPARE(answer,Place::Passed);
+            QCOMPARE(shown,1);
+        }
+        Place next(early);
+        QCOMPARE(next.take(early,{},{}),Place::Mine);   // the first one has quit
     }
 
     // Registered for the links, and back, with the program that was there before.
@@ -1755,6 +1779,26 @@ private Q_SLOTS:
         QVERIFY(!client.probed.contains(id));     // asked again when the connection is back
         client.mode=mode;
         client.probed.insert(id);
+        // BizLink on a computer and Skype on a phone: the server lets the first of them answer.
+        sfb_event device{};
+        device.kind=SFB_EV_BUDDY_INFO; device.a="sip:bob@example.org"; device.b="on_mobile"; device.c="";
+        device.n1=1;                              // the status names no device: not of Skype
+        client.handle(device);
+        says(1,0);
+        says(3,2);
+        QVERIFY(badge());
+        QVERIFY(!client.askedAgain.contains(id));
+        says(0,0);
+        for (int i=0;i<9;++i) says(3,2);
+        QVERIFY(skype());
+        QCOMPARE(client.askedAgain.value(id),5);  // asked again, but not for ever
+        says(1,0);
+        QVERIFY(badge());
+        device.c="1"; device.n1=0;                // the phone alone
+        client.handle(device);
+        says(3,2);
+        QVERIFY(skype() && !client.noDevice.contains(id));
+        client.askedAgain.clear();
         says(0,0);
         // The search for the next one is quick in a long list.
         const auto before=client.peers;
@@ -1873,6 +1917,120 @@ private Q_SLOTS:
             client.focused=true;
             client.bizlinkUsers.clear();
         }
+        // Editing and deleting: mine waits for the answer, theirs changes exactly the message named.
+        {
+            client.bizlinkUsers={id};
+            auto &items=client.peers[id].items;
+            items.clear(); client.peers[id].unread=0;
+            const auto now=QDateTime::currentMSecsSinceEpoch();
+            const auto row=[&](const QString &text,bool mine,qint64 date){
+                items.append(QVariantMap{{"notice",false},{"date",date},{"text",text},{"mine",mine},{"time","10:00"},{"receipt",mine?"ok":""}});
+            };
+            const auto at=[&](int i,const char *key){ return client.peers[id].items.at(i).toMap().value(key); };
+            row("Привет",true,now-4000); row("Да",false,now-3000); row("Да",false,now-2000); row("Старое",true,now-61*60000LL);
+            const auto say=[&](const QString &target,const char *text,int revision,int answer){
+                const auto bytes=target.toUtf8(), code=QByteArray(text).toBase64();
+                sfb_event event{};
+                event.kind=SFB_EV_EDIT; event.a="sip:Bob@example.org"; event.b=bytes.constData(); event.c=code.constData(); event.n1=answer; event.n2=revision;
+                client.handle(event);
+            };
+            QVERIFY(client.canEdit(id,now-4000));
+            QVERIFY(!client.canEdit(id,now-3000));            // not mine
+            QVERIFY(!client.canEdit(id,now-61*60000LL));    // more than an hour
+            QVERIFY(!client.edit(id,now-3000,"x"));
+            // Another client gets a message, not shown here; a failed one gives way to the next.
+            client.bizlinkUsers.clear();
+            row("Опечтка",true,now-1000);
+            const auto fate=[&]{ return client.messagesFor(id).last().toMap()["editState"].toString(); };
+            QVERIFY(client.canEdit(id,now-1000));
+            QVERIFY(!client.edit(id,now-1000,"","Исправление: "));   // nothing can be deleted there
+            QVERIFY(client.edit(id,now-1000,"Опечатка","Исправление: Опечатка"));
+            QCOMPARE(client.peers[id].items.size(),6);
+            QCOMPARE(at(5,"text").toString(),QString("Исправление: Опечатка"));
+            QCOMPARE(client.messagesFor(id).size(),5);
+            QCOMPARE(client.messagesFor(id).last().toMap()["text"].toString(),QString("Опечатка"));
+            QCOMPARE(client.personFor(id).value("preview").toString(),Client::tr("You: %1").arg("Опечатка"));
+            QCOMPARE(fate(),QString("sending"));
+            QVERIFY(!client.canEdit(id,at(5,"date").toLongLong()));
+            client.settle(id,at(5,"date").toLongLong(),"failed");
+            QCOMPARE(fate(),QString("failed"));
+            QVERIFY(client.edit(id,now-1000,"Опечатка","Исправление: Опечатка"));   // the same text, once more
+            QCOMPARE(client.peers[id].items.size(),6);
+            QCOMPARE(fate(),QString("sending"));
+            client.settle(id,at(5,"date").toLongLong(),"ok");
+            QCOMPARE(fate(),QString("message"));
+            QVERIFY(client.edit(id,now-1000,"Опечатка","Исправление: Опечатка"));   // nothing new to tell
+            QCOMPARE(client.peers[id].items.size(),6);
+            // No answer from the server: not told to be delivered, and can be sent again.
+            QVERIFY(client.edit(id,now-1000,"Опечатки","Исправление: Опечатки"));
+            client.settle(id,client.peers[id].items.last().toMap()["date"].toLongLong(),"unknown");
+            QCOMPARE(fate(),QString("unknown"));
+            const auto carriers=client.peers[id].items.size();
+            QVERIFY(client.edit(id,now-1000,"Опечатки","Исправление: Опечатки"));
+            QCOMPARE(client.peers[id].items.size(),carriers);
+            QCOMPARE(fate(),QString("sending"));
+            // Her BizLink has read the message, and now a phone with Skype answers for her:
+            // the change waits for the BizLink, no message goes out.
+            client.skypeUsers={id};
+            QVERIFY(!client.editsBoth(id,now-1000));
+            { auto read=client.peers[id].items[4].toMap(); read["receiptRead"]=true; client.peers[id].items[4]=read; }
+            QVERIFY(client.editsBoth(id,now-1000));
+            const auto before=client.peers[id].items.size();
+            QVERIFY(client.edit(id,now-1000,"Уже без опечаток","Исправление: Уже без опечаток"));
+            QCOMPARE(client.peers[id].items.size(),before);
+            QCOMPARE(fate(),QString("pending"));
+            client.skypeUsers.clear();
+            while (items.size()>4) items.removeLast();
+            client.bizlinkUsers={id};
+            const auto mark=Client::readMark("Привет");
+            QVERIFY(client.edit(id,now-4000,"Привет!\nКак дела?"));
+            QCOMPARE(at(0,"text").toString(),QString("Привет!\nКак дела?"));
+            QVERIFY(at(0,"edited").toBool());
+            QCOMPARE(at(0,"editState").toString(),QString("pending"));
+            QCOMPARE(Client::reactionTarget(client.peers[id].items,0),mark+":0:1");   // still known by the first text
+            QVERIFY(client.edit(id,now-4000,"Ещё раз"));
+            say(mark+":0:1","",1,1);                          // of the earlier change
+            QCOMPARE(at(0,"editState").toString(),QString("pending"));
+            say(mark+":0:1","",2,2);
+            QCOMPARE(at(0,"editState").toString(),QString("refused"));
+            QVERIFY(client.edit(id,now-4000,""));
+            QVERIFY(at(0,"deleted").toBool() && !at(0,"edited").toBool() && at(0,"text").toString().isEmpty());
+            say(mark+":0:1","",3,1);
+            QCOMPARE(at(0,"editState").toString(),QString("ok"));
+            QVERIFY(!client.canEdit(id,now-4000));
+            client.react(id,now-4000,"👍");
+            QVERIFY(!at(0,"reaction").isValid());
+            // Bob changes the first "Да", then deletes the second.
+            const auto yes=Client::readMark("Да");
+            client.peers[id].unread=2;
+            say(yes+":1:1","Да, <b>готово</b>\nсейчас",1,0);
+            QCOMPARE(at(1,"text").toString(),QString("Да, <b>готово</b>\nсейчас"));
+            QCOMPARE(at(2,"text").toString(),QString("Да"));
+            QCOMPARE(client.peers[id].unread,2);
+            say(yes+":1:1","старая правка",1,0);              // sent again
+            QCOMPARE(at(1,"text").toString(),QString("Да, <b>готово</b>\nсейчас"));
+            say(yes+":0:1","",1,0);
+            QVERIFY(at(2,"deleted").toBool());
+            QCOMPARE(client.peers[id].unread,1);
+            say(yes+":0:1","вернулось",2,0);
+            QVERIFY(at(2,"text").toString().isEmpty());
+            // Not his message, one that is not there, a wrong target, too long.
+            say(Client::readMark("Старое")+":0:1","чужое",1,0);
+            QCOMPARE(at(3,"text").toString(),QString("Старое"));
+            say(Client::readMark("Старое")+":0:0","чужое",1,0);
+            say(yes+":7:1","мимо",5,0); say(yes+":x:1","мимо",5,0); say("junk","мимо",5,0);
+            say(yes+":1:1",QByteArray(5000,'x').constData(),5,0);
+            QCOMPARE(at(3,"text").toString(),QString("Старое"));
+            QCOMPARE(at(1,"text").toString(),QString("Да, <b>готово</b>\nсейчас"));
+            // A message of long ago stays as it was.
+            row("Давно",false,now-9*86400000LL);
+            say(Client::readMark("Давно")+":0:1","иначе",1,0);
+            QCOMPARE(at(4,"text").toString(),QString("Давно"));
+            QCOMPARE(client.personFor(id).value("preview").toString(),QString("Давно"));
+            client.peers[id].items.removeLast(); client.peers[id].items.removeLast();
+            QCOMPARE(client.personFor(id).value("preview").toString(),Client::tr("Message deleted"));
+            client.bizlinkUsers.clear();
+        }
         // Group chats have no receipts to mark.
         client.peers["chat:1"].multi=true;
         client.append("chat:1","Всем",true,{},"ok");
@@ -1893,6 +2051,10 @@ private Q_SLOTS:
         for (const auto &row:client.soundChoices("ringtone")) ids << row.toMap()["id"].toString();
         QCOMPARE(ids.mid(0,3),QStringList({"classic","melody","phone"}));
         QCOMPARE(ids.last(),QString("none"));
+        // The loud ones of calls are their own, and end with a pause: they are repeated.
+        QVERIFY(!ids.contains("loud") && !ids.contains("loudbells"));
+        const auto ringtones=ids;
+        for (const char *id:{"loudring","loudmelody"}) QVERIFY(Tones::builtIn(id).endsWith(QByteArray(Tones::sampleRate,'\0')));
         ids.clear();
         client.setting("notifySound","file:/tmp/мой звук.wav");
         for (const auto &row:client.soundChoices("notifySound")) ids << row.toMap()["id"].toString();
@@ -1900,6 +2062,26 @@ private Q_SLOTS:
         QVERIFY(ids.contains("file:/tmp/мой звук.wav"));
         QCOMPARE(client.soundName("file:/tmp/мой звук.wav"),QString("мой звук"));
         QCOMPARE(client.soundName("chime"),QString("Колокольчик"));
+        // For people hard of hearing: far louder than the usual ones, and not distorted.
+        const auto level=[](const QString &id) {
+            const auto pcm=Tones::builtIn(id);
+            double sum=0; int peak=0, sounding=0;
+            for (qsizetype i=0;i+1<pcm.size();i+=2) {
+                const int v=qint16(quint16(quint8(pcm[i])|quint8(pcm[i+1])<<8));
+                peak=std::max(peak,std::abs(v)); sum+=double(v)*v;
+                if (v) ++sounding;
+            }
+            return std::pair(sounding?20*std::log10(std::sqrt(sum/sounding)/32768):-100.,peak);
+        };
+        const double usual=std::max({level("chime").first,level("drop").first,level("ping").first});
+        for (const char *id:{"loud","loudbells","loudring","loudmelody"}) {
+            const auto [loudness,peak]=level(id);
+            qInfo("%s %.1f dB, the usual %.1f dB, peak %d",id,loudness,usual,peak);
+            QCOMPARE(ids.contains(id),!ringtones.contains(id));
+            QVERIFY(client.soundName(id)!=id);
+            QVERIFY(loudness>usual+10);
+            QVERIFY(peak<32767);
+        }
         QSignalSpy played(&client,&Client::soundRequested);
         client.previewSound("ringtone","melody");
         client.previewSound("other","melody");
@@ -3585,6 +3767,25 @@ private Q_SLOTS:
             QCOMPARE(mark->isVisible(),*marks[i]!=0);
             if (*marks[i]) QCOMPARE(mark->property("name").toString(),QString(marks[i]));
         }
+        // Oleg is on the phone, until he is offline or at the computer.
+        for (int i=0;i<6;++i) QCOMPARE(item("mobileBadge"+QString::number(i))->isVisible(),i==4);
+        QVERIFY(!item("chatMobileBadge")->isVisible());
+        {
+            auto &oleg=client.peers["oleg@example.org"];
+            const auto was=std::exchange(oleg.status,11);
+            Q_EMIT client.peopleChanged();
+            QTRY_VERIFY(!item("mobileBadge4")->isVisible());
+            oleg.status=was;
+            sfb_event device{};
+            device.kind=SFB_EV_BUDDY_INFO; device.a="sip:oleg@example.org"; device.b="on_mobile"; device.c="";
+            client.handle(device);
+            Q_EMIT client.peopleChanged();
+            QTRY_COMPARE(client.personFor("oleg@example.org")["fields"].toMap()["on_mobile"].toString(),QString());
+            QVERIFY(!item("mobileBadge4")->isVisible());
+            device.c="1";
+            client.handle(device);
+            QTRY_VERIFY(item("mobileBadge4")->isVisible());
+        }
         capture("chats");
         {
             // Room for the window buttons only where they lie over the rail.
@@ -4665,7 +4866,10 @@ private Q_SLOTS:
             click(item("tab3"));
         }
         // Not at the computer: inactive first, away later, each after its own time.
+        client.updateIdle(119);
+        QVERIFY(client.present);
         client.updateIdle(899);
+        QVERIFY(!client.present);   // new conversations may go to the phone
         QCOMPARE(client.presence(),1);
         client.updateIdle(901);
         QCOMPARE(client.presence(),3);
@@ -5437,6 +5641,72 @@ private Q_SLOTS:
             click(item("attachment"+received));
             QDesktopServices::unsetUrlHandler("file");
             QCOMPARE(receiver.last.toLocalFile(),picture);
+        }
+        {
+            // Editing my message in the composer, then deleting it; the draft waits meanwhile.
+            const auto id=client.selected();
+            client.append(id,"> Анна:\n> Когда?\n\nВо вторник",true,{},"ok");
+            client.setDraft(id,"черновик");
+            const auto last=client.messages().size()-1;
+            const auto row=QString::number(last);
+            const auto message=[&]{ return client.messages().at(last).toMap(); };
+            const auto choose=[&](const QString &command){
+                QTRY_VERIFY(item("messageText"+row) && item("messageText"+row)->isVisible());
+                QTest::qWait(200);
+                auto text=item("messageText"+row);
+                QTest::mouseClick(window,Qt::RightButton,{},text->mapToScene(text->boundingRect().center()).toPoint());
+                QTRY_VERIFY(item(command+row) && item(command+row)->isVisible());
+                QTest::qWait(150);
+                capture(qPrintable(command));
+                click(item(command+row));
+            };
+            choose("editAction");
+            QTRY_VERIFY(item("editBar")->isVisible());
+            QCOMPARE(input->property("text").toString(),QString("Во вторник"));
+            QTest::keyClick(window,Qt::Key_Escape);
+            QTRY_VERIFY(!item("editBar")->isVisible());
+            QCOMPARE(input->property("text").toString(),QString("черновик"));
+            choose("editAction");
+            QTRY_VERIFY(item("editBar")->isVisible());
+            input->setProperty("text","В среду");
+            QCOMPARE(client.draft(id),QString("черновик"));
+            capture("editing");
+            click(item("send"));
+            QTRY_COMPARE(message()["text"].toString(),QString("> Анна:\n> Когда?\n\nВ среду"));
+            QVERIFY(message()["edited"].toBool());
+            QCOMPARE(input->property("text").toString(),QString("черновик"));
+            QCOMPARE(client.messages().size(),last+1);
+            QTest::qWait(200);
+            capture("edited");
+            choose("deleteMessage");
+            QTRY_VERIFY(item("promptOk") && item("promptOk")->isVisible());
+            QTest::qWait(200);
+            capture("delete-message");
+            click(item("promptOk"));
+            QTRY_VERIFY(message()["deleted"].toBool());
+            QTest::qWait(300);
+            capture("deleted");
+            // Without BizLink there: a correction goes as a message, and nothing can be deleted.
+            client.peers[id].items.removeLast();
+            client.bizlinkUsers.remove(id);
+            client.append(id,"Встреча во вторник",true,{},"ok");
+            Q_EMIT client.peopleChanged();
+            choose("editAction");
+            QTRY_VERIFY(item("editBar")->isVisible());
+            QVERIFY(!item("deleteMessage"+row) || !item("deleteMessage"+row)->isVisible());
+            input->setProperty("text","Встреча в среду");
+            capture("correcting");
+            click(item("send"));
+            QTRY_COMPARE(message()["text"].toString(),QString("Встреча в среду"));
+            QCOMPARE(client.messages().size(),last+1);
+            QCOMPARE(client.peers[id].items.last().toMap()["text"].toString(),QString("Исправление: Встреча в среду"));
+            QTest::qWait(200);
+            capture("corrected");
+            client.bizlinkUsers.insert(id);
+            client.setDraft(id,{});
+            client.peers[id].items.removeLast(); client.peers[id].items.removeLast();
+            Q_EMIT client.peopleChanged();
+            Q_EMIT client.messagesChanged();
         }
         {
             // A reaction: the heart next to "quote", a choice, the mark on the bubble.

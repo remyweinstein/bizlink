@@ -158,6 +158,8 @@ void Client::reset(bool keepLog)
     answered.clear();
     silent.clear();
     skypeStatus.clear();
+    noDevice.clear();
+    askedAgain.clear();
     probing.stop();
     asking.stop();
     callChats.clear();
@@ -333,7 +335,7 @@ QVariantMap Client::info(const QString &id, const Person &p) const
 {
     QVariantMap last;
     for (auto i = p.items.size() - 1; i >= 0 && last.isEmpty(); --i)
-        if (const auto m = p.items.at(i).toMap(); !m.contains("reactionFor")) last = m;
+        if (const auto m = p.items.at(i).toMap(); !carrier(m)) last = m;
     const bool audioConference=id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive);
     const auto key=audioConference ? Calendar::conferenceKey(id) : p.conferenceKey;
     auto title=conferenceTitle(key);
@@ -351,9 +353,9 @@ QVariantMap Client::info(const QString &id, const Person &p) const
     auto said=last;
     if (p.meeting)
         for (auto i=p.items.size()-1; i>=0 && (said.isEmpty() || said.value("notice").toBool()); --i)
-            said=p.items.at(i).toMap().contains("reactionFor") ? QVariantMap{} : p.items.at(i).toMap();
+            said=carrier(p.items.at(i).toMap()) ? QVariantMap{} : p.items.at(i).toMap();
     const auto preview=p.meeting && (said.isEmpty() || said.value("notice").toBool()) ? tr("Meeting")
-        : (said.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(storedText(said.value("text").toString()));
+        : (said.value("mine").toBool() ? tr("You: %1") : QStringLiteral("%1")).arg(said.value("deleted").toBool() ? tr("Message deleted") : storedText(said.value("text").toString()));
     return {{"uri", id}, {"groups", QStringList(p.groups.values())}, {"photo",p.photo},
             {"fields",p.fields},{"typing",p.typing},{"bizlink",!p.multi && bizlinkUsers.contains(id)},{"skywork",!p.multi && skyworkUsers.contains(id)},{"skype",!p.multi && skypeUsers.contains(id)},{"unknownClient",unknownClient(id,p)},{"multi",p.multi},{"meeting",p.meeting},
             {"members",QStringList(p.members.values())},{"memberTitles",memberTitles(p)},{"attendees",attendees(p)},{"live",p.chat != nullptr || offlineDemo}, {"canReturn",!offlineDemo && canReturn(p)}, {"joinLink",joinLink(p)}, {"leading",p.presenters.contains(user)}, {"locked",p.locked}, {"returning",!returning.isEmpty() && returning==id}, {"title",title},{"audioConference",audioConference},{"status", p.status}, {"lastActive",p.lastActive},
@@ -396,17 +398,23 @@ QVariantList Client::messagesFor(const QString &id) const
 {
     const auto person = peers.constFind(id);
     if (person == peers.cend()) return {};
-    // Messages that carry a reaction (reactByMessage) are not shown: how they
-    // fared is told on the reaction.
-    QHash<qint64, QString> carried;
+    // Messages that carry a reaction (reactByMessage) or a correction (edit) are not
+    // shown: how they fared is told on the message they are about.
+    QHash<qint64, QString> carried, corrected;
     for (const auto &row : person->items)
         if (const auto m = row.toMap(); m.contains("reactionFor"))
             carried.insert(m.value("reactionFor").toLongLong(), m.value("receipt").toString());
-    if (carried.isEmpty()) return person->items;
+        else if (m.contains("editFor"))
+            corrected.insert(m.value("editFor").toLongLong(), m.value("receipt").toString());
+    if (carried.isEmpty() && corrected.isEmpty()) return person->items;
     QVariantList rows;
     for (const auto &row : person->items) {
         auto m = row.toMap();
-        if (m.contains("reactionFor")) continue;
+        if (carrier(m)) continue;
+        if (m.value("editState") == "message") {
+            const auto receipt = corrected.value(m.value("date").toLongLong());
+            m["editState"] = receipt == "failed" || receipt == "unknown" ? receipt : receipt == "pending" ? QStringLiteral("sending") : QStringLiteral("message");
+        }
         if (m.value("reactionState") == "message") {
             const auto receipt = carried.value(m.value("date").toLongLong());
             m["reactionState"] = receipt == "failed" ? "failed" : receipt == "pending" ? "sending" : "message";
@@ -467,6 +475,17 @@ void Client::probe(const QString &id)
     QTimer::singleShot(12000,this,[this,id] { probeUnanswered(id); });
 }
 
+// A phone answered first: the computer may be the first next time.
+void Client::probeAgain(const QString &id)
+{
+    if (!probed.contains(id) || askedAgain.value(id)>=5) return;
+    ++askedAgain[id];
+    QTimer::singleShot(3000,this,[this,id] {
+        if (client && mode=="online" && probed.contains(id) && !bizlinkUsers.contains(id) && !skyworkUsers.contains(id))
+            sfb_buddy_probe(client,id.toUtf8().constData());
+    });
+}
+
 void Client::probeUnanswered(const QString &id)
 {
     if (!probed.contains(id) || answered.contains(id)) return;
@@ -483,6 +502,7 @@ void Client::setClientOf(const QString &id, int kind)
     if (kind==1) bizlinkUsers.insert(id);
     else if (kind==2) skyworkUsers.insert(id);
     else if (kind==3) skypeUsers.insert(id);
+    if (kind==1) resendReactions(id);   // waited for this client
     saveSoon();
     if (!refresh.isActive()) refresh.start(50);
 }
@@ -549,6 +569,12 @@ QString Client::readMark(const QString &text)
     return QString::fromLatin1(QCryptographicHash::hash(compact.toUtf8(), QCryptographicHash::Sha1).toHex().left(12));
 }
 
+QString Client::textMark(const QVariantMap &message)
+{
+    const auto first = message.value("mark").toString();
+    return first.isEmpty() ? readMark(message.value("text").toString()) : first;
+}
+
 void Client::markRead(const QString &id, const QString &receipt)
 {
     auto person = peers.find(id);
@@ -559,7 +585,7 @@ void Client::markRead(const QString &id, const QString &receipt)
         // The newest of my messages with that text; an unknown mark reads everything.
         for (auto i = last; i >= 0; --i) {
             const auto m = items.at(i).toMap();
-            if (m.value("mine").toBool() && !m.value("notice").toBool() && readMark(m.value("text").toString()) == receipt) { last = i; break; }
+            if (m.value("mine").toBool() && !m.value("notice").toBool() && textMark(m) == receipt) { last = i; break; }
         }
     }
     bool changed = false;
@@ -587,7 +613,7 @@ void Client::sendReceipt(const QString &id)
     for (auto i = person->items.size() - 1; i >= 0; --i) {
         const auto m = person->items.at(i).toMap();
         if (m.value("mine").toBool() || m.value("notice").toBool() || m.contains("fileName")) continue;
-        const auto mark = readMark(m.value("text").toString());
+        const auto mark = textMark(m);
         if (mark == person->receiptSent) return;
         person->receiptSent = mark;
         sfb_read_receipt(client, id.toUtf8().constData(), typingTo == id, mark.toUtf8().constData());
@@ -598,8 +624,7 @@ void Client::sendReceipt(const QString &id)
 QString Client::reactionMark(const QVariantMap &message)
 {
     // The two sides word a file line differently, the name is the same.
-    return readMark(message.contains("fileName") ? "file:" + message.value("fileName").toString()
-                                                 : message.value("text").toString());
+    return message.contains("fileName") ? readMark("file:" + message.value("fileName").toString()) : textMark(message);
 }
 
 QString Client::reactionTarget(const QVariantList &items, int index)
@@ -628,6 +653,8 @@ void Client::react(QString id, qint64 date, QString emoji, QString text)
 {
     auto person = peers.find(id);
     if (mode != "online" || person == peers.end() || !validReaction(emoji)) return;
+    for (const auto &row : std::as_const(person->items))
+        if (const auto m = row.toMap(); m.value("date").toLongLong() == date && m.value("deleted").toBool()) return;
     if (person->multi || !bizlinkUsers.contains(id)) { reactByMessage(id, date, emoji, text); return; }
     for (auto &row : person->items) {
         auto m = row.toMap();
@@ -652,7 +679,7 @@ void Client::reactByMessage(const QString &id, qint64 date, const QString &emoji
     for (int i = 0; i < p.items.size(); ++i) {
         const auto m = p.items.at(i).toMap();
         if (m.value("reactionFor").toLongLong() == date && m.value("receipt") == "failed") failed = i;
-        else if (m.value("date").toLongLong() == date && !m.value("notice").toBool() && !m.contains("reactionFor")) target = i;
+        else if (m.value("date").toLongLong() == date && !m.value("notice").toBool() && !carrier(m)) target = i;
     }
     if (target < 0) return;
     auto m = p.items.at(target).toMap();
@@ -701,9 +728,21 @@ void Client::resendReactions(const QString &id)
     const auto items = peers.value(id).items;
     for (const auto &row : items) {
         const auto m = row.toMap();
-        if (m.value("reactionState") == "pending" && m.value("date").toLongLong() > since)
-            sendReaction(id, m.value("date").toLongLong());
+        if (m.value("date").toLongLong() <= since) continue;
+        if (m.value("editState") == "pending") sendEdit(id, m.value("date").toLongLong());
+        if (m.value("reactionState") == "pending") sendReaction(id, m.value("date").toLongLong());
     }
+}
+
+// A change does not open a conversation (sipe_core_user_edit): it goes out when a message has
+// opened one. Two attempts each time: a version without editing never answers.
+void Client::resendEdits(const QString &id)
+{
+    const auto since = QDateTime::currentMSecsSinceEpoch() - 7 * 86400000LL;
+    const auto items = peers.value(id).items;
+    for (const auto &row : items)
+        if (const auto m = row.toMap(); m.value("editState") == "pending" && m.value("date").toLongLong() > since)
+            sendEdit(id, m.value("date").toLongLong(), 2);
 }
 
 void Client::reactionEvent(const QString &id, const QString &target, const QString &emoji, bool confirmed)
@@ -732,7 +771,7 @@ void Client::reactionEvent(const QString &id, const QString &target, const QStri
     if (confirmed || found < 0) return;
     if (client) sfb_reaction(client, id.toUtf8().constData(), typingTo == id, target.toUtf8().constData(), emoji.toUtf8().constData(), true);
     auto m = items.at(found).toMap();
-    if (m.value("theirReaction").toString() == emoji) return;   // sent again
+    if (m.value("deleted").toBool() || m.value("theirReaction").toString() == emoji) return;   // sent again
     m["theirReaction"] = emoji;
     items[found] = m;
     saveSoon();
@@ -742,6 +781,153 @@ void Client::reactionEvent(const QString &id, const QString &target, const QStri
         Q_EMIT notification(person->name.isEmpty() ? id : person->name,
                             tr("%1 to the message: %2").arg(emoji, about.size() > 80 ? about.left(80) + QStringLiteral("…") : about), id);
     }
+}
+
+static constexpr qint64 hourMs = 3600000;
+static constexpr int longestMessage = 4000;   // bytes in UTF-8
+
+bool Client::canEdit(QString id, qint64 date) const
+{
+    const auto person = peers.constFind(id);
+    if (mode != "online" || person == peers.cend() || person->multi) return false;
+    for (const auto &row : person->items) {
+        const auto m = row.toMap();
+        if (m.value("date").toLongLong() != date || !m.value("mine").toBool() || m.value("notice").toBool()) continue;
+        return m.value("receipt") == "ok" && !m.value("deleted").toBool() && !m.contains("fileName") && !carrier(m)
+            && QDateTime::currentMSecsSinceEpoch() - date < hourMs;
+    }
+    return false;
+}
+
+bool Client::editsBoth(QString id, qint64 date) const
+{
+    if (bizlinkUsers.contains(id)) return true;
+    const auto items = peers.value(id).items;
+    return std::any_of(items.cbegin(), items.cend(), [date](const QVariant &row) {
+        const auto m = row.toMap();
+        return m.value("date").toLongLong() == date && m.value("mine").toBool() && m.value("receiptRead").toBool();
+    });
+}
+
+// The earlier text is not kept, only its mark: both sides know the message by it.
+void Client::change(QVariantMap &message, const QString &text, int revision)
+{
+    message["mark"] = textMark(message);
+    message["text"] = text;
+    message["revision"] = revision;
+    message["edited"] = true;
+    if (!text.isEmpty()) return;
+    message["deleted"] = true;
+    for (const auto *field : {"edited", "important", "reaction", "reactionState", "theirReaction"}) message.remove(field);
+}
+
+bool Client::edit(QString id, qint64 date, QString text, QString correction)
+{
+    text = text.trimmed();
+    const bool both = editsBoth(id, date);
+    if (!canEdit(id, date) || (!both && (text.isEmpty() || correction.isEmpty()))) { warn(tr("This message can no longer be changed.")); return false; }
+    if (qMax(text.toUtf8().size(), both ? 0 : correction.toUtf8().size()) > longestMessage) {
+        warn(tr("The message is too long. Split it into parts."));
+        return false;
+    }
+    typing(false, id);
+    auto &items = peers[id].items;
+    // A correction that was not delivered, or may not have been, gives way to the new one.
+    const auto undelivered = items.removeIf([date](const QVariant &row) {
+        const auto m = row.toMap();
+        return m.value("editFor").toLongLong() == date && (m.value("receipt") == "failed" || m.value("receipt") == "unknown");
+    });
+    for (auto &row : items) {
+        auto m = row.toMap();
+        if (m.value("date").toLongLong() != date || !m.value("mine").toBool() || m.value("notice").toBool()) continue;
+        if (m.value("text").toString() == text && !undelivered) return true;
+        change(m, text, m.value("revision").toInt() + 1);
+        m["editState"] = !both ? "message" : offlineDemo ? "ok" : "pending";
+        row = m;
+        break;
+    }
+    saveSoon();
+    Q_EMIT messagesChanged();
+    Q_EMIT peopleChanged();
+    if (both) sendEdit(id, date);
+    else deliver(id, correction, {{"editFor", date}});
+    return true;
+}
+
+// Repeated like a reaction, until the other side answers.
+void Client::sendEdit(const QString &id, qint64 date, int attempt)
+{
+    static constexpr int pauses[] = {1500, 3500, 10000};
+    const auto person = peers.constFind(id);
+    // Another client answers for the person now: resent when the BizLink is back (setClientOf).
+    if (!client || mode != "online" || person == peers.cend() || !bizlinkUsers.contains(id)) return;
+    for (int i = 0; i < person->items.size(); ++i) {
+        const auto m = person->items.at(i).toMap();
+        if (m.value("date").toLongLong() != date || m.value("editState") != "pending") continue;
+        const int revision = m.value("revision").toInt();
+        sfb_edit(client, id.toUtf8().constData(), typingTo == id, reactionTarget(person->items, i).toUtf8().constData(),
+                 m.value("text").toString().toUtf8().toBase64().constData(), revision, 0);
+        if (attempt < int(std::size(pauses)))
+            QTimer::singleShot(pauses[attempt], this, [this, id, date, revision, attempt, g = epoch.load()] {
+                if (g != epoch.load() || !peers.contains(id)) return;
+                for (const auto &row : std::as_const(peers[id].items)) {
+                    const auto now = row.toMap();
+                    // Changed since: the new text has its own attempts.
+                    if (now.value("date").toLongLong() != date || now.value("revision").toInt() != revision) continue;
+                    sendEdit(id, date, attempt + 1);
+                    return;
+                }
+            });
+        return;
+    }
+}
+
+void Client::editEvent(const QString &id, const QString &target, const QByteArray &encoded, int revision, int answer)
+{
+    auto person = peers.find(id);
+    const auto parts = target.split(':');
+    if (person == peers.end() || person->multi || parts.size() != 3 || parts.at(2) != "1" || revision < 1) return;
+    auto &items = person->items;
+    if (answer) {
+        for (auto i = items.size() - 1; i >= 0; --i) {
+            auto m = items.at(i).toMap();
+            if (!m.value("mine").toBool() || m.value("editState") != "pending" || m.value("revision").toInt() != revision
+                || reactionMark(m) != parts.at(0)) continue;
+            m["editState"] = answer == 1 ? "ok" : "refused";
+            items[i] = m;
+            saveSoon();
+            Q_EMIT messagesChanged();
+            return;
+        }
+        return;
+    }
+    const auto reply = [&](bool done) {
+        if (client) sfb_edit(client, id.toUtf8().constData(), typingTo == id, target.toUtf8().constData(), "", revision, done ? 1 : 2);
+    };
+    // Only messages of the one who asks, and exactly the one named: a wrong one must not change.
+    bool number = false;
+    int newer = parts.at(1).toInt(&number), later = 0;
+    qsizetype found = -1;
+    for (auto i = items.size() - 1; number && i >= 0; --i) {
+        const auto m = items.at(i).toMap();
+        if (m.value("mine").toBool() || m.value("notice").toBool()) continue;
+        if (!m.contains("fileName") && reactionMark(m) == parts.at(0) && newer-- == 0) { found = i; break; }
+        if (!m.value("deleted").toBool()) ++later;
+    }
+    if (found < 0) { reply(false); return; }
+    auto m = items.at(found).toMap();
+    if (revision <= m.value("revision").toInt()) { reply(true); return; }   // sent again
+    const auto text = QString::fromUtf8(QByteArray::fromBase64(encoded)).trimmed();
+    // The sender has an hour to change it, then a week to reach a person who is away.
+    if (m.value("deleted").toBool() || QDateTime::currentMSecsSinceEpoch() - m.value("date").toLongLong() > (7 * 24 + 1) * hourMs
+        || text.toUtf8().size() > longestMessage || (text.isEmpty() && !encoded.isEmpty())) { reply(false); return; }
+    change(m, text, revision);
+    items[found] = m;
+    if (text.isEmpty() && later < person->unread) --person->unread;   // nothing to read any more
+    reply(true);
+    saveSoon();
+    Q_EMIT messagesChanged();
+    Q_EMIT peopleChanged();
 }
 
 // SIPE hands over the message as HTML: Skype for Business puts bold and italic
@@ -853,7 +1039,7 @@ bool Client::send(QString id, QString text, bool important)
     text = text.trimmed();
     if (mode != "online" || !peers.contains(id) || id.isEmpty() || text.isEmpty() ||
         id.contains(";opaque=app:conf:audio-video:",Qt::CaseInsensitive)) return false;
-    if (text.toUtf8().size() > 4000) {
+    if (text.toUtf8().size() > longestMessage) {
         warn(tr("The message is too long. Split it into parts."));
         return false;
     }
@@ -874,7 +1060,7 @@ void Client::deliver(const QString &id, const QString &text, const QVariantMap &
     auto &p = peers[id];
     append(id, text, true, {}, offlineDemo ? "ok" : p.multi ? "" : "pending", fields);
     if (offlineDemo) {
-        if (!fields.contains("reactionFor")) append(id, tr("Echo · %1").arg(text), false);
+        if (!carrier(fields)) append(id, tr("Echo · %1").arg(text), false);
     } else if (p.multi) {
         sfb_chat_send(client, p.chat, text.toUtf8().constData());
     } else {
@@ -937,6 +1123,7 @@ void Client::handle(const sfb_event &e)
         deadline.stop();
         user = id;
         mode = "online";
+        present = false;   // a new connection starts without it
         asking.start(5000);   // the contact list comes first
         connected();
         Q_EMIT stateChanged();
@@ -990,6 +1177,7 @@ void Client::handle(const sfb_event &e)
         peers[id].typing = false;
         markRead(id);
         append(id, markedText(QString::fromUtf8(e.c), b), false, {}, {}, e.n1 ? QVariantMap{{"important",true}} : QVariantMap{});
+        resendEdits(id);
         break;
     case SFB_EV_MESSAGE_INFO:
     case SFB_EV_MESSAGE_ERROR: {
@@ -1005,7 +1193,7 @@ void Client::handle(const sfb_event &e)
         settle(id,e.n2,"failed",b);
         break;
     }
-    case SFB_EV_IM_ACCEPTED: settle(id,e.n2,"ok"); break;
+    case SFB_EV_IM_ACCEPTED: settle(id,e.n2,"ok"); resendEdits(id); break;
     case SFB_EV_IM_UNCONFIRMED: settle(id,e.n2,"unknown"); break;
     default: handleExtra(e); return;
     }

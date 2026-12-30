@@ -197,6 +197,10 @@ void sipe_core_reset_status(struct sipe_core_public *sipe_public);
 void sfb_core_idle_set(struct sipe_core_public *sipe_public,
 		       gboolean idle,
 		       gboolean publish);
+/* SfbMac: somebody uses the computer right now: a conversation is accepted at once, though other
+ * devices of the user get it too. Otherwise they have 10 seconds to take it first. */
+void sfb_core_present_set(struct sipe_core_public *sipe_public,
+			  gboolean present);
 /* SfbMac: whether showing the screen publishes "Presenting", which is "do not disturb" */
 void sfb_core_presenting_dnd_set(struct sipe_core_public *sipe_public,
 				 gboolean on);
@@ -643,6 +647,14 @@ void sipe_core_user_reaction(struct sipe_core_public *sipe_public,
 			     const gchar *message,
 			     const gchar *emoji,
 			     gboolean confirm);
+/* SfbMac patch: BizLink message edited or deleted, see sipe-user.c */
+void sipe_core_user_edit(struct sipe_core_public *sipe_public,
+			 const gchar *to,
+			 gboolean typing,
+			 const gchar *message,
+			 const gchar *text,
+			 int revision,
+			 int answer);
 
 void sipe_core_user_ask_cb(gpointer key, gboolean accepted);
 

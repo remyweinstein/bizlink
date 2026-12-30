@@ -709,6 +709,14 @@ void sipe_backend_user_reaction(struct sipe_core_public *sipe_public,
 				const gchar *message,
 				const gchar *emoji,
 				gboolean confirm);
+/* SfbMac patch: a BizLink peer edits or deletes its message, or answers our request to:
+ * see sipe_core_user_edit() */
+void sipe_backend_user_edit(struct sipe_core_public *sipe_public,
+			    const gchar *from,
+			    const gchar *message,
+			    const gchar *text,
+			    int revision,
+			    int answer);
 
 /**
  * Present a query that is to be accepted or declined by the user
