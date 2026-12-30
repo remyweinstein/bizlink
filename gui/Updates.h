@@ -54,6 +54,8 @@ public:
     // The AppImage file this process runs from, if any.
     static QString appImage();
     static QString debSuffix(const QString &architecture, const QString &osRelease);
+    // A new folder in the temporary one that only this user can open; empty if there is none.
+    static QString privateFolder();
     void apply(const QJsonObject &release);
 #ifdef Q_OS_WIN
     // Replaces the folder app with staged once the process pid has ended, then starts it.

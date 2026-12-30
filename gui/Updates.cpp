@@ -14,6 +14,7 @@
 #include <QSettings>
 #include <QStandardPaths>
 #include <QSysInfo>
+#include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTime>
 #include <QUrl>
@@ -310,6 +311,15 @@ void Updates::fail(const QString &error)
     finish("available", error);
 }
 
+// The package is installed as root, after its checksum was compared: nobody else on this
+// computer may replace it in between. So the folder is a new one, open to its owner only.
+QString Updates::privateFolder()
+{
+    QTemporaryDir dir(QDir::tempPath() + "/BizLink-update-XXXXXX");
+    dir.setAutoRemove(false);
+    return dir.isValid() ? dir.path() : QString();
+}
+
 void Updates::install()
 {
     if (status != "available" || !canInstall()) return;
@@ -317,8 +327,10 @@ void Updates::install()
     // Next to the application, so the new copy is moved in on the same volume.
     workDir = QFileInfo(app).absolutePath() + "/.BizLink-update";
 #if defined(Q_OS_LINUX)
-    if (app == "/usr/bin/bizlink") // apt takes the package from anywhere
-        workDir = QStandardPaths::writableLocation(QStandardPaths::TempLocation) + "/BizLink-update";
+    if (app == "/usr/bin/bizlink") { // apt takes the package from anywhere
+        workDir = privateFolder();
+        if (workDir.isEmpty()) { fail(tr("Could not create the folder %1.").arg(QDir::tempPath() + "/BizLink-update")); return; }
+    } else
 #endif
     QDir(workDir).removeRecursively();
     if (!QDir().mkpath(workDir)) { fail(tr("Could not create the folder %1.").arg(workDir)); return; }

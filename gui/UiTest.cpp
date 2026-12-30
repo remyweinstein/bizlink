@@ -3117,6 +3117,83 @@ private Q_SLOTS:
     }
 #endif
 
+    // A package installed as root is downloaded where no other user can replace it.
+    void updatePrivateFolder()
+    {
+        const auto first=Updates::privateFolder(), second=Updates::privateFolder();
+        QVERIFY(QFileInfo(first).isDir());
+        QVERIFY(QFileInfo(second).isDir());
+        QVERIFY(first!=second);
+#ifdef Q_OS_UNIX
+        const auto others=QFile::ReadGroup|QFile::WriteGroup|QFile::ExeGroup|QFile::ReadOther|QFile::WriteOther|QFile::ExeOther;
+        QVERIFY(!(QFile::permissions(first)&others));
+#endif
+        QVERIFY(QDir().rmdir(first));
+        QVERIFY(QDir().rmdir(second));
+    }
+
+#ifdef Q_OS_LINUX
+    // The .deb goes past a folder somebody has made in advance under the known name.
+    void updateDeb()
+    {
+        QTemporaryDir root;
+        QVERIFY(root.isValid());
+        const auto temp=root.path()+"/tmp", bin=root.path()+"/bin", trap=temp+"/BizLink-update", seen=root.path()+"/seen";
+        QVERIFY(QDir().mkpath(trap));
+        QVERIFY(QDir().mkpath(bin));
+        // Stands for pkexec: notes what it was given and the mode of its folder, then "cancelled".
+        for (auto name:{"pkexec","apt-get"}) {
+            QFile tool(bin+"/"+name);
+            QVERIFY(tool.open(QIODevice::WriteOnly));
+            tool.write(("#!/bin/sh\nfor file; do :; done\n{ echo \"$file\"; stat -c %a \"$(dirname \"$file\")\"; cat \"$file\"; } > '"+seen+"'\nexit 126\n").toUtf8());
+            tool.close();
+            QVERIFY(tool.setPermissions(QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner));
+        }
+        const QByteArray package="a package";
+        QTcpServer server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const auto base=QString("http://127.0.0.1:%1").arg(server.serverPort());
+        const QString sum=QCryptographicHash::hash(package,QCryptographicHash::Sha256).toHex();
+        const QJsonObject asset{{"name","bizlink_99.0.0"+Updates::platformSuffix()},{"browser_download_url",base+"/file"},{"digest","sha256:"+sum}};
+        const auto release=QJsonDocument(QJsonObject{{"tag_name","v99.0.0"},{"html_url",base},{"assets",QJsonArray{asset}}}).toJson();
+        connect(&server,&QTcpServer::newConnection,&server,[&] {
+            auto socket=server.nextPendingConnection();
+            connect(socket,&QTcpSocket::readyRead,socket,[&,socket] {
+                const auto body=socket->readAll().startsWith("GET /release")?release:package;
+                socket->write("HTTP/1.1 200 OK\r\nContent-Length: "+QByteArray::number(body.size())+"\r\nConnection: close\r\n\r\n"+body);
+                socket->disconnectFromHost();
+            });
+        });
+        const auto path=qgetenv("PATH"), oldTemp=qgetenv("TMPDIR");
+        const auto restore=qScopeGuard([&] {
+            qputenv("PATH",path);
+            if (oldTemp.isEmpty()) qunsetenv("TMPDIR"); else qputenv("TMPDIR",oldTemp);
+            qunsetenv("BIZLINK_UPDATE_URL");
+            qunsetenv("BIZLINK_UPDATE_TARGET");
+        });
+        qputenv("PATH",bin.toUtf8()+":"+path);
+        qputenv("TMPDIR",temp.toUtf8());
+        qputenv("BIZLINK_UPDATE_URL",(base+"/release").toUtf8());
+        qputenv("BIZLINK_UPDATE_TARGET","/usr/bin/bizlink");
+        Updates updates;
+        updates.check();
+        QTRY_COMPARE(updates.state(),QString("available"));
+        QVERIFY(updates.canInstall());
+        updates.install();
+        QTRY_VERIFY(!updates.error().isEmpty());
+        QFile notes(seen);
+        QVERIFY(notes.open(QIODevice::ReadOnly));
+        const auto lines=notes.readAll().split('\n');
+        QCOMPARE(lines.size(),3);
+        QVERIFY(lines[0].startsWith((temp+"/BizLink-update-").toUtf8()));
+        QCOMPARE(lines[1],QByteArray("700"));
+        QCOMPARE(lines[2],package);
+        // Nothing is left behind, and the folder of the other one is not touched.
+        QCOMPARE(QDir(temp).entryList(QDir::AllEntries|QDir::NoDotAndDotDot),QStringList{"BizLink-update"});
+        QVERIFY(QDir(trap).isEmpty());
+    }
+#endif
+
 #ifdef Q_OS_MACOS
     // Download, checksum, unpack and hand-over to the installer, against a local "GitHub".
     void updateInstall()
