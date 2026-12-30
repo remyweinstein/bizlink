@@ -2969,6 +2969,23 @@ relay_ip_resolved_cb(struct sipe_media_relay* relay,
 #define SFB_RELAYS_ACTION   "<+media-relays>"
 #define SFB_RELAYS_MINUTES  480
 #define SFB_RELAYS_RETRY    600 /* seconds */
+#define SFB_RELAYS_UNUSABLE 5   /* answers in a row */
+
+/* SfbMac: the user name and the password are random bytes in base64. libnice takes
+ * quotes off both of their ends and zeros off the last one before it makes the key
+ * (priv_trim_var() in stunhmac.c), so with such a byte there the Edge refuses every
+ * allocation until the credentials are renewed, hours later. */
+static gboolean
+sfb_relays_usable(const gchar *base64)
+{
+	gsize len = 0;
+	guchar *raw = base64 ? g_base64_decode(base64, &len) : NULL;
+	gboolean usable = len == 0 ||
+		(raw[0] != '"' && raw[len - 1] != '"' && raw[len - 1] != 0);
+
+	g_free(raw);
+	return usable;
+}
 
 static void
 sfb_relays_renew(struct sipe_core_private *sipe_private,
@@ -3007,8 +3024,29 @@ process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 			GSList *relays = NULL;
 			gchar *duration = sipe_xml_data(sipe_xml_child(xn_credentials, "duration"));
 			guint64 minutes = duration ? g_ascii_strtoull(duration, NULL, 10) : 0;
+			gchar *username = sipe_xml_data(sipe_xml_child(xn_credentials, "username"));
+			gchar *password = sipe_xml_data(sipe_xml_child(xn_credentials, "password"));
 
 			g_free(duration);
+			if (!sfb_relays_usable(username) || !sfb_relays_usable(password)) {
+				/* others are given each time; those we have stay meanwhile */
+				gboolean again = ++sipe_private->sfb_relays_unusable < SFB_RELAYS_UNUSABLE;
+
+				SIPE_DEBUG_INFO("process_get_av_edge_credentials_response: libnice cannot use these credentials, asking for others %s",
+						again ? "now" : "later");
+				g_free(username);
+				g_free(password);
+				sipe_xml_free(xn_response);
+				if (again) {
+					sipe_media_get_av_edge_credentials(sipe_private);
+				} else {
+					sipe_private->sfb_relays_unusable = 0;
+					sfb_relays_schedule(sipe_private, SFB_RELAYS_RETRY);
+				}
+				return TRUE;
+			}
+			sipe_private->sfb_relays_unusable = 0;
+
 			if (minutes == 0 || minutes > SFB_RELAYS_MINUTES)
 				minutes = SFB_RELAYS_MINUTES;
 			/* well before the end: a call may begin at any moment */
@@ -3018,10 +3056,8 @@ process_get_av_edge_credentials_response(struct sipe_core_private *sipe_private,
 			g_free(sipe_private->media_relay_password);
 			sipe_media_relay_list_free(sipe_private->media_relays);
 
-			item = sipe_xml_child(xn_credentials, "username");
-			sipe_private->media_relay_username = sipe_xml_data(item);
-			item = sipe_xml_child(xn_credentials, "password");
-			sipe_private->media_relay_password = sipe_xml_data(item);
+			sipe_private->media_relay_username = username;
+			sipe_private->media_relay_password = password;
 
 			for (item = sipe_xml_child(xn_relays, "mediaRelay"); item; item = sipe_xml_twin(item)) {
 				struct sipe_media_relay *relay = g_new0(struct sipe_media_relay, 1);

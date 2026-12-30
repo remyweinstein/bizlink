@@ -231,5 +231,9 @@ Qt desktop:
 - sipe-media.c (SfbMac): the credentials of the media relays are asked for anew after three quarters of their term, a
   refusal keeps the old ones; a relay without a UDP port is not dropped; the video line has the upper port of its own
   range, not of the audio one. Checked by gui/apple/RelayTest.c, not with a real Edge.
+- sipe-media.c, sipe-core-private.h (SfbMac): sfb_relays_usable() — relay credentials whose bytes begin or end with
+  a quote, or end with a zero, are not taken, others are asked for at once (5 times, then after 10 minutes): libnice
+  cuts these bytes off before it makes the key. Seen on 30 December 2026: with a user name ending in 0 the Edge
+  refused every allocation and files did not go, after a restart they did. Checked by gui/apple/RelayTest.c.
 - sipe-user.c (SfbMac): 403, 404 and, for another domain, 502-504 have reasons of their own instead of "offline".
   Checked by scripts/test_message_fate.py (forbidden, partner).

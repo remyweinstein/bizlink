@@ -141,6 +141,7 @@ struct sipe_core_private {
 	gchar *mras_uri;
 	gchar *media_relay_username;
 	gchar *media_relay_password;
+	guint sfb_relays_unusable;   /* SfbMac: answers in a row, see sfb_relays_usable() */
 	GSList *media_relays;
 	SipeEncryptionPolicy server_av_encryption_policy;
 

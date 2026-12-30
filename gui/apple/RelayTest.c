@@ -48,12 +48,14 @@ struct transaction *test_transport_service(struct sipe_core_private *core, const
 
 static void on_core(void (^block)(void)) { dispatch_sync(sfb_queue(), block); }
 
+static const gchar *password = "p";
+
 static void answer(int code, const gchar *user, const gchar *duration, const gchar *ports)
 {
 	struct sipmsg msg = { .response = code };
 	msg.body = g_strdup_printf("<response reasonPhrase=\"OK\"><credentialsResponse><credentials><username>%s</username>"
-		"<password>p</password>%s</credentials><mediaRelayList><mediaRelay><hostName>127.0.0.1</hostName>%s"
-		"</mediaRelay></mediaRelayList></credentialsResponse></response>", user, duration, ports);
+		"<password>%s</password>%s</credentials><mediaRelayList><mediaRelay><hostName>127.0.0.1</hostName>%s"
+		"</mediaRelay></mediaRelayList></credentialsResponse></response>", user, password, duration, ports);
 	msg.bodylen = strlen(msg.body);
 	term = 0;
 	on_core(^{ process_get_av_edge_credentials_response(sipe_private, (struct sipmsg *) &msg, NULL); });
@@ -125,6 +127,27 @@ int main(void)
 	g_assert_cmpstr(sipe_private->media_relay_username, ==, "second");
 	g_assert_cmpuint(term, ==, 6 * 3600);
 	printf("ok: the credentials are renewed, a refusal does not take the old ones away\n");
+
+	/* The first name has the form of a real one, its last byte is 0: the Edge refused such a one all morning. */
+	static const struct { const gchar *user, *password; } unusable[] = {
+		{ "AQAgAAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8gISIjJCUmJygpKissLS4vAA==", "p" },
+		{ "YWJj", "YWIA" }, { "YWJj", "ImFi" }, { "YWJj", "YWIi" } };   /* ends in 0, begins and ends with a quote */
+	asked = 0;
+	for (guint i = 0; i < G_N_ELEMENTS(unusable); i++) {
+		password = unusable[i].password;
+		answer(200, unusable[i].user, "<duration>480</duration>", "<udpPort>3478</udpPort>");
+		g_assert_cmpuint(asked, ==, i + 1);
+		g_assert_cmpuint(term, ==, 0);
+		g_assert_cmpstr(sipe_private->media_relay_username, ==, "second");
+	}
+	answer(200, "YWJj", "<duration>480</duration>", "<udpPort>3478</udpPort>");
+	g_assert_true(asked == 4 && term == 600);   /* enough for now */
+	password = "YQBi";   /* a zero inside does no harm */
+	answer(200, "YWJj", "<duration>480</duration>", "<udpPort>3478</udpPort>");
+	g_assert_cmpstr(sipe_private->media_relay_username, ==, "YWJj");
+	g_assert_cmpstr(sipe_private->media_relay_password, ==, "YQBi");
+	g_assert_true(asked == 4 && term == 6 * 3600);
+	printf("ok: credentials that libnice would spoil are not used, others are asked for\n");
 
 	/* A host that takes the connection and never speaks, while the server is looked for. */
 	struct sockaddr_in address = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
